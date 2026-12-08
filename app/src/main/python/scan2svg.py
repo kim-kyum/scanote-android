@@ -6069,6 +6069,11 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:  # Tesseract가 없거나 언어 데이터가 없을 때: 글자도 도형(경로)으로 남긴다
         log(f"    ! OCR 실패({type(e).__name__}: {str(e)[:80]}) → 글자는 경로로 처리합니다")
         words, ocr_sheet = [[] for _ in pre], None
+    if debug_dir:  # 줄 후보 상자와 그 줄에 붙은 OCR 단어(시험용)
+        os.makedirs(debug_dir, exist_ok=True)
+        with open(os.path.join(debug_dir, "3_ocr_rows.json"), "w", encoding="utf-8") as fp:
+            json.dump([dict(box=[int(v) for v in p_["box"]], words=ws) for p_, ws in zip(pre, words)], fp,
+                      ensure_ascii=False, default=float)
     T["ocr"] = time.time() - t
 
     # 4) 줄 단위 글꼴 매칭

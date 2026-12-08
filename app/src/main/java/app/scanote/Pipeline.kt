@@ -87,10 +87,13 @@ object Pipeline {
     /** 사진 한 장을 변환해 page_dir에 결과를 남긴다. 오래 걸린다(수십 초): 백그라운드 스레드에서만 부른다. */
     fun runPage(ctx: Context, input: File, pageDir: File, onLog: (String) -> Unit,
                 onProgress: (Float, String) -> Unit = { _, _ -> }, onScan: (Int, Int) -> Unit = { _, _ -> },
-                noRectify: Boolean = false): JSONObject = try {
+                noRectify: Boolean = false, debug: Boolean = false): JSONObject = try {
         pageDir.mkdirs()
-        // 불러온 PDF 쪽은 이미 반듯한 종이 → 용지 찾기·펴기를 건너뛴다
-        val opts = JSONObject(Settings.options(ctx)).apply { if (noRectify) put("no_rectify", true) }.toString()
+        // 불러온 PDF 쪽은 이미 반듯한 종이 → 용지 찾기·펴기를 건너뛴다. debug: 시험용 중간 그림·OCR 원자료를 page_dir/debug에
+        val opts = JSONObject(Settings.options(ctx)).apply {
+            if (noRectify) put("no_rectify", true)
+            if (debug) put("debug", true)
+        }.toString()
         JSONObject(
             python(ctx).getModule("android_main").callAttr(
                 "run_page", input.absolutePath, pageDir.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath,

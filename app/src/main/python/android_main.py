@@ -16,14 +16,19 @@ import scan2svg as S
 class _DeviceOcr:
     char_y = True  # 글자 상자의 세로 중심도 준다 → 다시 읽기를 줄들을 쌓은 몇 장으로 끝낼 수 있다
 
-    def __init__(self, bridge, tmp_dir):
-        self.bridge, self.tmp_dir, self.n = bridge, tmp_dir, 0
+    def __init__(self, bridge, tmp_dir, debug_dir=None):
+        self.bridge, self.tmp_dir, self.n, self.debug_dir = bridge, tmp_dir, 0, debug_dir
 
     def __call__(self, img, single_line, lang):
         self.n += 1
         path = os.path.join(self.tmp_dir, "ocr_in.png")
         cv2.imwrite(path, img)
-        d = json.loads(str(self.bridge.ocr(path)))
+        raw = str(self.bridge.ocr(path))
+        if self.debug_dir:  # 시험용: OCR에 준 그림과 ML Kit가 돌려준 단어 상자를 그대로 남긴다
+            cv2.imwrite(os.path.join(self.debug_dir, f"ocr_{self.n:02d}.png"), img)
+            with open(os.path.join(self.debug_dir, f"ocr_{self.n:02d}.json"), "w", encoding="utf-8") as fp:
+                fp.write(raw)
+        d = json.loads(raw)
         words = [dict(text=w["text"], x=float(w["x"]), y=float(w["y"]), w=float(w["w"]), h=float(w["h"]),
                       conf=float(w["conf"])) for w in d.get("words", []) if w.get("text", "").strip()]
         chars = [(c[0], float(c[1]), float(c[2])) + ((float(c[3]),) if len(c) > 3 else ()) for c in d.get("chars", [])]
@@ -96,7 +101,10 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         o = _options(opts)
         rect = not bool(o.get("no_rectify"))  # 불러온 PDF 쪽: 이미 반듯하다
         S.CACHE_DIR = cache_dir
-        ocr = _DeviceOcr(bridge, cache_dir)
+        dbg = os.path.join(out_dir, "debug") if o.get("debug") else None
+        if dbg:
+            os.makedirs(dbg, exist_ok=True)
+        ocr = _DeviceOcr(bridge, cache_dir, dbg)
         S.OCR_BACKEND = ocr
         S.MATH_BACKEND = None
         if model_dir and os.path.exists(os.path.join(str(model_dir), "mfd.onnx")):
@@ -121,7 +129,8 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
             pass
         # 2단계: 재구성
         stats = S.process(image_path, os.path.join(out_dir, "result.svg"),
-                          font_dirs=[str(d) for d in font_dirs], max_side=2400, do_rectify=rect, prepared=prepared)
+                          font_dirs=[str(d) for d in font_dirs], max_side=2400, do_rectify=rect, prepared=prepared,
+                          debug_dir=dbg)
         stats["ocr_calls"] = ocr.n
         return json.dumps(dict(ok=True, stats=stats), ensure_ascii=False, default=str)
     except BaseException as e:  # process()는 입력이 잘못되면 SystemExit를 던진다

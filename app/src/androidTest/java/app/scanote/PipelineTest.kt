@@ -101,7 +101,9 @@ class PipelineTest {
         if (hasTb) {
             val tb = Store.addPage(doc, tbIn)
             val tt = SystemClock.elapsedRealtime()
-            val rt = Pipeline.runPage(ctx, tb.src(doc), tb.dir(doc), onLog = { note("tb " + it) })
+            val rt = Pipeline.runPage(ctx, tb.src(doc), tb.dir(doc), onLog = { note("tb " + it) }, debug = true)
+            // 중간 그림·OCR에 준 그림·ML Kit 단어 상자(줄이 쪼개지거나 겹쳐 읽히는 원인 찾기용)
+            File(tb.dir(doc), "debug").takeIf { it.isDirectory }?.copyRecursively(File(out, "tb_debug"), overwrite = true)
             note("textbook ${(SystemClock.elapsedRealtime() - tt) / 1000.0}s ok=${rt.optBoolean("ok")} " +
                 "counts=${rt.optJSONObject("stats")?.optJSONObject("counts")}")
             listOf("result_compare.jpg", "result.svg", "result_report.json").forEach {
