@@ -3587,6 +3587,7 @@ def context_fix(fits, stats, low_res=False):
                 f.set_words(text0.split(" "))
                 f.ctx.append((a, b, w, None, [c for _, c in sorted(tried, reverse=True)[:3]]))
                 n_unk += 1
+    n_fix += _marker_fix(fits, tol)
     n_fix += _rival_fix(fits, L, tol, doc)
     n_lat, n_sp = _latin_and_spacing_fix(fits, L, tol)
     n_lat, n_sp = n_lat + n_lat0, n_sp + n_sp0
@@ -3595,6 +3596,196 @@ def context_fix(fits, stats, low_res=False):
     stats["context_sec"] = round(time.time() - t0, 2)
     if n_fix or n_unk or n_lat or n_sp:
         log(f"    문맥 검사: 낱말 {n_fix}개 고침, 확인이 필요한 낱말 {n_unk}개, 로마자 {n_lat}개, 띄어쓰기 {n_sp}곳 ({stats['context_sec']}s)")
+
+
+_CIRC = "①②③④⑤⑥⑦⑧⑨⑩"
+_CIRC_LIKE = set("0Oo@©®◎QD")
+_JAMO_MARK = re.compile(r"^(그|L|7|ㄱ|ㄴ|ㄷ|ㄹ|C|c|드|느|르|z|2)\.$")
+
+
+def _marker_fix(fits, tol):
+    """줄 맨 앞 글머리의 오독: 동그라미 숫자(① → 0·@·00, ② 2~4.5초 → 02-4.5초)와 보기 글머리(ㄱ. → 그., ㄴ. → L.).
+    후보를 같은 글꼴로 그려 보고 잉크가 가장 잘 맞는 것을 고른다. 원래 읽은 것보다 나을 때만 바꾼다."""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        if r is None or not f.text.strip():
+            continue
+        if not hasattr(f, "ctx"):
+            f.ctx = []
+        toks = f.text.split(" ")
+        tok, rest = toks[0], toks[1:]
+        cands, easy = [], False
+        if tok and tok[0] in _CIRC_LIKE and (len(tok) == 1 or not tok[1:2].isalpha() or _is_hangul(tok[1])):
+            tail = tok[1:]
+            for c in _CIRC:
+                cands.append(" ".join([c] + ([tail] if tail else []) + rest))
+            easy = tok[0] in "@©®◎"   # 숫자·글자로는 거의 안 쓰는 기호: 거의 같기만 해도 바꾼다
+        elif _JAMO_MARK.match(tok) and rest:
+            for c in "ㄱㄴㄷㄹㅁ":
+                cands.append(" ".join([c + "."] + rest))
+            easy = False
+        if not cands:
+            continue
+        text0, best = f.text, None
+        for t2 in cands:
+            if t2 == text0:
+                continue
+            f.set_words(t2.split(" "))
+            rr = f.refit(r["face"], r["s"], r["d"])
+            if rr is not None and (best is None or rr["score"] > best[0]["score"]):
+                best = (rr, t2)
+        if best is not None and best[0]["score"] - r["score"] > (-tol if easy else 0.001):
+            f.set_words(best[1].split(" "))
+            f.result = best[0]
+            f.ctx.append((0, len(tok), tok, best[1].split(" ")[0], []))
+            n += 1
+        else:
+            f.set_words(text0.split(" "))
+    return n + _marker_run_fix(fits)
+
+
+def _lead_sim(a, b):
+    """두 줄의 맨 앞 한 글자 칸(줄 높이만큼)의 잉크 모양이 얼마나 닮았나(-1..1). 좌우로 조금 밀어 가며 가장 잘 맞는 값."""
+    def head(f):
+        h = f.H
+        w = min(f.W, int(round(1.4 * h)))
+        z = f.soft[:, :w]
+        cols = np.nonzero(z.sum(0) > 0.05 * h)[0]
+        if not len(cols):
+            return None
+        x0 = int(cols[0])
+        z = f.soft[:, x0:x0 + h]
+        if z.shape[1] < h:
+            z = np.pad(z, ((0, 0), (0, h - z.shape[1])))
+        z = cv2.resize(z, (24, 24), interpolation=cv2.INTER_AREA)
+        z = z - z.mean()
+        n = float(np.sqrt((z * z).sum()))
+        return z / n if n > 1e-6 else None
+    p, q = head(a), head(b)
+    if p is None or q is None:
+        return -1.0
+    best = -1.0
+    for dx in (-2, -1, 0, 1, 2):
+        for dy in (-1, 0, 1):
+            best = max(best, float((np.roll(np.roll(p, dx, 1), dy, 0) * q).sum()))
+    return best
+
+
+def _lead_round(f):
+    """줄 맨 앞 덩어리가 동그라미 숫자처럼 거의 정사각형이고 줄 높이에 가까운가(숫자 0은 좁고 길다)."""
+    h = f.H
+    z = f.soft[:, :min(f.W, int(round(1.8 * h)))]
+    m = float(z.max()) if z.size else 0.0
+    if m <= 0:
+        return False
+    z = cv2.morphologyEx((z > 0.3 * m).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(z, connectivity=8)
+    comps = [st[i] for i in range(1, n) if st[i][4] >= 0.02 * h * h]
+    if not comps:
+        return False
+    x, y, bw, bh, _ = min(comps, key=lambda c: c[0])
+    return bh >= 0.55 * h and 0.78 <= bw / bh <= 1.3
+
+
+def _marker_run_fix(fits):
+    """선지처럼 같은 왼쪽 끝·같은 간격으로 줄지어 선 줄들의 맨 앞 글머리를 순서로 맞춘다(① 0 (빠짐) @ ⑤ → ①②③④⑤).
+    글꼴에 ①이 없거나 모양이 달라 잉크 비교로는 못 고르는 경우다. 글머리처럼 읽힌 줄이 둘 이상이고 그 가운데
+    제대로 읽힌 ①~⑩이 있거나 셋 이상일 때만 손댄다. 번호를 아예 놓친 줄은 번호를 붙여 그린 쪽이 잉크에 더 맞을 때만 붙인다."""
+    live = [f for f in fits if getattr(f, "result", None) is not None and f.text.strip()]
+
+    def mark(f):
+        """(번호, 고쳐야 하나) 또는 None. 번호 0은 모름."""
+        toks = f.text.split(" ")
+        tok = toks[0]
+        nxt = toks[1][:1] if len(toks) > 1 else ""
+        body = bool(nxt) and (_is_hangul(nxt) or nxt.isdigit() or nxt in "(<[")
+        if len(tok) == 1 and tok in _CIRC:
+            return _CIRC.index(tok) + 1, False
+        if len(tok) == 1 and tok in _CIRC_LIKE and body:
+            return 0, True
+        if len(tok) == 1 and tok in "123456789" and body and _is_hangul(nxt):
+            return int(tok), True      # ② → 2 (맨 앞이 동그라미 모양일 때만 고친다)
+        if len(tok) > 1 and tok[0] in _CIRC_LIKE and tok[1] in "(<[":
+            return 0, True             # @(가) 보존형: 동그라미가 뒤 글자에 붙어 읽힘
+        return None
+
+    # 줄마다 바로 위 줄(같은 왼쪽 끝, 0.5~2.2줄 높이 위)을 이어 사슬을 만든다
+    prev = {}
+    for f in live:
+        best = None
+        for g in live:
+            h = max(f.H, g.H)
+            dy = f.y0 - g.y0
+            if g is not f and abs(f.x0 - g.x0) < 0.6 * h and 0.5 * h < dy <= 2.2 * h and abs(f.H - g.H) < 0.35 * h:
+                if best is None or dy < f.y0 - best.y0:
+                    best = g
+        if best is not None:
+            prev[id(f)] = best
+    has_next = {id(g) for g in prev.values()}
+    nxt = {id(prev[id(x)]): x for x in live if id(x) in prev}
+    n = 0
+    for f in live:
+        if id(f) in prev or id(f) not in has_next:
+            continue
+        chain, g = [f], f
+        while id(g) in nxt and len(chain) < 12:
+            g = nxt[id(g)]
+            chain.append(g)
+        mk = [mark(x) for x in chain]
+        ms = [None if m is None else m[0] for m in mk]
+        idx = [i for i, m in enumerate(ms) if m is not None]
+        if len(idx) < 2:
+            continue
+        refs = [chain[i] for i in idx]
+        rnd = sum(_lead_round(x) for x in refs)
+        if rnd < 2 or rnd * 3 < 2 * len(refs):
+            continue        # 맨 앞이 동그라미 모양이 아니다(숫자 0을 세로로 늘어놓은 표 따위)
+
+        def sim(x):     # 이 줄 맨 앞 모양이 다른 글머리 줄들의 맨 앞 모양과 닮은 정도(중앙값)
+            v = [_lead_sim(x, y) for y in refs if y is not x]
+            return float(np.median(v)) if v else 1.0
+
+        lo, hi = idx[0], idx[-1]
+        # 글머리 없는 줄은 앞뒤로 이어진 것 가운데 맨 앞 모양이 글머리 줄과 닮은 것만(번호를 OCR이 놓친 선지)
+        while lo > 0 and ms[lo - 1] is None and sim(chain[lo - 1]) >= 0.6:
+            lo -= 1
+        while hi + 1 < len(chain) and ms[hi + 1] is None and sim(chain[hi + 1]) >= 0.6:
+            hi += 1
+        sub, sm, sk = chain[lo:hi + 1], ms[lo:hi + 1], mk[lo:hi + 1]
+        known = [(i, v) for i, v in enumerate(sm) if v]
+        if not any(m and not m[1] for m in sk) and len(idx) < 3 and (len(sub) < 3 or not all(_lead_round(x) for x in sub)):
+            continue
+        offs = {v - i for i, v in known}
+        if len(offs) > 1:
+            continue        # 읽힌 번호끼리 순서가 안 맞으면 선지가 아니다
+        base = known[0][1] - known[0][0] if known else 1
+        if base < 1 or base + len(sub) - 1 > len(_CIRC):
+            continue
+        for i, (x, v, m) in enumerate(zip(sub, sm, sk)):
+            if (m is not None and not m[1]) or sim(x) < 0.6 or not _lead_round(x):
+                continue
+            r = x.result
+            toks = x.text.split(" ")
+            c = _CIRC[base + i - 1]
+            t2 = [c] + ([toks[0][1:]] if len(toks[0]) > 1 else []) + toks[1:] if v is not None else [c] + toks
+            text0 = x.text
+            x.set_words(t2)
+            rr = x.refit(r["face"], r["s"], r["d"])
+            if rr is None:
+                x.set_words(text0.split(" "))
+                continue
+            x.result = rr
+            if not hasattr(x, "ctx"):
+                x.ctx = []
+            if v is None:   # 앞에 글머리를 붙였으니 앞서 고친 자리들은 그만큼 뒤로
+                k = len(c) + 1
+                x.ctx = [(e[0] + k, e[1] + k) + tuple(e[2:]) for e in x.ctx]
+                x.ctx.append((0, 0, "", c + " ", []))
+            else:
+                x.ctx.append((0, 1, toks[0][0], c if len(toks[0]) == 1 else c + " ", []))
+            n += 1
+    return n
 
 
 def _rival_fix(fits, L, tol, doc):
@@ -3622,9 +3813,12 @@ def _rival_fix(fits, L, tol, doc):
             if not cands:
                 continue
             cands.sort(reverse=True)
-            cands = [(dc, (ratio if not s_ else max(ratio, 50.0)), c) for s_, dc, ratio, c in cands]
+            cands = [(dc, (ratio if not s_ else max(ratio, 50.0)), c) for s_, dc, ratio, c in cands][:3]
+            # 빈도표(말글 위주)에 꽤 나오는 낱말은 그 자체로 맞게 읽혔을 가능성이 크다(그림 ↔ 그럼, 처리 ↔ 저리, 이다 ↔ 이나):
+            # 잉크가 뚜렷이 더 잘 맞을 때만 바꾼다
+            attested = L.count(w) >= 20
             text0, best, tried = f.text, None, []
-            for dc, ratio, c in cands[:3]:
+            for dc, ratio, c in cands:
                 t2 = text0[:a] + c + text0[b:]
                 f.set_words(t2.split(" "))
                 rr = f.refit(r["face"], r["s"], r["d"])
@@ -3633,7 +3827,12 @@ def _rival_fix(fits, L, tol, doc):
                 dv = rr["score"] - r["score"]
                 tried.append((round(dv, 4), c))
                 support = doc.get(c, 0) > dw
-                ok = dv > 0.0015 or (support and dv >= -tol) or (ratio >= 50 and dv >= -0.001)
+                if ratio >= 50 and end_ and c.endswith("다"):
+                    ok = dv >= -0.001                   # 문장 끝 '-다'(한나. → 한다.)
+                elif attested:
+                    ok = dv > 0.006
+                else:   # 잉크가 못 가르면(천체가 ↔ 전체가, 비커 ↔ 비켜) 빈도만으로는 바꾸지 않는다
+                    ok = dv > 0.0015 or ((support or ratio >= 50) and dv >= 0)
                 if ok and (best is None or dv > best[0]):
                     best = (dv, c, rr, t2)
             if best is not None:

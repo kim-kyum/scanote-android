@@ -46,7 +46,8 @@ CHO_SIM = _pairs("ㄱ-ㅋ ㄱ-ㄲ ㄷ-ㅌ ㄷ-ㄸ ㄷ-ㄹ ㄹ-ㅌ ㄴ-ㄷ ㅂ-�
 JUNG_SIM = _pairs("ㅏ-ㅑ ㅓ-ㅕ ㅗ-ㅛ ㅜ-ㅠ ㅐ-ㅒ ㅔ-ㅖ ㅐ-ㅔ ㅏ-ㅐ ㅓ-ㅔ ㅡ-ㅢ ㅣ-ㅢ ㅘ-ㅙ ㅝ-ㅞ ㅚ-ㅙ ㅗ-ㅚ ㅜ-ㅟ ㅡ-ㅜ ㅡ-ㅗ ㅑ-ㅒ ㅕ-ㅖ ㅏ-ㅣ ㅓ-ㅣ ㅚ-ㅢ ㅟ-ㅢ ㅙ-ㅞ "
                     "ㅏ-ㅓ ㅑ-ㅕ ㅗ-ㅜ ㅛ-ㅠ")   # 획이 좌우·위아래로 뒤집힌 꼴(계잘 → 계절)
 JONG_SIM = _pairs("∅-ㄴ ∅-ㄹ ∅-ㅇ ∅-ㄱ ∅-ㅁ ∅-ㅂ ∅-ㅅ ∅-ㄷ ㄴ-ㄹ ㄱ-ㄲ ㅅ-ㅆ ㅁ-ㅇ ㅂ-ㅁ ㄴ-ㄶ ㄹ-ㄺ ㄹ-ㄻ ㄹ-ㄼ ㅂ-ㅄ ㄷ-ㅌ "
-                  "ㅈ-ㅊ ㅅ-ㅈ ㄱ-ㅋ ㅇ-ㅎ ㄴ-ㄵ ㄹ-ㅀ ㄴ-ㅁ ㄴ-ㅇ ㄹ-ㅁ")
+                  "ㅈ-ㅊ ㅅ-ㅈ ㄱ-ㅋ ㅇ-ㅎ ㄴ-ㄵ ㄹ-ㅀ ㄴ-ㅁ ㄴ-ㅇ ㄹ-ㅁ "
+                  "ㄻ-ㅀ ㄺ-ㄼ ㄼ-ㄾ ㄻ-ㄼ ㄵ-ㄶ ㅁ-ㅂ ㄱ-ㅇ")   # 겹받침끼리(옳은 → 옮은), ㅁ-ㅂ(수렴 → 수렵)
 JONG_SIM = {("" if k == "∅" else k): {("" if v == "∅" else v) for v in vs} for k, vs in JONG_SIM.items()}
 
 
@@ -272,8 +273,9 @@ class Lexicon:
                     c = max(c, self.freq.get(s, 0) // 3)
         return c
 
-    def rivals(self, w, limit=6):
-        """아는 낱말 w와 자모 하나만 다른, 훨씬 흔한 아는 낱말들(대양 → 태양, 지기고 → 지키고): [(c, 흔한 정도 비)]"""
+    def rivals(self, w, limit=12):
+        """아는 낱말 w와 자모 하나만 다른 아는 낱말들(대양 → 태양, 지기고 → 지키고): [(c, 흔한 정도 비)].
+        빈도 목록에 없는 낱말(수렴형·이산화처럼 사전 체언 + 접미사)도 넣는다(비는 작게) — 고를지는 잉크가 정한다."""
         cw = self.count(w)
         out = []
         for i, ch in enumerate(w):
@@ -282,8 +284,7 @@ class Lexicon:
                 if c == w or not self.known(c):
                     continue
                 cc = self.count(c)
-                if cc > 0:
-                    out.append((c, (cc + 1.0) / (cw + 1.0)))
+                out.append((c, (cc + 1.0) / (cw + 1.0) if cc > 0 else 0.5 / (cw + 1.0)))
         out.sort(key=lambda t: -t[1])
         return out[:limit]
 
