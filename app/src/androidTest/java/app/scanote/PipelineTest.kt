@@ -138,6 +138,7 @@ class PipelineTest {
         shot("screen_library.png")
         val act = inst.startActivitySync(Intent(ctx, DocActivity::class.java)
             .putExtra(DocActivity.EXTRA_DOC, doc.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DocActivity
+        clearSystemDialogs()
         shot("screen_doc.png")
         val dm = ctx.resources.displayMetrics
         val y0 = dm.heightPixels * 0.55f
@@ -161,9 +162,31 @@ class PipelineTest {
             android.view.InputDevice.SOURCE_STYLUS, 0)
     }
 
+    private fun shell(cmd: String) {
+        runCatching { inst.uiAutomation.executeShellCommand(cmd).close() }
+    }
+
+    /** 에뮬레이터의 다른 앱(런처 등)이 '응답 없음' 창을 띄우면 그 창이 입력을 막는다. 시험 앱 잘못이 아니므로 닫고 다시 한다 */
+    private fun clearSystemDialogs() {
+        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+        SystemClock.sleep(800)
+    }
+
+    private fun firstDown(ev: MotionEvent) {
+        try {
+            inst.sendPointerSync(ev)
+        } catch (e: IllegalArgumentException) {
+            note("input blocked by another window (${e.message?.take(60)}) → close system dialogs and retry")
+            shell("am force-stop com.google.android.apps.nexuslauncher")
+            clearSystemDialogs()
+            SystemClock.sleep(1500)
+            inst.sendPointerSync(ev)
+        }
+    }
+
     private fun stylusLine(x0: Float, y0: Float, x1: Float, y1: Float, hold: Boolean) {
         val down = SystemClock.uptimeMillis()
-        inst.sendPointerSync(stylusEvent(down, MotionEvent.ACTION_DOWN, x0, y0, 0.3f))
+        firstDown(stylusEvent(down, MotionEvent.ACTION_DOWN, x0, y0, 0.3f))
         for (i in 1..30) {
             val t = i / 30f
             inst.sendPointerSync(stylusEvent(down, MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + 15f * Math.sin(t * 9.0).toFloat(), 0.3f + 0.6f * t))
@@ -175,7 +198,7 @@ class PipelineTest {
 
     private fun stylusCircle(cx: Float, cy: Float, r: Float) {
         val down = SystemClock.uptimeMillis()
-        inst.sendPointerSync(stylusEvent(down, MotionEvent.ACTION_DOWN, cx + r, cy, 0.6f))
+        firstDown(stylusEvent(down, MotionEvent.ACTION_DOWN, cx + r, cy, 0.6f))
         for (i in 1..48) {
             val a = 2 * Math.PI * i / 48
             val rr = r * (1 + 0.06f * Math.sin(a * 5).toFloat())

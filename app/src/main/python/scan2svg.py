@@ -184,6 +184,24 @@ def find_page_quad(img, side=900.0, refine=True):
         if otsu_q is not None and scores[0] > 0 and fin[0] == 0.0:  # 아래 '밝기 이진화 우선' 비교에 쓰인다
             fin[0] = scores[0] * inside_ok(cands[0]) ** 2
         scores = fin
+    # 펼친 책: 제본 그늘이나 밝은 책상 때문에 한 쪽만 잡히곤 한다. 가장 나은 후보를 옆으로 늘린 사각형이
+    # 경계에 훨씬 잘 맞으면(같은 계산의 점수가 1.15배 넘게) 그것을 후보로 넣는다. 한 장짜리 종이는 늘리면 책상이 들어가 점수가 깎인다
+    if scores and max(scores) >= 0.25:
+        ext = _spread_sweep(cands[int(np.argmax(scores))], sw, sh)
+        if len(ext):
+            es = np.zeros(len(ext))
+            for s0 in range(0, len(ext), 256):
+                sl = slice(s0, s0 + 256)
+                es[sl] = np.maximum(_quad_scores(ext[sl], gx, gy, L, sw, sh), _quad_scores(ext[sl], gxP, gyP, P, sw, sh))
+            top_e = np.argsort(-es)[:6]
+            fe = [es[i] * (inside_ok(ext[i]) ** 2 * _border_side_factor(ext[i], gx, gy, L, sw, sh) if inside_ok is not None else 1.0)
+                  for i in top_e]
+            j = int(np.argmax(fe))
+            if fe[j] > 1.15 * max(scores):
+                cands.append(ext[top_e[j]].astype(np.float32))
+                scores = list(scores) + [float(fe[j])]
+                rep.append(len(cands) - 1)
+                raw[len(cands) - 1] = float(es[top_e[j]])
     global _QUAD_DEBUG
     _QUAD_DEBUG = dict(cands=cands, scores=scores, raw=[raw[rep[i]] for i in range(len(cands))], bi=-1, k=k, n_old=n_old)
     if not scores or max(scores) < 0.25:
@@ -367,6 +385,30 @@ def _center_blob(P, sw, sh):
     if st[j, cv2.CC_STAT_AREA] < 0.06 * sw * sh:
         return None
     return (cc == j).astype(np.uint8) * 255
+
+
+def _spread_sweep(q, sw, sh):
+    """펼친 책인데 한 쪽만 잡혔을 때를 위한 후보들: 잡힌 쪽(세로로 긴 사각형)의 위·아래 변을 옆으로 쪽 폭의 0.75~1.3배만큼
+    늘린 사각형. 바깥 두 꼭짓점은 위아래로 조금씩 흔들어 본다(펼친 책은 두 쪽의 윗변이 한 직선이 아니다)."""
+    q = np.asarray(q, np.float64)
+    TL, TR, BR, BL = q
+    wt, wb = TR - TL, BR - BL
+    w = 0.5 * (np.linalg.norm(wt) + np.linalg.norm(wb))
+    h = 0.5 * (np.linalg.norm(BL - TL) + np.linalg.norm(BR - TR))
+    if w < 1 or not 1.1 < h / w < 1.8:
+        return np.zeros((0, 4, 2))
+    out = []
+    dys = np.arange(-0.03, 0.031, 0.01) * h
+    for s in np.arange(0.75, 1.31, 0.01):
+        for dt in dys:
+            for db in dys:
+                o = np.array([0.0, dt]), np.array([0.0, db])
+                out.append([TL, TR + s * wt + o[0], BR + s * wb + o[1], BL])   # 오른쪽으로
+                out.append([TL - s * wt + o[0], TR, BR, BL - s * wb + o[1]])   # 왼쪽으로
+    out = np.array(out)
+    m = 0.02 * max(sw, sh)
+    ok = (out[..., 0].min(1) >= -m) & (out[..., 0].max(1) <= sw - 1 + m) & (out[..., 1].min(1) >= -m) & (out[..., 1].max(1) <= sh - 1 + m)
+    return out[ok]
 
 
 def _mask_quad(th, min_frac=0.2):
@@ -5994,6 +6036,25 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             full = max(1.0, float(np.percentile(proj[m], 97)))
         soft = np.clip(proj / full, 0, 1) * cv2.dilate(m.astype(np.uint8), np.ones((5, 5), np.uint8))
         ocr_img = soft
+        # 회색 글자를 검정 잉크 쪽으로 투영하면 진하기가 절반쯤에 머물러, 가는 가로획(ㅈ·ㄷ·ㅌ의 윗획)이 OCR 눈에 사라진다
+        # ('지'→'시', '다'→'나', '태'→'내'). OCR에 줄 그림은 획 한가운데가 거의 100%가 되게 늘려서 준다
+        if m.any():
+            pk = float(np.percentile(soft[m], 95))
+            if 0.15 < pk < 0.85:
+                ocr_img = np.clip(soft / pk, 0, 1)
+        if bg == 0 and m.any():
+            # 흰 종이 위 줄: 가는 획은 색이 옅어 잉크 조각(m)에서 빠지기 쉽다. 잉크 조각 바로 옆(4px)은 밝기 그림으로 채운다
+            gcrop = gray_full[y0:y1, x0:x1].astype(np.float32)
+            hi = float(np.percentile(gcrop, 90))
+            lo = float(np.percentile(gcrop[m], 10))
+            if hi - lo > 40:
+                gi = np.clip((hi - 8 - gcrop) / (hi - 8 - lo), 0, 1)
+                near = cv2.dilate(m.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) > 0
+                # 글자 잉크와 다른 색(글자를 지나는 색 테두리선 등)은 채우지 않는다
+                pc_ = lab[y0:y1, x0:x1] - bgc
+                tt_ = (pc_ @ v) / max(float(v @ v), 1e-6)
+                near &= np.linalg.norm(pc_ - tt_[..., None] * v, axis=2) < 25
+                ocr_img = np.maximum(ocr_img, gi * near)
         if bg == 0 and (y1 - y0) < SMALL_TEXT_PX:
             # 작게 찍힌 줄(줄 높이 26px 미만): 색으로 뽑은 잉크 그림은 JPEG 색 번짐 때문에 획이 뭉개져 OCR이 못 읽는다
             # → OCR에는 밝기만으로 만든 그림(대비만 늘림)을 준다. 글꼴 맞추기에는 그대로 soft를 쓴다
@@ -6204,9 +6265,23 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                     body_L = L_
                     break
             if body_L < 62:
+                # 줄 색은 그 줄 잉크가 팔레트의 어느 칸에 많이 들었는지로 정해져서, 같은 잉크인데 한 줄·한 문단만 연회색
+                # (#5c5e5c, #b1b1b1)이 되곤 했다(사용자 진단). 줄에서 가장 진한 곳(획 한가운데)의 밝기는 흐림·굵기에 덜 흔들리므로,
+                # 그것이 본문 줄들만큼 진하면 같은 잉크로 본다. 일부러 옅게 쓴 회색 글씨는 획 한가운데도 옅다
+                def core(e):
+                    f_ = e.get("fit")
+                    if f_ is None:
+                        return 255.0
+                    x0_, y0_ = max(0, int(f_.x0)), max(0, int(f_.y0))
+                    g_ = gray_full[y0_:y0_ + int(f_.H) + 1, x0_:x0_ + int(f_.W) + 1]
+                    return float(np.percentile(g_, 2)) if g_.size else 255.0
+                cores = [core(e) if isn(c_) else 255.0 for e, c_ in zip(texts, labs)]
+                body_core = [cr for (e, c_), cr in zip(zip(texts, labs), cores) if isn(c_) and c_[0] <= body_L + 10]
+                body_core = float(np.median(body_core)) if body_core else -1.0
                 n_black = 0
-                for e, c_ in zip(texts, labs):
-                    if isn(c_) and c_[0] <= body_L + 10 and np.asarray(e["bgr"]).any():
+                for e, c_, cr in zip(texts, labs, cores):
+                    same_ink = c_[0] <= body_L + 10 or (body_core >= 0 and cr <= body_core + 15)
+                    if isn(c_) and same_ink and np.asarray(e["bgr"]).any():
                         e["bgr"] = np.array([0, 0, 0], np.uint8)
                         n_black += 1
                 stats["text_black_snapped"] = n_black

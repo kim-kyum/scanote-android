@@ -5,6 +5,9 @@ mkdir -p ci-out
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb logcat -c
+# 다른 앱(런처)의 '응답 없음' 창이 펜 시험 입력을 막지 않게 오류 창을 끈다
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell settings put global anr_show_background 0 || true
 adb shell am instrument -w -e class $PKG.PipelineTest $PKG.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee ci-out/instrument.txt
 adb logcat -d -v time > logcat-full.txt
 grep -E "scan2svg|python|AndroidRuntime|FATAL|chaquopy|TestRunner" logcat-full.txt | tail -n 500 > ci-out/logcat.txt
