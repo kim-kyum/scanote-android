@@ -1397,6 +1397,24 @@ def extract_rules(flat, u):
                 # 색 면 나누기에서 제 색 무리가 안 생겨 검정으로 뭉개지고 점선처럼 끊겼다(교과서 예시 탐구 칸) → 여기서 선으로
                 if float(col.max() - col.min()) > 24 and tw > thin_col:
                     continue
+                # 글자 속 가로획('동쪽에'의 ㅗ 획들이 번져 이어진 것)은 선 바로 위와 아래 양쪽에 잉크가 함께 붙어 있다(ㄷ·ㅇ·ㅉ·ㄱ).
+                # 진짜 선(밑줄·상자 변·표 괘선)은 위아래가 대부분 비어 있고 양쪽에 다 붙는 곳은 교차점뿐이다
+                d1 = int(tw / 2) + 3
+                both = None
+                for d in (d1, d1 + 2):
+                    if horiz:
+                        up = gray[max(0, ci - d), a0 + ra:a0 + rb] if ci - d >= 0 else None
+                        dn = gray[min(H - 1, ci + d), a0 + ra:a0 + rb] if ci + d < H else None
+                    else:
+                        up = gray[a0 + ra:a0 + rb, max(0, ci - d)] if ci - d >= 0 else None
+                        dn = gray[a0 + ra:a0 + rb, min(W - 1, ci + d)] if ci + d < W else None
+                    if up is None or dn is None:
+                        continue
+                    thr_ = max(6.0, 0.4 * (paper_g - g))
+                    bb = ((paper_g - up) > thr_) & ((paper_g - dn) > thr_)
+                    both = bb if both is None else (both | bb)
+                if both is not None and both.mean() > 0.3:
+                    continue
                 sw = float(np.clip(float(band.sum()) / max(paper_g - g, 1.0), 0.8, max(1.0, tw)))
                 found.append(dict(h=horiz, c=ctr, a=float(a0 + ra), b=float(a0 + rb), tw=tw, sw=sw, g=g, col=col))
 
@@ -2287,7 +2305,10 @@ def find_text_lines(cmap, comps, cand, H, W, u):
             if len(g) >= 4:
                 g = np.array(g)
                 hm = float(np.median(comps[g, 4]))
-                drop += list(g[(np.maximum(comps[g, 3], comps[g, 4]) > 3.0 * hm) & (comps[g, 4] > 1.6 * hm)])
+                # 높이는 줄의 큰 글자(75% 분위)와 견준다: 한글은 자모가 따로 떨어진 작은 조각이 많아 가운데값이 낮다.
+                # 흐린 사진에서 '동쪽'처럼 두 글자가 붙은 조각(폭 52·높이 28)을 그림 조각으로 빼 줄이 둘로 끊겼었다(기기 교과서 예시)
+                ht = max(hm, float(np.percentile(comps[g, 4], 75)))
+                drop += list(g[(np.maximum(comps[g, 3], comps[g, 4]) > 3.0 * hm) & (comps[g, 4] > 1.6 * ht)])
         if not drop:
             break
         ids = np.setdiff1d(ids, drop)
