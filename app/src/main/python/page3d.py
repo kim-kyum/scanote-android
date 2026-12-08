@@ -176,12 +176,15 @@ def edge_points(gray, quad, n=90, rfrac=0.035):
         # 종이 경계는 '계단'(바깥은 계속 어둡고 안은 계속 밝음)이고, 상자 선·글자는 '골짜기'(양쪽 다 밝음)다.
         # 그래서 몇 px 떨어진 안쪽 평균 − 바깥쪽 평균이 가장 큰 곳을 찾고, 그 둘레에서 기울기가 가장 센 곳으로 다듬는다
         cs = np.concatenate([np.zeros((len(prof), 1), np.float32), np.cumsum(prof, 1)], 1)
-        a0, a1 = 3, 13
+        a0, a1, a2 = 3, 13, 34
         nT = prof.shape[1]
-        jj = np.arange(a1, nT - a1)
+        jj = np.arange(a2, nT - a1)
         inner = (cs[:, jj + a1 + 1] - cs[:, jj + a0]) / (a1 - a0 + 1)
         outer = (cs[:, jj - a0 + 1] - cs[:, jj - a1]) / (a1 - a0 + 1)
+        # 더 바깥(14~34px)도 어두워야 계단이다: 머리 상자 윗선처럼 바로 바깥만 어두운 굵은 선을 종이 끝으로 잡던 것을 막는다
+        far = (cs[:, jj - a1] - cs[:, jj - a2]) / (a2 - a1)
         step = inner - outer
+        step = np.where(inner - far < 0.4 * step, 0.0, step)   # 진짜 종이 끝의 점수·자리는 그대로(바깥이 밝으면 버리기만)
         js = jj[step.argmax(1)]
         ok = step.max(1) > 15
         g = np.zeros_like(prof)

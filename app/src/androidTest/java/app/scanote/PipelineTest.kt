@@ -104,12 +104,29 @@ class PipelineTest {
             val rt = Pipeline.runPage(ctx, tb.src(doc), tb.dir(doc), onLog = { note("tb " + it) }, debug = true)
             // 중간 그림·OCR에 준 그림·ML Kit 단어 상자(줄이 쪼개지거나 겹쳐 읽히는 원인 찾기용)
             File(tb.dir(doc), "debug").takeIf { it.isDirectory }?.copyRecursively(File(out, "tb_debug"), overwrite = true)
+            File(tb.dir(doc), "trace").takeIf { it.isDirectory }?.copyRecursively(File(out, "tb_trace"), overwrite = true)
             note("textbook ${(SystemClock.elapsedRealtime() - tt) / 1000.0}s ok=${rt.optBoolean("ok")} " +
                 "counts=${rt.optJSONObject("stats")?.optJSONObject("counts")}")
             listOf("result_compare.jpg", "result.svg", "result_report.json").forEach {
                 File(tb.dir(doc), it).takeIf { f -> f.exists() }?.copyTo(File(out, "tb_$it"), overwrite = true)
             }
             doc.pages.remove(tb)
+            Store.save(doc)
+        }
+
+        // 1-4) 앱 안 예시의 코드 쪽(정보 BFS): ML Kit가 '#'·괄호를 어떻게 읽는지 PC에서 다시 틀어 보려고 원자료(trace)를 남긴다
+        val cdIn = File(ctx.cacheDir, "code.jpg")
+        val hasCd = runCatching { ctx.assets.open("samples/06_code_tilt.jpg").use { i -> cdIn.outputStream().use { i.copyTo(it) } } }.isSuccess
+        if (hasCd) {
+            val cd = Store.addPage(doc, cdIn)
+            val tt = SystemClock.elapsedRealtime()
+            val rc = Pipeline.runPage(ctx, cd.src(doc), cd.dir(doc), onLog = { note("code " + it) })
+            File(cd.dir(doc), "trace").takeIf { it.isDirectory }?.copyRecursively(File(out, "code_trace"), overwrite = true)
+            note("code ${(SystemClock.elapsedRealtime() - tt) / 1000.0}s ok=${rc.optBoolean("ok")}")
+            listOf("result_compare.jpg", "result.svg").forEach {
+                File(cd.dir(doc), it).takeIf { f -> f.exists() }?.copyTo(File(out, "code_$it"), overwrite = true)
+            }
+            doc.pages.remove(cd)
             Store.save(doc)
         }
 

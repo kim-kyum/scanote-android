@@ -16,8 +16,8 @@ import scan2svg as S
 class _DeviceOcr:
     char_y = True  # 글자 상자의 세로 중심도 준다 → 다시 읽기를 줄들을 쌓은 몇 장으로 끝낼 수 있다
 
-    def __init__(self, bridge, tmp_dir, debug_dir=None):
-        self.bridge, self.tmp_dir, self.n, self.debug_dir = bridge, tmp_dir, 0, debug_dir
+    def __init__(self, bridge, tmp_dir, debug_dir=None, trace_dir=None):
+        self.bridge, self.tmp_dir, self.n, self.debug_dir, self.trace_dir = bridge, tmp_dir, 0, debug_dir, trace_dir
 
     def __call__(self, img, single_line, lang):
         self.n += 1
@@ -28,6 +28,15 @@ class _DeviceOcr:
             cv2.imwrite(os.path.join(self.debug_dir, f"ocr_{self.n:02d}.png"), img)
             with open(os.path.join(self.debug_dir, f"ocr_{self.n:02d}.json"), "w", encoding="utf-8") as fp:
                 fp.write(raw)
+        if self.trace_dir:  # 진단 묶음용(늘): ML Kit가 돌려준 그대로 + 준 그림 크기. PC에서 기기 결과를 다시 틀어 볼 수 있게
+            try:
+                d0 = json.loads(raw)
+                d0["shape"] = [int(img.shape[0]), int(img.shape[1])]
+                d0["single_line"], d0["lang"] = bool(single_line), str(lang)
+                with open(os.path.join(self.trace_dir, f"ocr_{self.n:02d}.json"), "w", encoding="utf-8") as fp:
+                    json.dump(d0, fp, ensure_ascii=False)
+            except Exception:
+                pass
         d = json.loads(raw)
         words = [dict(text=w["text"], x=float(w["x"]), y=float(w["y"]), w=float(w["w"]), h=float(w["h"]),
                       conf=float(w["conf"])) for w in d.get("words", []) if w.get("text", "").strip()]
@@ -104,7 +113,15 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         dbg = os.path.join(out_dir, "debug") if o.get("debug") else None
         if dbg:
             os.makedirs(dbg, exist_ok=True)
-        ocr = _DeviceOcr(bridge, cache_dir, dbg)
+        # 진단 묶음에 넣을 기기 OCR 기록(작은 JSON들 + 편 쪽 그림). 지난 변환의 것은 지운다
+        trace = os.path.join(out_dir, "trace")
+        try:
+            import shutil
+            shutil.rmtree(trace, ignore_errors=True)
+            os.makedirs(trace, exist_ok=True)
+        except Exception:
+            trace = None
+        ocr = _DeviceOcr(bridge, cache_dir, dbg, trace)
         S.OCR_BACKEND = ocr
         S.MATH_BACKEND = None
         if model_dir and os.path.exists(os.path.join(str(model_dir), "mfd.onnx")):
@@ -122,6 +139,13 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         cv2.imwrite(tmp + ".jpg", flat, [cv2.IMWRITE_JPEG_QUALITY, 90])
         os.replace(tmp + ".jpg", os.path.join(out_dir, "result_scan.jpg"))
         h, w = flat.shape[:2]
+        if trace:  # 재구성에 들어가는 그대로(무손실): PC에서 같은 입력으로 다시 돌린다(dev_local/run_replay.py)
+            try:
+                cv2.imwrite(os.path.join(trace, "prepared.png"), flat)
+                with open(os.path.join(trace, "prepared.json"), "w", encoding="utf-8") as fp:
+                    json.dump(dict(page_mm=list(prepared[1]) if prepared[1] else None, found=bool(prepared[2])), fp)
+            except Exception:
+                pass
         bridge.log(f"[1] 스캔 준비 {w}x{h} ({_t.time() - t0:.1f}s)")
         try:
             bridge.scanReady(int(w), int(h))

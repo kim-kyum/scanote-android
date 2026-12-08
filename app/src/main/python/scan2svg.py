@@ -2957,11 +2957,12 @@ def respace(fit, face):
     for w in fit.words[:-1]:
         n += len(w)
         had.add(n - 1)
-    spaces, cursor, seg0 = set(), 0.0, 0
+    spaces, cursor, seg0, sure, resynced = set(), 0.0, 0, set(), False
     for j in range(len(chars) - 1):
         a, b = chars[j], chars[j + 1]
         both, either = _is_cjk(a) and _is_cjk(b), _is_cjk(a) or _is_cjk(b)
-        if j not in had and not both:
+        # 문장 부호 뒤에 바로 한글이 오는 곳(돈다.그래서)도 본다
+        if j not in had and not both and not (a in ".,!?" and _is_cjk(b)):
             continue
         seg = chars[seg0:j + 1]  # 마지막으로 위치를 확인한 빈틈 이후의 글자들
         l0, r1 = ink(seg)
@@ -2970,12 +2971,28 @@ def respace(fit, face):
         if abs(starts[i] - edge) > max(2.5, 0.10 * REF * s):  # 예상한 자리에 빈틈이 없다: 판정할 근거가 없으니 그대로 둔다
             if j in had:
                 spaces.add(j)
+                # OCR이 빠뜨린 글자(23.5°의 °)·다른 글꼴 조각 때문에 예상 자리가 밀렸을 수 있다: OCR이 띄운 자리 가까이(0.6글자 안)에
+                # 띄어쓰기만 한 빈틈이 있으면 거기로 다시 맞춘다. 안 그러면 줄 끝까지 판정을 못 해 붙은 낱말(위치에따라)이 그대로 남는다
+                # 단, 띄어쓰기 폭만 한 빈틈이 가까이(0.45글자 안) 있을 때만. 다시 맞춘 뒤로는 OCR이 띄운 곳을 지우지 않는다
+                # (OCR이 글자를 빠뜨리면 엉뚱한 빈틈에 맞춰 줄 끝까지 띄어쓰기가 한 글자씩 밀렸다: 둘레 일 → 둘레일 년 에)
+                g0_ = t_len(f, seg, fit.lang) * s - r1 + ink(b)[0]
+                sp_w = space_adv(f, a, b, fit.lang) * s
+                if abs(starts[i] - edge) <= 0.45 * REF * s and lens[i] >= g0_ + 0.75 * sp_w:
+                    cursor, seg0 = float(starts[i] + lens[i]), j + 1
+                    resynced = True
             continue
         g_no = t_len(f, seg, fit.lang) * s - r1 + ink(b)[0]
         g_sp = g_no + space_adv(f, a, b, fit.lang) * s
-        if (abs(lens[i] - g_sp) < abs(lens[i] - g_no)) if either else (j in had):
+        # OCR이 띄운 곳은 더 가까운 쪽으로, OCR이 안 띄운 곳에 새로 띄우는 것은 빈틈이 띄어쓰기 폭의 3/4을 넘을 때만
+        # (둘레를 → 둘레 를: 받침 글자 앞 빈틈이 넓어 보여 가운데값 기준으로는 잘못 띄웠다)
+        new_ok = lens[i] >= g_no + 0.75 * (g_sp - g_no)
+        keep_ = resynced or (abs(lens[i] - g_sp) < abs(lens[i] - g_no))
+        if (keep_ if j in had else new_ok) if either else (j in had):
             spaces.add(j)
+            if either and new_ok:
+                sure.add(j)
         cursor, seg0 = float(starts[i] + lens[i]), j + 1
+    fit.sp_sure = sure   # 잉크 빈틈으로 확인한 띄어쓰기(fix_spaces가 그려 보고 다시 붙이지 않게)
     if spaces == had:
         return False
     words, cur = [], ""
@@ -2994,13 +3011,17 @@ def fix_spaces(fit, face):
     남은 것은 '그려 보고' 지운다: 공백 하나를 뺀 문장을 같은 글꼴로 그렸을 때 원본과 더 잘 맞으면 그 공백은 가짜다."""
     def questionable(a, b):
         return _is_cjk(a[-1]) or _is_cjk(b[0])
+    fit.sp_sure = set()
     changed = respace(fit, face)
+    sure = getattr(fit, "sp_sure", set())
     words = list(fit.words)
     base = fit.coarse(face, small=False)
     while len(words) > 1:
         best = (base + 0.004, None)
         for k in range(len(words) - 1):
             if not questionable(words[k], words[k + 1]):
+                continue
+            if sum(len(w) for w in words[:k + 1]) - 1 in sure:   # 잉크 빈틈이 '띄어 씀'으로 확인된 곳은 붙이지 않는다
                 continue
             fit.set_words(words[:k] + [words[k] + words[k + 1]] + words[k + 2:])
             sc = fit.coarse(face, small=False)
@@ -3145,7 +3166,38 @@ def _fix_code_spacing(t):
     t2 = re.sub(rf"(\w)\. ?({_EXT})(?=\s|$)", r"\1.\2", t2, flags=re.I)
     t2 = re.sub(r"(\w)\.([a-z]) ([a-z]{1,3})(?=\s|$)",
                 lambda m: f"{m.group(1)}.{m.group(2)}{m.group(3)}" if re.fullmatch(_EXT, m.group(2) + m.group(3), re.I) else m.group(0), t2)
-    return t2
+    return _fix_code_brackets(t2)
+
+
+def _bal(t):
+    """괄호 짝이 안 맞는 정도(0이면 다 맞음)"""
+    st, bad = [], 0
+    pair = {")": "(", "]": "[", "}": "{"}
+    for ch in t:
+        if ch in "([{":
+            st.append(ch)
+        elif ch in pair:
+            if st and st[-1] == pair[ch]:
+                st.pop()
+            else:
+                bad += 1
+    return bad + len(st)
+
+
+def _fix_code_brackets(t):
+    """코드 줄의 빈 괄호 오독: 'order = [)' → '[]', '6: [I}' → '6: []}'. ML Kit는 ']'를 ')'·'I'·'|'·'l'로 읽곤 한다.
+    괄호 짝이 더 잘 맞게 될 때만 바꾼다(코드가 아닌 글·짝이 이미 맞는 줄은 그대로)."""
+    if "[" not in t and "(" not in t:
+        return t
+    b0 = _bal(t)
+    if b0 == 0:
+        return t
+    for pat, rep in ((r"\[\)", "[]"), (r"\[[I|l1](?=[\]\)\},:\s]|$)", "[]"), (r"\[[I|l]\]", "[]"), (r"\(\]", "()"),
+                     (r"\([I|l](?=[\)\]\},:\s]|$)", "()")):
+        t2 = re.sub(pat, rep, t)
+        if t2 != t and _bal(t2) < b0:
+            t, b0 = t2, _bal(t2)
+    return t
 
 
 def match_fonts(fits, faces, stats, blur=None):
@@ -3559,14 +3611,18 @@ def _rival_fix(fits, L, tol, doc):
             if len(w) < 2 or not L.known(w) or any(x[0] == a for x in f.ctx):
                 continue
             dw = doc.get(w, 0)
+            # 문장 끝(뒤에 . ! ?)의 '-다': 한나. → 한다. 처럼 마침표 앞 끝말은 '다'가 훨씬 흔하다
+            end_ = f.text[b:b + 1] in (".", "!") and not w.endswith("다")
             cands = []
             for c, ratio in L.rivals(w):
                 dc = doc.get(c, 0)
-                if ratio >= 2 or dc > dw:
-                    cands.append((min(dc, 3), ratio, c))
+                sent = end_ and c.endswith("다")
+                if ratio >= 2 or dc > dw or sent:
+                    cands.append((1 if sent else 0, min(dc, 3), ratio, c))
             if not cands:
                 continue
             cands.sort(reverse=True)
+            cands = [(dc, (ratio if not s_ else max(ratio, 50.0)), c) for s_, dc, ratio, c in cands]
             text0, best, tried = f.text, None, []
             for dc, ratio, c in cands[:3]:
                 t2 = text0[:a] + c + text0[b:]
@@ -6014,13 +6070,29 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 x1, y1 = int((comps[ids, 1] + comps[ids, 3]).max()), int((comps[ids, 2] + comps[ids, 4]).max())
                 ln["box"] = (x0, y0, x1, y1)
         lh = y1 - y0
+        hash_lead = False
         if len(ids) >= 3:  # 줄 맨 앞에 뚝 떨어져 있는 원·사각형은 글머리표/체크박스로 보고 글자에서 뺀다
             order = ids[np.argsort(comps[ids, 1])]
             f0 = order[0]
             _, fx, fy, fw, fh, _ = comps[f0]
             if comps[order[1:], 1].min() - (fx + fw) >= 0.35 * lh and fh >= 0.25 * lh:
                 Mi = cv2.copyMakeBorder((cmap[fy:fy + fh, fx:fx + fw] == f0).astype(np.uint8), 4, 4, 4, 4, cv2.BORDER_CONSTANT)
-                e = fit_primitive(Mi, u)
+                # 코드 주석의 '#'(흐리면 네모 덩어리처럼 보인다)은 글머리표가 아니다: 상자의 절반~3/4만 차 있고, 획 끝이 삐죽 나와
+                # 볼록 껍질을 덜 채운다(볼록한 정도 0.78~0.83; 속이 찬 ●■는 0.95 넘음), 구멍은 없거나 작다(○□ 체크박스는 크다).
+                # 사용자: "정보 bfs 코드에서 #을 인식을 잘 못하네"
+                fill_ = float(Mi.sum()) / max(1, fw * fh)
+                ff_ = Mi.copy()
+                cv2.floodFill(ff_, None, (0, 0), 1)
+                hole_ = float((ff_ == 0).sum()) / max(1, fw * fh)
+                cs_, _ = cv2.findContours(Mi, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+                sol_ = 1.0
+                if cs_:
+                    c_ = max(cs_, key=cv2.contourArea)
+                    sol_ = cv2.contourArea(c_) / max(1.0, cv2.contourArea(cv2.convexHull(c_)))
+                hash_lead = 0.45 < fill_ < 0.8 and hole_ < 0.2 and sol_ < 0.88 and 0.5 <= fw / max(1, fh) <= 1.3 \
+                    and fh >= 0.45 * lh
+                hash_lead = int(fw) if hash_lead else False
+                e = None if hash_lead else fit_primitive(Mi, u)
                 if e and len(e) == 1 and e[0]["type"] != "line":
                     ids = order[1:]
                     x0, y0 = int(comps[ids, 1].min()), int(comps[ids, 2].min())
@@ -6084,7 +6156,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             if hi - lo > 30:
                 ocr_img = np.clip((hi - gcrop) / (hi - lo), 0, 1)
         pre.append(dict(ids=ids, box=ln["box"], bg=bg, ink_label=ink_label, soft=soft.astype(np.float32), mask=m,
-                        ocr_img=ocr_img.astype(np.float32)))
+                        ocr_img=ocr_img.astype(np.float32), hash_lead=hash_lead))
     try:
         words, ocr_sheet = ocr_rows([p_["ocr_img"] for p_ in pre], lang) if pre else ([], None)
     except Exception as e:  # Tesseract가 없거나 언어 데이터가 없을 때: 글자도 도형(경로)으로 남긴다
@@ -6108,6 +6180,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         conf = float(np.mean([w["conf"] for w in ws])) if ws else 0.0
         if conf < 35 or not any(ch.isalnum() for ch in text):
             ws, conf = [], 0.0  # 첫 OCR이 못 읽은 줄: 아래 '다시 읽기'에서 한 번 더 기회를 준다
+        hw_ = p_.get("hash_lead")
+        if hw_ and ws:
+            # 맨 앞 조각이 '#' 꼴인데 OCR이 그 자리를 건너뛰었거나(방문한 정점) 닮은 글자로 읽었으면(H·丰·卄) '#'으로
+            x_ = float(ws[0].get("x", 0.0))
+            if ws[0]["text"] in ("H", "丰", "卄", "ㅐ", "＃", "井") and x_ < 0.7 * hw_:
+                ws = [dict(ws[0], text="#")] + ws[1:]
+            elif not ws[0]["text"].startswith("#") and x_ >= 0.7 * hw_:
+                ws = [dict(ws[0], text="#", x=0.0, w=float(hw_))] + ws
         f = LineFit(" ".join(w["text"] for w in ws), [w["text"] for w in ws], p_["soft"], p_["box"][0], p_["box"][1])
         f.ids, f.bg, f.ink_label, f.conf, f.mask, f.result = p_["ids"], p_["bg"], p_["ink_label"], conf, p_["mask"], None
         f.ocr_img = p_["ocr_img"]
@@ -6554,9 +6634,44 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     for ti, T_ in enumerate(tables):
         for k_ in T_["parts"]:
             rules[k_]["_tbl"] = ti
+    def tsnap(its):
+        """표 선들의 끝을 만나는 선에 맞춘다: 세로선이 맨 위·아래 가로선보다 몇 px 삐져나오거나 모자라지 않게
+        (사용자: "1쪽 표 자세히 보면 삐져나감"). 선 자리는 그대로 둔다(접힌 종이의 표는 선마다 몇 px씩 다르다)."""
+        tl_ = max(4.0, 5.0 * u)
+        hs_, vs_ = [], []   # 가로 (x0, x1, y) / 세로 (y0, y1, x)
+        for e in its:
+            if e["type"] == "line" and abs(e["y1"] - e["y2"]) < 1.5:
+                hs_.append((min(e["x1"], e["x2"]), max(e["x1"], e["x2"]), 0.5 * (e["y1"] + e["y2"])))
+            elif e["type"] == "line" and abs(e["x1"] - e["x2"]) < 1.5:
+                vs_.append((min(e["y1"], e["y2"]), max(e["y1"], e["y2"]), 0.5 * (e["x1"] + e["x2"])))
+            elif e["type"] == "rect":
+                x, y, w, h = e["x"], e["y"], e["w"], e["h"]
+                hs_ += [(x, x + w, y), (x, x + w, y + h)]
+                vs_ += [(y, y + h, x), (y, y + h, x + w)]
+
+        def end_y(x, y):   # 세로선 끝 (x, y) 가까이를 지나는 가로 요소의 y
+            c = [h_[2] for h_ in hs_ if h_[0] - tl_ <= x <= h_[1] + tl_ and 0 < abs(h_[2] - y) <= tl_]
+            return round(float(min(c, key=lambda v: abs(v - y))), 2) if c else y
+
+        def end_x(x, y):
+            c = [v_[2] for v_ in vs_ if v_[0] - tl_ <= y <= v_[1] + tl_ and 0 < abs(v_[2] - x) <= tl_]
+            return round(float(min(c, key=lambda v: abs(v - x))), 2) if c else x
+        out_ = []
+        for e in its:
+            e = dict(e)
+            if e["type"] == "line" and abs(e["x1"] - e["x2"]) < 1.5:
+                x = 0.5 * (e["x1"] + e["x2"])
+                e.update(y1=end_y(x, e["y1"]), y2=end_y(x, e["y2"]))
+            elif e["type"] == "line" and abs(e["y1"] - e["y2"]) < 1.5:
+                y = 0.5 * (e["y1"] + e["y2"])
+                e.update(x1=end_x(e["x1"], y), x2=end_x(e["x2"], y))
+            out_.append(e)
+        return out_
     for e in rules:
         if "_tbl" in e:
             tbl_items[e["_tbl"]].append({k_: v_ for k_, v_ in e.items() if k_ not in ("rule", "shape", "_tbl", "_fk")})
+    for ti in list(tbl_items):
+        tbl_items[ti] = tsnap(tbl_items[ti])
     shapes = [{k_: v_ for k_, v_ in e.items() if k_ not in ("rule", "shape")} for e in rules
               if e.get("shape") and "_tbl" not in e] + shapes
     rules = [e for e in rules if not e.get("shape") and "_tbl" not in e]

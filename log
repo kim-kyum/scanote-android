@@ -1,0 +1,2 @@
+Warning: Python version 3.10 may have fewer packages available. If you experience problems, try switching to version 3.8.
+Warning: SDK processing. This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.

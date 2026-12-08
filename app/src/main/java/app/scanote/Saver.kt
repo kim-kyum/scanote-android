@@ -174,7 +174,8 @@ object Saver {
             val p = doc.pages.getOrNull(i) ?: continue
             if ("ori" in kinds) out += Triple("ori", "${base}_${num(i)}_원본.jpg", i)
             if ("scn" in kinds && p.scannable) out += Triple("scn", "${base}_${num(i)}_스캔.jpg", i)
-            if ("diag" in kinds) out += Triple("diag", "${base}_${num(i)}_진단.zip", i)   // 실패한 쪽도 보낼 수 있게
+            // 진단 묶음: 한 쪽이면 그 쪽만, 여러 쪽이면 아래에서 모든 쪽을 zip 하나로(실패한 쪽도 보낼 수 있게)
+            if ("diag" in kinds && pages.size == 1) out += Triple("diag", "${base}_${num(i)}_진단.zip", i)
             if (!p.done) continue
             if ("rec_svg" in kinds) out += Triple("rec_svg", "${base}_${num(i)}_재구성.svg", i)
             if ("rec_png" in kinds) out += Triple("rec_png", "${base}_${num(i)}_재구성.png", i)
@@ -184,6 +185,8 @@ object Saver {
             if (done.size == 1 && pages.size == 1) out += Triple("pdf", "${base}_${num(done[0])}.pdf", done[0])
             else if (done.isNotEmpty()) out += Triple("pdf", "$base.pdf", -1)
         }
+        // 사용자(12/08): "진단 묶을 때, 모든 쪽이 하나의 파일로" — 쪽마다 따로 zip이면 몇 쪽만 받게 되곤 했다
+        if ("diag" in kinds && pages.size > 1) out += Triple("diag", "${base}_진단_${pages.size}쪽.zip", -1)
         return out
     }
 
@@ -200,7 +203,7 @@ object Saver {
         }
         beforeWork()
         val dlg = AlertDialog.Builder(a).setMessage("파일 만드는 중…").setCancelable(false).show()
-        Engine.background({ build(a, doc, plan) }) { r ->
+        Engine.background({ build(a, doc, plan, pages) }) { r ->
             dlg.dismiss()
             val (items, err) = r
             if (items.isEmpty()) {
@@ -213,7 +216,8 @@ object Saver {
     }
 
     /** 실제 파일들을 앱 폴더(out/export)에 만든다. 백그라운드에서. */
-    private fun build(a: Activity, doc: Doc, plan: List<Triple<String, String, Int>>): Pair<List<Item>, String> {
+    private fun build(a: Activity, doc: Doc, plan: List<Triple<String, String, Int>>,
+                      pages: List<Int>): Pair<List<Item>, String> {
         val dir = File(Pipeline.outDir(a), "export").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val items = mutableListOf<Item>()
         val errs = mutableListOf<String>()
@@ -233,7 +237,12 @@ object Saver {
                         tmp.delete()
                         items += Item(out, name, "image/png")
                     }
-                    "diag" -> { zipDiag(a, doc.pages[i].dir(doc), out); items += Item(out, name, "application/zip") }
+                    "diag" -> {
+                        val w = if (doc.pages.size >= 10) 2 else 1
+                        val dirs = if (i >= 0) listOf("" to doc.pages[i].dir(doc))
+                        else pages.mapNotNull { k -> doc.pages.getOrNull(k)?.let { (k + 1).toString().padStart(w, '0') + "쪽/" to it.dir(doc) } }
+                        zipDiag(a, dirs, out); items += Item(out, name, "application/zip")
+                    }
                     "pdf" -> {
                         val ps = if (i >= 0) listOf(doc.pages[i]) else doc.pages.filter { it.done || it.isSheet }
                         val r = Pipeline.exportPdf(a, doc, ps, out)
@@ -248,16 +257,20 @@ object Saver {
         return items to errs.joinToString("\n")
     }
 
-    /** 쪽 폴더의 파일을 zip으로(편집 원본 .pkl은 크고 기기 밖에선 안 써서 뺀다) + 마지막 파이썬 멈춤 기록 */
-    private fun zipDiag(ctx: Context, pageDir: File, out: File) {
+    /** 쪽 폴더(들)의 파일을 zip 하나로(편집 원본 .pkl은 크고 기기 밖에선 안 써서 뺀다) + 마지막 파이썬 멈춤 기록.
+     *  dirs: (zip 안 앞머리 "01쪽/" 또는 "", 쪽 폴더). trace/(기기 OCR 원자료)도 함께 들어간다 */
+    private fun zipDiag(ctx: Context, dirs: List<Pair<String, File>>, out: File) {
         java.util.zip.ZipOutputStream(out.outputStream().buffered()).use { z ->
             fun add(f: File, entry: String) {
                 z.putNextEntry(java.util.zip.ZipEntry(entry))
                 f.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
             }
-            pageDir.walkTopDown().filter { it.isFile && !it.name.endsWith(".pkl") }.forEach {
-                add(it, it.relativeTo(pageDir).invariantSeparatorsPath)
+            for ((prefix, pageDir) in dirs) {
+                if (!pageDir.isDirectory) continue
+                pageDir.walkTopDown().filter { it.isFile && !it.name.endsWith(".pkl") }.forEach {
+                    add(it, prefix + it.relativeTo(pageDir).invariantSeparatorsPath)
+                }
             }
             val fault = File(File(ctx.cacheDir, "scan2svg"), "py_fault.txt")
             if (fault.isFile && fault.length() > 0) add(fault, "py_fault.txt")
