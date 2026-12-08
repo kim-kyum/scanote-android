@@ -27,6 +27,8 @@ EOMI = sorted(set("""다 고 며 면 서 니 지 게 기 음 ㅁ ㄴ ㄹ 는 은
 는지 은지 ㄴ지 다가 다는 다고 라고 자고 냐고 도록 듯 듯이 므로 으므로 어야 아야 어요 아요 어라 아라 거든 는가 은가""".split()),
               key=len, reverse=True)
 
+_PREFINAL = ("었겠", "았겠", "였겠", "겠", "었", "았", "였", "으시", "시")
+
 # 닮은 자모(인쇄체에서 OCR이 헷갈리는 것)
 CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
@@ -140,6 +142,16 @@ class Lexicon:
                         self.stem.add(p[1][:-1])
                 else:
                     self.other.add(p[1])
+        # 학교 교과 용어(ko_school.txt): 사전·빈도표에 없는 교과서 낱말
+        sp = os.path.join(os.path.dirname(path), "ko_school.txt")
+        self.school = set()
+        if os.path.exists(sp):
+            with open(sp, encoding="utf-8") as f:
+                for line in f:
+                    w = line.strip()
+                    if w and not w.startswith("#") and len(w) >= 2:
+                        self.noun.add(w)
+                        self.school.add(w)
         # 음절 이음(앞 음절 → 뒤 음절) 횟수: 어절 빈도로 무게를 준다(로그로 눌러서)
         for w, c in self.freq.items():
             k = 1.0 + math.log(c)
@@ -164,6 +176,20 @@ class Lexicon:
                 return True
         return s in self.stem
 
+    def backed(self, w):
+        """실제로 쓰이는 근거가 있는 낱말인가: 어절 빈도표에 나오거나, 학교 용어(+조사)."""
+        if self.count(w) > 0 or w in self.school:
+            return True
+        return any(len(w) > len(j) and w.endswith(j) and w[:-len(j)] in self.school and josa_ok(w[:-len(j)], j) for j in JOSA)
+
+    def solid(self, w):
+        """합성(아는 체언 둘을 붙인 것)으로만 풀리는 낱말이 아닌가: 해량과(해+량), 란소와(란+소)는 known이지만 solid가 아니다."""
+        k = self._kcache.get(("s", w))
+        if k is None:
+            k = self._known(w, compound=False)
+            self._kcache[("s", w)] = k
+        return k
+
     def known(self, w):
         k = self._kcache.get(w)
         if k is None:
@@ -173,7 +199,7 @@ class Lexicon:
             self._kcache[w] = k
         return k
 
-    def _known(self, w):
+    def _known(self, w, compound=True):
         if not w:
             return True
         if w in self.freq or w in self.noun or w in self.other:
@@ -185,11 +211,11 @@ class Lexicon:
                 if not josa_ok(s, j) and (s in self.noun or s in self.freq):
                     return False
                 break
-        if len(w) >= 2 and w[-1] in NOUN_SUF and w[:-1] in self.noun and len(w[:-1]) >= 1 + (w[-1] in "도점값"):
+        if len(w) >= 2 and w[-1] in NOUN_SUF and w[:-1] in self.noun and len(w[:-1]) >= 1 + (w[-1] in "도점값" or not compound):
             return True
         # 체언 + 조사(조사 꼴이 받침과 맞아야: 결과을 ✗)
         for j in JOSA:
-            if len(w) > len(j) and w.endswith(j) and self._noun_like(w[:-len(j)]):
+            if len(w) > len(j) and w.endswith(j) and self._noun_like(w[:-len(j)], compound):
                 if not josa_ok(w[:-len(j)], j):
                     continue
                 return True
@@ -208,10 +234,23 @@ class Lexicon:
                     if self._stem_ok(stem):
                         return True
                 continue
-            if len(w) > len(e) and w.endswith(e) and self._stem_ok(w[:-len(e)]):
-                return True
+            if len(w) > len(e) and w.endswith(e):
+                s = w[:-len(e)]
+                if self._stem_ok(s):
+                    return True
+                # 선어말 어미(-겠-·-었-·-시-): 남기겠다고, 바뀌었으며
+                for pf in _PREFINAL:
+                    if len(s) > len(pf) and s.endswith(pf) and self._stem_ok(s[:-len(pf)]):
+                        return True
+                # ㅅ·ㄷ 불규칙(짓다 → 지은, 듣다 → 들어): 모음으로 시작하는 어미 앞에서 받침이 빠지거나 바뀐다
+                if e[0] in "으어아은을" and s:
+                    q = split_syl(s[-1])
+                    if q and q[2] in ("", "ㄹ"):
+                        s2 = s[:-1] + join_syl(q[0], q[1], "ㅅ" if q[2] == "" else "ㄷ")
+                        if s2 in self.stem:
+                            return True
         # 합성어: 아는 체언 둘로 나뉘는가
-        for i in range(2, len(w) - 1):
+        for i in (range(2, len(w) - 1) if compound else ()):
             if w[:i] in self.noun and (w[i:] in self.noun or self.known_short(w[i:])):
                 return True
         return False
@@ -224,10 +263,10 @@ class Lexicon:
                 return True
         return False
 
-    def _noun_like(self, s):
-        if len(s) >= 2 and s[-1] in NOUN_SUF and s[:-1] in self.noun:  # 명사 + 접미사(팀당, 과학부, 실험실 …)
+    def _noun_like(self, s, compound=True):
+        if len(s) >= 2 + (not compound) and s[-1] in NOUN_SUF and s[:-1] in self.noun:  # 명사 + 접미사(팀당, 과학부, 실험실 …)
             return True
-        return s in self.noun or s in self.freq or (len(s) >= 2 and any(
+        return s in self.noun or s in self.freq or (compound and len(s) >= 2 and any(
             s[:i] in self.noun and s[i:] in self.noun for i in range(1, len(s))))
 
     # ── 그럴듯함(음절 이음 로그 확률의 평균)
