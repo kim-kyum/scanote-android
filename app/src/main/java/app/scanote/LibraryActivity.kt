@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -14,7 +15,8 @@ import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ListView
+import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.TextView
 import java.io.File
 import java.text.SimpleDateFormat
@@ -22,67 +24,23 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-/** 첫 화면: 문서함. 새로 찍기·가져오기, 묶음 목록. */
+/** 첫 화면: 문서함. 새로 찍기·가져오기, 문서 카드 바둑판. */
 class LibraryActivity : Activity(), Engine.Listener {
-    private lateinit var list: ListView
+    private lateinit var grid: GridView
     private lateinit var empty: TextView
     private lateinit var fontInfo: TextView
+    private lateinit var countView: TextView
+    private lateinit var sectionView: TextView
     private val adapter = DocAdapter()
     private val thumbs = HashMap<String, Bitmap?>()
     private val thumbPool = Executors.newSingleThreadExecutor()
+    private var byName = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Ui.BG
-        val root = Ui.col(this).apply {
-            setBackgroundColor(Ui.BG)
-            val p = Ui.dpi(this@LibraryActivity, 16)
-            setPadding(p, p, p, 0)
-        }
-        val head = Ui.row(this)
-        head.addView(Ui.text(this, "문서함", 26f).apply { typeface = Ui.SERIF_BOLD }, Ui.lp(0, -2, 1f))
-        head.addView(Ui.icon(this, R.drawable.ic_font_download, "글꼴 추가(.ttf .otf)") { pickFonts() })
-        head.addView(Ui.icon(this, R.drawable.ic_settings, "설정") { SettingsDialog.show(this) })
-        root.addView(head)
-
-        // 큰 아이콘 단추: 찍기 · 가져오기 · 예시
-        val actions = Ui.row(this).apply { setPadding(0, Ui.dpi(context, 10), 0, Ui.dpi(context, 6)) }
-        for ((res, label, start) in listOf(Triple(R.drawable.ic_photo_camera, "스캔", DocActivity.START_CAMERA),
-                Triple(R.drawable.ic_photo_library, "사진", DocActivity.START_IMPORT),
-                Triple(R.drawable.ic_picture_as_pdf, "PDF", DocActivity.START_PDF),
-                Triple(R.drawable.ic_add, "노트", DocActivity.START_NOTE),
-                Triple(R.drawable.ic_science, "예시", DocActivity.START_SAMPLE))) {
-            val t = Ui.tile(this, res, label, start == DocActivity.START_CAMERA) { newDoc(start) }
-            actions.addView(t, LinearLayout.LayoutParams(0, Ui.dpi(this, 84), 1f).apply { setMargins(Ui.dpi(this@LibraryActivity, 4), 0, Ui.dpi(this@LibraryActivity, 4), 0) })
-        }
-        root.addView(actions)
-        fontInfo = Ui.text(this, "", 12f, Ui.DIM).apply { setPadding(Ui.dpi(context, 4), 0, 0, Ui.dpi(context, 8)) }
-        root.addView(fontInfo)
-
-        // 고르기 막대: 문서를 꾹 누르면 고르기가 시작되고, 고른 개수에 따라 할 수 있는 일이 바뀐다
-        selBar = Ui.row(this).apply {
-            background = Ui.round(Ui.SURFACE2, Ui.dp(context, 12f), Ui.LINE, Ui.dpi(context, 1))
-            setPadding(Ui.dpi(context, 6), Ui.dpi(context, 4), Ui.dpi(context, 6), Ui.dpi(context, 4))
-            visibility = View.GONE
-        }
-        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(selBar) },
-            Ui.lp(-1, -2).apply { bottomMargin = Ui.dpi(this@LibraryActivity, 8) })
-        list = ListView(this).apply {
-            divider = null
-            dividerHeight = Ui.dpi(context, 8)
-            adapter = this@LibraryActivity.adapter
-            setOnItemClickListener { _, _, pos, _ ->
-                val d = this@LibraryActivity.adapter.getItem(pos)
-                if (selected.isNotEmpty()) toggle(d) else openDoc(d.id)
-            }
-            setOnItemLongClickListener { _, _, pos, _ -> toggle(this@LibraryActivity.adapter.getItem(pos)); true }
-        }
-        empty = Ui.text(this, "아직 문서가 없습니다. 위에서 사진을 찍거나 가져와 보세요.", 15f, Ui.DIM).apply {
-            gravity = Gravity.CENTER; setPadding(0, Ui.dpi(context, 40), 0, 0)
-        }
-        root.addView(empty)
-        root.addView(list, Ui.lp(-1, 0, 1f))
-        setContentView(root)
+        byName = getPreferences(MODE_PRIVATE).getBoolean("byName", false)
+        buildUi()
 
         CrashLog.showIfAny(this)
         Engine.resume(this)
@@ -94,6 +52,134 @@ class LibraryActivity : Activity(), Engine.Listener {
             getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notif", true).apply()
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 88)
         }
+    }
+
+    private fun narrow() = resources.configuration.screenWidthDp < 600
+
+    /** 화면 짜기: 머리(제목·정렬·글꼴·설정) → 새로 만들기 칸 → 문서 카드 바둑판, 고르면 아래에 떠 있는 막대 */
+    private fun buildUi() {
+        val ctx = this
+        val nar = narrow()
+        val pad = Ui.dpi(ctx, if (nar) 16 else 28)
+        val frame = FrameLayout(ctx).apply { setBackgroundColor(Ui.BG) }
+        val root = Ui.col(ctx).apply { setPadding(pad, Ui.dpi(ctx, 14), pad, 0) }
+
+        val head = Ui.row(ctx)
+        head.addView(Ui.text(ctx, "문서함", if (nar) 26f else 30f).apply { typeface = Ui.SERIF_BOLD })
+        countView = Ui.text(ctx, "", 14f, Ui.DIM).apply { setPadding(Ui.dpi(ctx, 10), Ui.dpi(ctx, 8), 0, 0) }
+        head.addView(countView, Ui.lp(0, -2, 1f))
+        val sort = Ui.Seg(ctx, listOf(null to "최근 순", null to "이름 순"), 13f, 36) { i ->
+            byName = i == 1
+            getPreferences(MODE_PRIVATE).edit().putBoolean("byName", byName).apply()
+            refresh()
+        }.apply { set(if (byName) 1 else 0) }
+        head.addView(sort, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 8) })
+        head.addView(Ui.icon(ctx, R.drawable.ic_font_download, "글꼴 추가(.ttf .otf)") { pickFonts() })
+        head.addView(Ui.icon(ctx, R.drawable.ic_settings, "설정") { SettingsDialog.show(this) })
+        root.addView(head)
+
+        // 새로 만들기: 가장 많이 쓰는 '스캔'은 크게(잉크 칸), 나머지 넷은 옆에 작게
+        val others = listOf(Triple(R.drawable.ic_photo_library, "사진에서" to "갤러리 사진 고르기", DocActivity.START_IMPORT),
+            Triple(R.drawable.ic_picture_as_pdf, "PDF 열기" to "쪽마다 넣기", DocActivity.START_PDF),
+            Triple(R.drawable.ic_add, "빈 노트" to "필기만 하기", DocActivity.START_NOTE),
+            Triple(R.drawable.ic_science, "예시로 해 보기" to "가짜 시험지 사진", DocActivity.START_SAMPLE))
+        val scan = Ui.row(ctx).apply {
+            background = Ui.round(Ui.ACCENT, Ui.dp(ctx, 16f), Ui.ACCENT, Ui.dpi(ctx, 1))
+            setPadding(Ui.dpi(ctx, 20), 0, Ui.dpi(ctx, 16), 0)
+            addView(ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_photo_camera)
+                imageTintList = android.content.res.ColorStateList.valueOf(Ui.ON_ACCENT)
+            }, LinearLayout.LayoutParams(Ui.dpi(ctx, if (nar) 36 else 48), Ui.dpi(ctx, if (nar) 36 else 48)))
+            addView(Ui.col(ctx).apply {
+                setPadding(Ui.dpi(ctx, 16), 0, 0, 0)
+                addView(Ui.text(ctx, "스캔하기", if (nar) 18f else 21f, Ui.ON_ACCENT, bold = true))
+                addView(Ui.text(ctx, "종이를 찍으면 글자·도형으로", 13f, Ui.ON_ACCENT).apply { alpha = 0.75f })
+            })
+            contentDescription = "스캔하기"
+            setOnClickListener { newDoc(DocActivity.START_CAMERA) }
+        }
+        fun small(res: Int, t1: String, t2: String, start: String, withSub: Boolean) = Ui.col(ctx).apply {
+            background = Ui.round(Ui.SURFACE2, Ui.dp(ctx, 16f), Ui.LINE, Ui.dpi(ctx, 1))
+            gravity = if (withSub) Gravity.CENTER_VERTICAL else Gravity.CENTER
+            setPadding(Ui.dpi(ctx, if (withSub) 16 else 6), Ui.dpi(ctx, 8), Ui.dpi(ctx, 6), Ui.dpi(ctx, 8))
+            addView(ImageView(ctx).apply {
+                setImageResource(res); imageTintList = android.content.res.ColorStateList.valueOf(Ui.ON)
+            }, LinearLayout.LayoutParams(Ui.dpi(ctx, 28), Ui.dpi(ctx, 28)).apply { bottomMargin = Ui.dpi(ctx, 6) })
+            addView(Ui.text(ctx, t1, if (withSub) 15f else 12f, bold = withSub).apply { isSingleLine = true })
+            if (withSub) addView(Ui.text(ctx, t2, 12f, Ui.DIM).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })
+            contentDescription = t1
+            setOnClickListener { newDoc(start) }
+        }
+        val gap = Ui.dpi(ctx, 12)
+        if (nar) {
+            root.addView(scan, Ui.lp(-1, Ui.dpi(ctx, 76)).apply { topMargin = Ui.dpi(ctx, 14) })
+            val r = Ui.row(ctx)
+            for ((k, o) in others.withIndex()) r.addView(small(o.first, o.second.first.substringBefore(" "), "", o.third, false),
+                LinearLayout.LayoutParams(0, Ui.dpi(ctx, 72), 1f).apply { if (k > 0) marginStart = Ui.dpi(ctx, 8) })
+            root.addView(r, Ui.lp(-1, -2).apply { topMargin = Ui.dpi(ctx, 8) })
+        } else {
+            val r = Ui.row(ctx)
+            r.addView(scan, LinearLayout.LayoutParams(0, Ui.dpi(ctx, 104), 1.35f))
+            for (o in others) r.addView(small(o.first, o.second.first, o.second.second, o.third, true),
+                LinearLayout.LayoutParams(0, Ui.dpi(ctx, 104), 1f).apply { marginStart = gap })
+            root.addView(r, Ui.lp(-1, -2).apply { topMargin = Ui.dpi(ctx, 18) })
+        }
+        fontInfo = Ui.text(ctx, "", 12f, Ui.DIM).apply { setPadding(Ui.dpi(ctx, 2), Ui.dpi(ctx, 8), 0, 0) }
+        root.addView(fontInfo)
+        sectionView = Ui.text(ctx, "", 14f, Ui.DIM, bold = true).apply { setPadding(Ui.dpi(ctx, 2), Ui.dpi(ctx, 18), 0, Ui.dpi(ctx, 10)) }
+        root.addView(sectionView)
+
+        // 카드 바둑판: 화면 너비에 맞춰 칸 수를 정한다(태블릿 가로 6칸, 폰 2칸)
+        val gapDp = if (nar) 12 else 18
+        val colGap = Ui.dpi(ctx, gapDp)
+        val minCard = if (nar) 150 else 170
+        val avail = resources.configuration.screenWidthDp - 2 * (if (nar) 16 else 28)
+        val cols = ((avail + gapDp) / (minCard + gapDp)).coerceIn(2, 8)
+        grid = GridView(ctx).apply {
+            numColumns = cols
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            horizontalSpacing = colGap
+            verticalSpacing = Ui.dpi(ctx, 20)
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            clipToPadding = false
+            setPadding(0, 0, 0, Ui.dpi(ctx, 110))   // 떠 있는 고르기 막대에 마지막 줄이 가리지 않게
+            isVerticalScrollBarEnabled = false
+            adapter = this@LibraryActivity.adapter
+            setOnItemClickListener { _, _, pos, _ ->
+                val d = this@LibraryActivity.adapter.getItem(pos)
+                if (selected.isNotEmpty()) toggle(d) else openDoc(d.id)
+            }
+            setOnItemLongClickListener { _, _, pos, _ -> toggle(this@LibraryActivity.adapter.getItem(pos)); true }
+        }
+        empty = Ui.text(ctx, "아직 문서가 없어요.\n위의 '스캔하기'로 종이를 찍거나, '예시로 해 보기'로 먼저 둘러보세요.", 15f, Ui.DIM).apply {
+            gravity = Gravity.CENTER; setPadding(0, Ui.dpi(ctx, 48), 0, 0)
+        }
+        root.addView(empty)
+        root.addView(grid, Ui.lp(-1, 0, 1f))
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+
+        // 고르기 막대: 문서를 꾹 누르면 아래에 떠오르고, 고른 개수에 따라 할 수 있는 일이 바뀐다
+        selBar = Ui.row(ctx).apply {
+            Ui.floating(this, Ui.ACCENT, Ui.ACCENT)
+            setPadding(Ui.dpi(ctx, 10), Ui.dpi(ctx, 8), Ui.dpi(ctx, 12), Ui.dpi(ctx, 8))
+        }
+        selWrap = android.widget.HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            val p = Ui.dpi(ctx, 14); setPadding(p, p, p, p)
+            addView(selBar)
+            visibility = View.GONE
+        }
+        frame.addView(selWrap, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = Ui.dpi(ctx, 10)
+        })
+        setContentView(frame)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        buildUi()   // 돌리거나 폴드를 펴면 칸 수와 새로 만들기 칸 모양이 바뀐다
+        refresh(); updateSelBar()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -119,10 +205,17 @@ class LibraryActivity : Activity(), Engine.Listener {
     }
 
     private fun refresh() {
-        adapter.docs = Store.all(this)
+        val all = Store.all(this)
+        adapter.docs = if (byName) {
+            val col = java.text.Collator.getInstance(Locale.KOREAN)
+            all.sortedWith { a, b -> col.compare(a.title, b.title) }
+        } else all
         selected.retainAll(adapter.docs.map { it.id }.toSet())
         adapter.notifyDataSetChanged()
         empty.visibility = if (adapter.docs.isEmpty()) View.VISIBLE else View.GONE
+        countView.text = if (all.isEmpty()) "" else "${all.size}개"
+        sectionView.text = if (byName) "이름 순" else "최근 문서"
+        sectionView.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
         val n = Pipeline.userFontDir(this).listFiles()?.count { it.isFile } ?: 0
         fontInfo.text = if (n > 0) "추가한 글꼴 ${n}개" else ""
         fontInfo.visibility = if (n > 0) View.VISIBLE else View.GONE
@@ -160,6 +253,7 @@ class LibraryActivity : Activity(), Engine.Listener {
 
     // ───────────── 고르기 ─────────────
     private lateinit var selBar: LinearLayout
+    private lateinit var selWrap: View
     private val selected = LinkedHashSet<String>()   // 고른 순서 = 합칠 때의 순서
 
     private fun toggle(d: Doc) {
@@ -182,11 +276,21 @@ class LibraryActivity : Activity(), Engine.Listener {
     private fun updateSelBar() {
         selBar.removeAllViews()
         val docs = selDocs()
-        if (docs.isEmpty()) { selBar.visibility = View.GONE; return }
-        selBar.visibility = View.VISIBLE
-        selBar.addView(Ui.icon(this, R.drawable.ic_close, "고르기 그만") { clearSel() })
-        selBar.addView(Ui.text(this, "${docs.size}개 고름", 15f, bold = true).apply { setPadding(Ui.dpi(context, 4), 0, Ui.dpi(context, 10), 0) })
-        fun chip(t: String, f: () -> Unit) = selBar.addView(Ui.chip(this, t, false) { f() }, Ui.lp().apply { marginEnd = Ui.dpi(this@LibraryActivity, 6) })
+        if (docs.isEmpty()) { selWrap.visibility = View.GONE; return }
+        selWrap.visibility = View.VISIBLE
+        // 잉크색 막대 위라서 글자·아이콘은 바탕색으로
+        selBar.addView(Ui.icon(this, R.drawable.ic_close, "고르기 그만") { clearSel() }.apply {
+            imageTintList = android.content.res.ColorStateList.valueOf(Ui.ON_ACCENT)
+        })
+        selBar.addView(Ui.text(this, "${docs.size}개 고름", 15f, Ui.ON_ACCENT, bold = true).apply { setPadding(Ui.dpi(context, 4), 0, Ui.dpi(context, 14), 0) })
+        fun chip(t: String, f: () -> Unit) = selBar.addView(Ui.button(this, t, 1) { f() }.apply {
+            val danger = t == "삭제"
+            val red = if (Ui.NIGHT) 0xFF9A2F24.toInt() else 0xFFF0B4A8.toInt()   // 잉크 막대 위에서 잘 보이는 빨강
+            background = Ui.round(Ui.ACCENT, Ui.dp(context, 12f), if (danger) red else Ui.ON_ACCENT, Ui.dpi(context, 1))
+            setTextColor(if (danger) red else Ui.ON_ACCENT)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            val ph = Ui.dpi(context, 14); val pv = Ui.dpi(context, 7); setPadding(ph, pv, ph, pv)
+        }, Ui.lp().apply { marginEnd = Ui.dpi(this@LibraryActivity, 8) })
         if (docs.size == 1) {
             val d = docs[0]
             chip("열기") { clearSel(); openDoc(d.id) }
@@ -194,8 +298,8 @@ class LibraryActivity : Activity(), Engine.Listener {
             chip("이름 바꾸기") { rename(d) }
             chip("삭제") { confirmDelete(docs) }
         } else {
-            chip("PDF 내보내기(각각)") { Saver.exportDocs(this, docs, merged = false) }
-            chip("PDF 합쳐 내보내기") { Saver.exportDocs(this, docs, merged = true) }
+            chip("PDF 각각") { Saver.exportDocs(this, docs, merged = false) }
+            chip("PDF 하나로 합치기") { Saver.exportDocs(this, docs, merged = true) }
             chip("삭제") { confirmDelete(docs) }
         }
         if (docs.size < adapter.docs.size) chip("모두 고르기") {
@@ -271,50 +375,86 @@ class LibraryActivity : Activity(), Engine.Listener {
         override fun getItem(p: Int) = docs[p]
         override fun getItemId(p: Int) = p.toLong()
 
+        /**
+         * 카드: [종이 미리보기 칸(쪽 수 딱지·고름 표시·진행 막대)] + 제목(두 줄까지) + 날짜/상태.
+         * 칸 높이는 칸 너비 × 1.25(A4 세로 종이가 알맞게 들어가는 비율).
+         */
         override fun getView(p: Int, convert: View?, parent: ViewGroup): View {
             val ctx = this@LibraryActivity
-            val row = (convert as? LinearLayout) ?: Ui.row(ctx).apply {
-                background = Ui.round(Ui.SURFACE, Ui.dp(ctx, 14f), Ui.LINE, Ui.dpi(ctx, 1))
-                val pd = Ui.dpi(ctx, 10)
-                setPadding(pd, pd, pd, pd)
-                addView(ImageView(ctx).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    background = Ui.round(0xFFFFFFFF.toInt(), Ui.dp(ctx, 6f))
-                    clipToOutline = true
-                }, LinearLayout.LayoutParams(Ui.dpi(ctx, 64), Ui.dpi(ctx, 88)))
-                addView(Ui.col(ctx).apply {
-                    setPadding(Ui.dpi(ctx, 14), 0, 0, 0)
-                    addView(Ui.text(ctx, "", 17f, bold = true))
-                    addView(Ui.text(ctx, "", 13f, Ui.DIM))
+            val card = (convert as? LinearLayout) ?: Ui.col(ctx).apply {
+                val box = FrameLayout(ctx).apply {
+                    val pd = Ui.dpi(ctx, 10); setPadding(pd, pd, pd, pd)
+                    addView(ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER }, FrameLayout.LayoutParams(-1, -1))
+                    // 쪽 수 딱지(오른쪽 아래)
+                    addView(Ui.text(ctx, "", 11f, Ui.ON_ACCENT, bold = true).apply {
+                        background = Ui.round(Ui.ACCENT, Ui.dp(ctx, 8f))
+                        setPadding(Ui.dpi(ctx, 8), Ui.dpi(ctx, 2), Ui.dpi(ctx, 8), Ui.dpi(ctx, 2))
+                    }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                        bottomMargin = Ui.dpi(ctx, 6); marginEnd = Ui.dpi(ctx, 4)
+                    })
+                    // 고름 표시(오른쪽 위 잉크 동그라미 + 체크)
+                    addView(ImageView(ctx).apply {
+                        setImageResource(R.drawable.ic_check)
+                        imageTintList = android.content.res.ColorStateList.valueOf(Ui.ON_ACCENT)
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.OVAL
+                            setColor(Ui.ACCENT); setStroke(Ui.dpi(ctx, 2), Ui.BG)
+                        }
+                        val q = Ui.dpi(ctx, 4); setPadding(q, q, q, q)
+                    }, FrameLayout.LayoutParams(Ui.dpi(ctx, 30), Ui.dpi(ctx, 30), Gravity.TOP or Gravity.END))
+                    // 변환 진행(아래)
                     addView(android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
                         max = 1000
                         progressTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
-                    }, LinearLayout.LayoutParams(-1, Ui.dpi(ctx, 6)).apply { topMargin = Ui.dpi(ctx, 6) })
-                }, Ui.lp(0, -2, 1f))
+                    }, FrameLayout.LayoutParams(-1, Ui.dpi(ctx, 6), Gravity.BOTTOM).apply { bottomMargin = Ui.dpi(ctx, 34) })
+                }
+                addView(box, LinearLayout.LayoutParams(-1, Ui.dpi(ctx, 200)))
+                addView(Ui.text(ctx, "", 15f, bold = true).apply {
+                    maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(Ui.dpi(ctx, 2), Ui.dpi(ctx, 8), Ui.dpi(ctx, 2), 0)
+                })
+                addView(Ui.text(ctx, "", 12f, Ui.DIM).apply {
+                    isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(Ui.dpi(ctx, 2), Ui.dpi(ctx, 2), Ui.dpi(ctx, 2), 0)
+                })
             }
             val d = docs[p]
             val on = d.id in selected
-            row.background = if (on) Ui.round(Ui.SURFACE2, Ui.dp(ctx, 14f), Ui.ACCENT, Ui.dpi(ctx, 3))
-            else Ui.round(Ui.SURFACE, Ui.dp(ctx, 14f), Ui.LINE, Ui.dpi(ctx, 1))
-            val img = row.getChildAt(0) as ImageView
-            val texts = row.getChildAt(1) as LinearLayout
-            (texts.getChildAt(0) as TextView).text = d.title
+            val box = card.getChildAt(0) as FrameLayout
+            // 칸 너비에 맞춰 높이(바둑판 칸 너비는 놓인 뒤에 정해진다)
+            val cw = (parent as? GridView)?.columnWidth ?: 0
+            if (cw > 0) {
+                val h = (cw * 1.25f).toInt()
+                if (box.layoutParams.height != h) box.layoutParams = LinearLayout.LayoutParams(-1, h)
+            }
+            box.background = if (on) Ui.round(Ui.SURFACE2, Ui.dp(ctx, 14f), Ui.ACCENT, Ui.dpi(ctx, 3))
+                else Ui.round(Ui.SURFACE, Ui.dp(ctx, 14f), Ui.LINE, Ui.dpi(ctx, 1))
+            val img = box.getChildAt(0) as ImageView
+            val badge = box.getChildAt(1) as TextView
+            val check = box.getChildAt(2)
+            val bar = box.getChildAt(3) as android.widget.ProgressBar
+            val title = card.getChildAt(1) as TextView
+            val meta = card.getChildAt(2) as TextView
+            title.text = d.title
+            badge.text = "${d.pages.size}쪽"
+            badge.visibility = if (d.pages.isEmpty()) View.GONE else View.VISIBLE
+            check.visibility = if (on) View.VISIBLE else View.GONE
             val busy = d.pages.count { it.status == Page.STATUS_QUEUED || it.status == Page.STATUS_RUNNING }
             // 문서 전체 진행도: 끝난 쪽 + 변환 중인 쪽의 진행도
-            val bar = texts.getChildAt(2) as android.widget.ProgressBar
+            val doneN = d.pages.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
+            val run = d.pages.sumOf { (Engine.progress(d.id, it.id)?.first ?: 0f).toDouble() }
+            val frac = if (d.pages.isEmpty()) 0.0 else (doneN + run) / d.pages.size
             if (busy > 0 && d.pages.isNotEmpty()) {
-                val doneN = d.pages.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
-                val run = d.pages.sumOf { (Engine.progress(d.id, it.id)?.first ?: 0f).toDouble() }
                 bar.visibility = View.VISIBLE
-                bar.progress = ((doneN + run) / d.pages.size * 1000).toInt()
+                bar.progress = (frac * 1000).toInt()
             } else bar.visibility = View.GONE
             val failed = d.pages.count { it.status == Page.STATUS_FAILED }
-            val date = SimpleDateFormat("yyyy.M.d HH:mm", Locale.KOREA).format(Date(d.created))
-            (texts.getChildAt(1) as TextView).text = buildString {
-                append("${d.pages.size}쪽 · $date")
-                if (busy > 0) append(" · 변환 중 ${busy}쪽")
+            val date = SimpleDateFormat(if (isThisYear(d.created)) "M.d HH:mm" else "yyyy.M.d", Locale.KOREA).format(Date(d.created))
+            meta.text = buildString {
+                if (busy > 0) append("변환 중 · ${(frac * 100).toInt()}%") else append(date)
                 if (failed > 0) append(" · 실패 ${failed}쪽")
             }
+            meta.setTextColor(if (failed > 0) Ui.DANGER else Ui.DIM)
             img.tag = d.id
             if (thumbs.containsKey(d.id)) img.setImageBitmap(thumbs[d.id]) else {
                 img.setImageBitmap(null)
@@ -323,7 +463,7 @@ class LibraryActivity : Activity(), Engine.Listener {
                     thumbs[d.id] = null
                     thumbPool.execute {
                         val f = listOf(first.preview(d), first.src(d)).firstOrNull { it.exists() }
-                        val b = f?.let { decodeSmall(it, 200) }
+                        val b = f?.let { decodeSmall(it, 260) }
                         runOnUiThread {
                             thumbs[d.id] = b
                             if (img.tag == d.id) img.setImageBitmap(b)
@@ -331,8 +471,15 @@ class LibraryActivity : Activity(), Engine.Listener {
                     }
                 }
             }
-            return row
+            return card
         }
+    }
+
+    private fun isThisYear(t: Long): Boolean {
+        val c = java.util.Calendar.getInstance()
+        val y = c.get(java.util.Calendar.YEAR)
+        c.timeInMillis = t
+        return c.get(java.util.Calendar.YEAR) == y
     }
 
     private fun decodeSmall(f: File, target: Int): Bitmap? {

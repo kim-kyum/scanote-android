@@ -4288,6 +4288,16 @@ def _circle_split(M, u):
     if best is None or best[0] < 0.8:
         return None
     _, cx, cy, r = best
+    # 속이 찬 덩어리(색칠한 지구 등)는 테두리 원이 아니다: 두께가 반지름에 가깝거나 안쪽이 대부분 칠해져 있으면
+    # 굵은 고리로 맞추지 않는다(교과서 '여름' 지구가 가운데 흰 구멍 난 굵은 고리가 됐다)
+    if t > 0.6 * r:
+        return None
+    ri = r - t / 2 - 1.5
+    if ri > 2:
+        yy, xx = np.ogrid[:h, :w]
+        inside = (xx - cx) ** 2 + (yy - cy) ** 2 <= ri * ri
+        if inside.sum() and float(M[inside].mean()) > 0.5:
+            return None
     circ = dict(type="ellipse", cx=cx + 0.5, cy=cy + 0.5, rx=r, ry=r, sw=max(1.0, t), stroke=1)
     cm = (shape_mask(circ, M.shape) >= 128).astype(np.uint8)
     cm = cv2.dilate(cm, np.ones((5, 5), np.uint8))

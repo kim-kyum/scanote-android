@@ -48,7 +48,7 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   새 판을 만들 때마다 이 파일 숫자를 하나 올려 함께 커밋한다. 그래야 GitHub Releases `build-N`도 기기에 덮어 설치된다.
   (1035까지 GitHub 빌드는 run 번호(50대)라서 1000번대가 깔린 기기에 "앱이 설치되지 않음"으로 거부됐다)
 - 에뮬레이터용은 `-Pabis=x86_64`, 계기 시험은 `assembleDebugAndroidTest` 후 `adb shell am instrument`.
-- **이 PC(2026-11-30 준비)**: 도구는 모두 `D:\AndroidBuild`(한글 없는 경로)에 있다. Git Bash에서 `source /d/AndroidBuild/env.sh` 하면
+- **이 PC(2026-11-30 준비)**: 도구는 모두 `D:\Projects\AndroidBuild`(한글 없는 경로)에 있다. Git Bash에서 `source /d/Projects/AndroidBuild/env.sh` 하면
   JDK 17·Gradle 8.7·SDK·adb·Python 3.10(`python3` 포함)이 PATH에 잡힌다. Python 3.10은 py 런처에 등록되지 않았으므로
   gradle에 `-PbuildPython=$BUILD_PY`를 붙인다. 첫 빌드 약 13분.
 - `python dev/check_apk.py <apk>` — .so가 16KB 페이지 기기에서 돌 수 있는지 점검(ELF 정렬, APK 안 위치, Chaquopy .imy 안까지)
@@ -173,7 +173,7 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   - **직사각형 우선** fit_primitive: 직사각형은 테두리 0.88·채움 0.94부터 받고(다른 도형 0.93·0.965), 비슷하면 직사각형, 변마다 굵기가 조금 달라도 상자로.
   - **입체(휜 종이)**: `_ink_segments(tracks=True)`가 글자 줄의 왼쪽 끝(4줄 이상)·오른쪽 끝(6줄 이상, 양쪽 정렬)을 세로 실마리(vtr)로도 낸다.
     지금까지 세로 실마리는 곧은 세로선뿐이었다. 모델은 여전히 쪽 전체 하나(곳마다의 기울기를 따로 재지는 않음).
-- 2026-12-01 0.1.1022 (진단 diag6 영어 학습지·diag7 동아리 전단·diag8 캡처 — `D:\AndroidBuild\diag6~8`):
+- 2026-12-01 0.1.1022 (진단 diag6 영어 학습지·diag7 동아리 전단·diag8 캡처 — `D:\Projects\AndroidBuild\diag6~8`):
   - **종이가 사진을 채운 경우**(이미 잘라 낸 스캔·화면 캡처·흰 바탕): `_paper_fills_image`(네 변 띠 중 셋 이상이 종이색)이고 찾은 사각형이
     사진의 55% 미만이면 그건 종이 안의 상자·표 → 사진 전체를 쪽으로, 글자·선 방향으로 기울기만 편다. diag6·diag8이 잘못 잘리던 것 해결, 예전 사진들은 그대로.
   - **기본 글꼴 대체**에 고정폭(mono)도: 로마자·코드 줄은 고정폭 글꼴도 그려 보고, OCR이 넣은 엉뚱한 띄어쓰기(photo. j pg)를 뺀 글도 견준다(-o 같은 옵션은 그대로).
@@ -193,11 +193,11 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   - 저장 창에 종류별 설명(`Saver.DESC`, PDF 빼고), 고른 종류는 진하게.
   - **UI 로우폴리**: `Ui.PolyBox`(SketchBox 대신) — 모서리를 비스듬히 자른 칸 + 옅은 삼각형 면(위 삼각형 밝게·아래 어둡게) + 곧은 가는 테두리. 
     `Ui.round`가 모두 이것. 셔터는 팔각형. 글 고치기 칸은 면 없이(facets=false). 대화상자 창 자체의 둥근 모서리는 테마 기본 그대로.
-    모양 확인용 `D:\AndroidBuild\dev_local\polybox_mock.py`(기기 없이 같은 계산으로 그림).
+    모양 확인용 `D:\Projects\AndroidBuild\dev_local\polybox_mock.py`(기기 없이 같은 계산으로 그림).
 - 2026-12-01 0.1.1025 (사용자: "로고에서 종이 자체도 배경이랑 색이 대비되면 좋겠다" → 배합 시안 6개 중 **2번**):
   `dev/make_icon.py`가 아이콘 바탕색과 종이(톤 0) 색을 따로 정함(`SCHEMES`, 고른 것 `USE`). 낮: 바탕 #D9CCB0(진한 베이지) + 종이 #FBF8F2,
   다크: 바탕 #1C1C1C + 종이 #3B372F(짙은 회갈색) + 샤프 베이지. 배합 시안 다시 보기: `python dev/make_icon.py --sheet <png>`.
-- 2026-12-01 0.1.1026 (진단 diag10 예시 전단·diag11 고급지구과학 — `D:\AndroidBuild\diag10~11`):
+- 2026-12-01 0.1.1026 (진단 diag10 예시 전단·diag11 고급지구과학 — `D:\Projects\AndroidBuild\diag10~11`):
   - **글꼴 나무가 놓친 글꼴 줍기**: tree_scan 끝에 상위 3개와 지문이 가장 가까운 10개씩 더 견줌(beam 3→4). 'Science Club…'이 Raleway 0.889 → Poppins Medium 0.981.
   - **파일 이름 띄어쓰기**(`_fix_code_spacing`, 글꼴 맞추기 전): 'scan2svg .py'·'photo. jpg'·'photo.j pg' → 붙임(아는 확장자/점 뒤 1~4글자). 코드 줄 0.627 → 0.936.
     대체 글꼴 단계의 띄어쓰기 빼기도 3글자 조각·점으로 시작/끝나는 조각까지.
@@ -212,13 +212,13 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   나눔바른고딕(Light·Regular·Bold)·나눔바른펜(R·B)·나눔스퀘어 네오(aLt·dEb·eHv, 네이버 OFL), 페이퍼로지 3~9(PT&, OFL),
   D2Coding·Bold(네이버 OFL), Cascadia Code(Regular·Bold·Italic, OFL), Hack(MIT), JetBrains Mono Bold·Italic, Fira Mono(R·M·B).
   목록은 `ci/fonts_1027.txt`(→ `ci/fonts.txt` 끝에도), 라이선스는 `ci/licenses/`·assets LICENSES.txt에 덧붙임.
-  받은 zip은 `D:\AndroidBuild\fontdl`(+ `fonts-src/` 캐시). 리디바탕·에스코어드림·지마켓 산스·KoPub·함초롬은 라이선스 미확인이라 뺌.
+  받은 zip은 `D:\Projects\AndroidBuild\fontdl`(+ `fonts-src/` 캐시). 리디바탕·에스코어드림·지마켓 산스·KoPub·함초롬은 라이선스 미확인이라 뺌.
   `make_static_fonts.py`: zip 안 글꼴의 파일 이름을 zip 이름 없이.
 - 2026-12-01 0.1.1028 (사용자: "고른 후보 글꼴도 추가", "소리 없이 찍기 화질 올려", "예시를 누르면 네가 쓰던 것 전부 한 번에"):
   - 글꼴 304 → 318개: Latin Modern(Roman·Sans·Mono, Math — GUST), Victor Mono, Comic Neue(`ci/fonts_1028.txt`).
     경기천년체(공식 내려받기 주소 못 찾음)·서울남산체/한강체(공공누리 4유형) 뺌.
   - **예시 = 시험 사진 모음**: `addSample`이 sample_photo.jpg + `assets/samples/*`(정렬)를 모두 쪽으로 넣고 변환을 줄 세움(제목 '예시 모음').
-    assets/samples는 **git에 안 올림**(사용자 문서 사진: diag1~6·8·9·11 + dev/testdata/test2_photo) — `D:\AndroidBuild\dev_local\make_samples.py`로
+    assets/samples는 **git에 안 올림**(사용자 문서 사진: diag1~6·8·9·11 + dev/testdata/test2_photo) — `D:\Projects\AndroidBuild\dev_local\make_samples.py`로
     다시 만든다(긴 변 3000px, JPEG 90, 약 7MB). 이 폴더가 없으면 예시는 전단 한 장.
   - **소리 없이 찍기 화질**: 분석 영상에 Camera2Interop — EDGE_MODE_HIGH_QUALITY, NOISE_REDUCTION 가장 약하게(MINIMAL→FAST),
     AE 목표 fps를 30 이상 범위 중 하한이 가장 높은 것(짧은 노출 → 흔들림 흐림↓, 잡음은 12장 겹치기로). 기기에서 아직 확인 못 함.
@@ -270,6 +270,15 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
     만들어 기운 카메라로 투영 + 법선 명암, 삼각형 그물 아핀으로 찍음. 약 5MB.
 - 2026-12-02 0.1.1034: **아이콘 그림 0.8배**(make_icon FIT 1.15 → 0.8). 사용자 기준: 보이는 아이콘의 가운데 칸(가로·세로 가운데 약 42%)에
   그림의 90%가 들어와야 함 — 지금 46%, 0.8배 81%, 0.7배 91%. 사용자가 0.8을 고름. 재는 법: 바탕색과 다른 픽셀 중 칸 안 비율.
+- 2026-12-07 0.1.1036~1037: 고유 이름 `app.scanote`(옛 앱과 따로 깔림, 옛 것은 사용자가 지움), `build-number.txt`로 번호 하나로, CI에서 예시 사진도 만듦.
+- 2026-12-08 0.1.1038 **화면 대손질**(FigCraft 시안: `dev/design/ui-1038.figcraft`, 그림 `dev/design/ui-1038-*.png`):
+  - Ui: `Seg`(보기 고르기 칸), `group`·`primary`·`labeled`(아이콘+짧은 이름)·`floating`(둥근 떠 있는 막대), PolyBox 외곽선(그림자).
+  - 문서함: 카드 격자(GridView, 좁으면 2칸), 이름순·날짜순, 개수 표시, 고르면 아래 가운데 검은 떠 있는 막대.
+  - 쪽 화면: 윗줄을 제목(+쪽·상태 줄)·보기 칸·도구 묶음·저장(넓은 화면 1100dp 이상이면 글자 단추)으로 다시 짬.
+    고치기·선택 막대는 쪽 위에 떠 있음(editWrap/selWrap, `placeEditBar`). 아래 쪽 띠는 52×72, 지금 쪽은 검은 테두리+번호 딱지.
+  - Editor 막대: 넓은 화면은 아이콘+짧은 이름(지우기는 빨강), 좁으면 아이콘만.
+  - 그림: 속이 찬 덩어리를 굵은 고리 원으로 맞추던 것 막음(`_circle_split`: 두께 > 0.6·반지름이거나 안쪽이 반 넘게 칠해지면 안 함).
+    교과서 예시 '여름' 지구가 가운데 흰 구멍 난 고리가 됐었다. 남은 것: '가을' 글자 '?', 첫 문단 글꼴 뭉개짐, '23.5°', 책 쪽 제목 잘림.
 
   - **예시**: 슬라이드·화면 캡처·흑백 복사(사진이 아닌 것) 뺌, 펼친 책 두 쪽(`doc_book`, 가운데 그늘) 더함. 앞으로 시험도 이 가짜 사진으로(사용자 사진 말고).
   - **책 두 쪽**: `detect_spread`(가로 1.15~2.1, 가운데 40~60%에 글자 없는 틈 또는 접힌 곳 그늘, 양쪽에 글자) → stats.spread → Page.spread.
@@ -280,7 +289,7 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
     손가락을 따라 그리고 원래 자리는 종이색으로 — 놓은 뒤 엔진이 새 그림을 줄 때까지 유지(최대 8초).
   - **문단 고치기 미리 보기**: 치다가 0.7초 멈추면 edits+para 작업을 뒤에서 적용해 쪽을 다시 그림(되돌리기 목록엔 안 넣음, 취소면 원래대로).
     작업은 들어오는 즉시 edits·파일에 적고 Engine 일꾼(한 줄)이 차례로 적용, 화면은 가장 나중 작업이 끝날 때만 갱신(jobs·seq).
-- **PC에서 글자까지 시험**: Tesseract 대신 Windows 내장 OCR(한국어)로 `D:\AndroidBuild\dev_local\run_winocr.py <사진> <출력>`(앱 글꼴만 씀).
+- **PC에서 글자까지 시험**: Tesseract 대신 Windows 내장 OCR(한국어)로 `D:\Projects\AndroidBuild\dev_local\run_winocr.py <사진> <출력>`(앱 글꼴만 씀).
   ML Kit와 결과가 달라 글자 정확도는 기기에서 확인해야 한다
 - 실제 문제지 사진에서 인식이 아직 많이 부족하다(기울인 수식 글자 A·B가 섞인 줄, 연필 손글씨)
 - 변환이 느려짐: 글꼴 후보 186개(한글 후보가 늘어 글꼴 맞추기는 더 느려질 수 있음), 에뮬레이터 한 쪽 약 90초

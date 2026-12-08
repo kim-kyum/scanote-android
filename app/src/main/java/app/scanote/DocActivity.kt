@@ -46,10 +46,40 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private lateinit var redoBtn: View
     private lateinit var colorDot: View
     private lateinit var editBar: LinearLayout
+    private lateinit var editWrap: View
+    private lateinit var selWrap: View
     private lateinit var editor: Editor
+
+    /**
+     * 떠 있는 고치기 막대 자리: 고른 것이 화면 위쪽에 있으면 막대를 아래로 내려 가리지 않게 한다.
+     * (아래로 갈 때는 알림 위에 놓는다)
+     */
+    private fun placeEditBar() {
+        val lp = editWrap.layoutParams as? FrameLayout.LayoutParams ?: return
+        val marks = pageView.marks
+        val h = pageView.height
+        var down = false
+        if (marks.isNotEmpty() && h > 0) {
+            val u = android.graphics.RectF(marks[0]); for (r in marks) u.union(r)
+            down = pageView.pageToView(u).centerY() < h * 0.42f
+        }
+        val g = (if (down) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+        if (lp.gravity != g) {
+            lp.gravity = g
+            lp.bottomMargin = if (down) Ui.dpi(this, 48) else 0
+            editWrap.layoutParams = lp
+        }
+    }
     private lateinit var progress: android.widget.ProgressBar
     private lateinit var statusBox: LinearLayout
-    private val modeButtons = HashMap<PageView.Mode, View>()
+    private lateinit var subView: TextView
+    private lateinit var titleBox: LinearLayout
+    private lateinit var modeSeg: Ui.Seg
+    private lateinit var toolGroup: LinearLayout
+    private lateinit var addBtn: View
+    private lateinit var saveIcon: View
+    private lateinit var savePrimary: View
+    private lateinit var moreBtn: View
     private val toolButtons = LinkedHashMap<Int, View>()   // 넣은 순서 = 늘어놓는 순서
     private val main = Handler(Looper.getMainLooper())
     private val thumbPool = Executors.newSingleThreadExecutor()
@@ -117,15 +147,23 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
         // 윗줄: 제목, 보기, 도구 — 단추는 한 번 만들고, 화면 너비에 따라 한 줄 또는 두 줄로 늘어놓는다(layoutTop)
         backBtn = Ui.icon(ctx, R.drawable.ic_arrow_back, "문서함으로") { finish() }
-        titleView = Ui.text(ctx, doc.title, 17f, bold = true).apply {
-            maxWidth = Ui.dpi(ctx, 200); isSingleLine = true
+        titleView = Ui.text(ctx, doc.title, 16f, bold = true).apply {
+            maxWidth = Ui.dpi(ctx, 220); isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(Ui.dpi(ctx, 6), 0, Ui.dpi(ctx, 10), 0)
+        }
+        subView = Ui.text(ctx, "", 11f, Ui.DIM).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
+        // 제목 + 작은 줄(몇 쪽 중 몇 쪽 · 상태). 누르면 이름 바꾸기
+        titleBox = Ui.col(ctx).apply {
+            setPadding(Ui.dpi(ctx, 6), 0, Ui.dpi(ctx, 14), 0)
+            addView(titleView); addView(subView)
+            contentDescription = "제목(누르면 이름 바꾸기)"
             setOnClickListener { rename() }
         }
-        for ((m, res, label) in MODES) {
-            val b = Ui.icon(ctx, res, label) { setViewMode(m) }
-            modeButtons[m] = b
+        // 보기: 넓은 화면은 이름이 붙은 나눔 단추(재구성|스캔|원본)
+        modeSeg = Ui.Seg(ctx, listOf(R.drawable.ic_format_shapes to "재구성", R.drawable.ic_document_scanner to "스캔",
+            R.drawable.ic_image to "원본"), 14f, 40) { i ->
+            setViewMode(MODES[i].first)
+            updateModeButtons()   // 바꿀 수 없을 때(변환 중 등) 표시를 되돌린다
         }
         // 좁은 화면: 보기 세 단추 대신 하나(누르면 고르기)
         modeMenuBtn = Ui.icon(ctx, R.drawable.ic_format_shapes, "보기 바꾸기") { pickMode(it) }
@@ -143,57 +181,80 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             setOnClickListener { pickPen(it) }
         }
         colorDot = View(ctx)
-        colorBtn.addView(colorDot, LinearLayout.LayoutParams(Ui.dpi(ctx, 22), Ui.dpi(ctx, 22)))
+        colorBtn.addView(colorDot, LinearLayout.LayoutParams(Ui.dpi(ctx, 28), Ui.dpi(ctx, 28)))
+        // 도구 다섯 + 펜 색을 한 칸에 모은다(어느 것이 도구인지 한눈에)
+        toolGroup = Ui.group(ctx)
         undoBtn = Ui.icon(ctx, R.drawable.ic_undo, "되돌리기") { undo() }
         redoBtn = Ui.icon(ctx, R.drawable.ic_redo, "다시 하기") { redo() }
-        endBtns = listOf(Ui.icon(ctx, R.drawable.ic_add_photo_alternate, "쪽 추가") { addPagesMenu() },
-            Ui.icon(ctx, R.drawable.ic_download, "저장하기(원본·스캔·재구성·PDF)") { Saver.dialog(this, doc, index) { saveInkNow() } },
-            Ui.icon(ctx, R.drawable.ic_more_vert, "더 보기") { moreMenu() })
+        val save = { _: View -> Saver.dialog(this, doc, index) { saveInkNow() } }
+        addBtn = Ui.icon(ctx, R.drawable.ic_add_photo_alternate, "쪽 추가") { addPagesMenu() }
+        saveIcon = Ui.icon(ctx, R.drawable.ic_download, "저장하기(원본·스캔·재구성·PDF)", onClick = save)
+        savePrimary = Ui.primary(ctx, R.drawable.ic_download, "저장", save)
+        moreBtn = Ui.icon(ctx, R.drawable.ic_more_vert, "더 보기") { moreMenu() }
         topBox = Ui.col(ctx).apply { setBackgroundColor(Ui.SURFACE) }
         root.addView(topBox, Ui.lp(-1, -2))
         layoutTop()
 
-        // 고르기 막대(재구성 요소를 고른 뒤)
-        editBar = Ui.row(ctx).apply {
-            setPadding(Ui.dpi(ctx, 8), Ui.dpi(ctx, 2), Ui.dpi(ctx, 8), Ui.dpi(ctx, 2))
-            visibility = View.GONE
+        // 고치기 막대(재구성 요소를 고른 뒤): 쪽 위에 떠 있는 칸. 감싼 칸도 함께 보이고 숨는다(Editor는 막대만 켜고 끈다)
+        editBar = object : LinearLayout(ctx) {
+            override fun setVisibility(v: Int) {
+                super.setVisibility(v)
+                (parent as? View)?.visibility = v
+                if (v == View.VISIBLE) post { placeEditBar() }
+            }
+        }.apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            Ui.floating(this)
+            setPadding(Ui.dpi(ctx, 10), Ui.dpi(ctx, 4), Ui.dpi(ctx, 6), Ui.dpi(ctx, 4))
         }
-        root.addView(HorizontalScrollView(ctx).apply {
+        editWrap = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
-            setBackgroundColor(Ui.SURFACE2)
+            clipToPadding = false
+            val q = Ui.dpi(ctx, 12); setPadding(q, q, q, q)   // 그림자가 잘리지 않게
             addView(editBar)
-        })
-
-        // 선택 막대(올가미로 고른 뒤)
-        selBar = Ui.row(ctx).apply {
-            setBackgroundColor(Ui.SURFACE2)
-            setPadding(Ui.dpi(ctx, 10), Ui.dpi(ctx, 4), Ui.dpi(ctx, 10), Ui.dpi(ctx, 4))
             visibility = View.GONE
         }
-        selLabel = Ui.text(ctx, "", 14f)
-        selBar.addView(selLabel, Ui.lp(0, -2, 1f))
+        editBar.visibility = View.GONE
+
+        // 선택 막대(올가미로 필기를 고른 뒤): 같은 모양으로 떠 있다
+        selBar = Ui.row(ctx).apply {
+            Ui.floating(this)
+            setPadding(Ui.dpi(ctx, 14), Ui.dpi(ctx, 4), Ui.dpi(ctx, 6), Ui.dpi(ctx, 4))
+        }
+        selLabel = Ui.text(ctx, "", 14f, bold = true).apply { setPadding(0, 0, Ui.dpi(ctx, 10), 0) }
+        selBar.addView(selLabel)
         for ((res, label, act) in listOf<Triple<Int, String, (View) -> Unit>>(
-            Triple(R.drawable.ic_delete, "지우기") { _ -> pageView.deleteSelection() },
             Triple(R.drawable.ic_content_copy, "복제") { _ -> pageView.duplicateSelection() },
-            Triple(R.drawable.ic_share, "복사(다른 쪽에 붙이기)") { _ -> Ui.toast(this, "필기 ${pageView.copySelection()}획을 복사했습니다 — 다른 쪽에서 '더 보기 → 붙여넣기'") },
+            Triple(R.drawable.ic_share, "복사") { _ -> Ui.toast(this, "필기 ${pageView.copySelection()}획을 복사했습니다 — 다른 쪽에서 '더 보기 → 붙여넣기'") },
             Triple(R.drawable.ic_text_increase, "크게") { _ -> pageView.scaleSelection(1.2f) },
             Triple(R.drawable.ic_text_decrease, "작게") { _ -> pageView.scaleSelection(1 / 1.2f) },
             Triple(R.drawable.ic_palette, "색") { v -> pickColorFor(v) },
-            Triple(R.drawable.ic_close, "고르기 해제") { _ -> pageView.clearSelection() })) {
-            selBar.addView(Ui.icon(ctx, res, label, 40) { act(it); updateUndo() })
+            Triple(R.drawable.ic_delete, "지우기") { _ -> pageView.deleteSelection() })) {
+            selBar.addView(Ui.labeled(ctx, res, label, danger = res == R.drawable.ic_delete) { act(it); updateUndo() })
         }
-        root.addView(selBar)
+        selBar.addView(Ui.icon(ctx, R.drawable.ic_close, "고르기 해제", 40) { pageView.clearSelection() })
+        selWrap = HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            val q = Ui.dpi(ctx, 12); setPadding(q, q, q, q)
+            addView(selBar)
+            visibility = View.GONE
+        }
 
         // 쪽
         val frame = FrameLayout(ctx)
         pageView = PageView(ctx).also { it.callback = this }
         frame.addView(pageView, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(editWrap, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        frame.addView(selWrap, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         editor = Editor(this, pageView, editBar) { msg -> busyMsg = msg; updateStatus(); updateUndo() }
         statusBox = Ui.col(ctx).apply {
-            background = Ui.round((Ui.SURFACE and 0x00FFFFFF) or 0xF2000000.toInt(), Ui.dp(ctx, 12f), Ui.LINE, Ui.dpi(ctx, 1))
-            setPadding(Ui.dpi(ctx, 12), Ui.dpi(ctx, 6), Ui.dpi(ctx, 12), Ui.dpi(ctx, 6))
+            // 쪽 위에서도 잘 읽히게 잉크색 알약(살짝 비침) + 그림자
+            Ui.floating(this, (Ui.ACCENT and 0x00FFFFFF) or 0xEE000000.toInt(), Ui.ACCENT)
+            elevation = Ui.dp(ctx, 4f)
+            setPadding(Ui.dpi(ctx, 14), Ui.dpi(ctx, 7), Ui.dpi(ctx, 14), Ui.dpi(ctx, 7))
         }
-        status = Ui.text(ctx, "", 13f)
+        status = Ui.text(ctx, "", 13f, Ui.ON_ACCENT)
         progress = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progressTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
@@ -350,14 +411,14 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun buildProgPanel() {
         val ctx = this
         progPanel = LinearLayout(ctx).apply {
-            background = Ui.round(Ui.SURFACE2, Ui.dp(ctx, 12f))
-            setPadding(Ui.dpi(ctx, 12), Ui.dpi(ctx, 8), Ui.dpi(ctx, 12), Ui.dpi(ctx, 8))
+            background = Ui.round(Ui.BG, Ui.dp(ctx, 14f), Ui.LINE, Ui.dpi(ctx, 1))
+            setPadding(Ui.dpi(ctx, 14), Ui.dpi(ctx, 8), Ui.dpi(ctx, 14), Ui.dpi(ctx, 8))
             visibility = View.GONE
             setOnClickListener { showLog() }
         }
         val head = Ui.row(ctx)
-        progTitle = Ui.text(ctx, "", 20f, bold = true)
-        progPct = Ui.text(ctx, "", 20f, Ui.ACCENT, bold = true)
+        progTitle = Ui.text(ctx, "", 16f, bold = true)
+        progPct = Ui.text(ctx, "", 18f, Ui.ACCENT, bold = true)
         head.addView(progTitle, Ui.lp(0, -2, 1f))
         head.addView(progPct)
         progBar = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -365,7 +426,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
         val left = Ui.col(ctx).apply {
             addView(head)
-            addView(progBar, LinearLayout.LayoutParams(-1, Ui.dpi(ctx, 10)).apply { topMargin = Ui.dpi(ctx, 4); bottomMargin = Ui.dpi(ctx, 4) })
+            addView(progBar, LinearLayout.LayoutParams(-1, Ui.dpi(ctx, 8)).apply { topMargin = Ui.dpi(ctx, 6); bottomMargin = Ui.dpi(ctx, 4) })
         }
         progDetail = Ui.text(ctx, "", 13f, Ui.ON)
         progRaw = Ui.text(ctx, "", 11f, Ui.DIM).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }
@@ -422,51 +483,67 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private lateinit var backBtn: View
     private lateinit var modeMenuBtn: android.widget.ImageButton
     private lateinit var colorBtn: LinearLayout
-    private lateinit var endBtns: List<View>
-
     /** 폴드 바깥 화면·보통 폰처럼 좁은 화면(단추가 한 줄에 다 안 들어감) */
     private fun narrow() = resources.configuration.screenWidthDp < 600
 
+    /** 태블릿 가로처럼 아주 넓은 화면: 보기 단추에 이름을 붙이고 저장을 큰 단추로 */
+    private fun roomy() = resources.configuration.screenWidthDp >= 1100
+
+    /**
+     * 넓은 화면(한 줄): ← 제목/작은 줄 · [재구성|스캔|원본] · [도구 다섯 + 펜 색] · ↶ ↷ ······ 쪽 추가 · [저장] · ⋮
+     * 중간(세로 태블릿 등): 보기는 한 단추(누르면 고르기), 저장은 아이콘
+     * 좁은 화면(두 줄): 1줄 ← 제목 [보기][쪽 추가][저장][더 보기]  2줄 [도구 묶음] ↶ ↷
+     */
     private fun layoutTop() {
         val ctx = this
         val nar = narrow()
+        val big = roomy()
         val sz = if (nar) 40 else 44
-        val all = listOf(backBtn, titleView, modeMenuBtn, colorBtn, undoBtn, redoBtn) + modeButtons.values + toolButtons.values + endBtns
+        val all = listOf(backBtn, titleBox, modeMenuBtn, modeSeg, colorBtn, undoBtn, redoBtn, toolGroup, addBtn, saveIcon, savePrimary, moreBtn) +
+            toolButtons.values
         for (v in all) (v.parent as? ViewGroup)?.removeView(v)
         topBox.removeAllViews()
-        fun row() = Ui.row(ctx).apply { setPadding(Ui.dpi(ctx, 4), Ui.dpi(ctx, 4), Ui.dpi(ctx, 4), Ui.dpi(ctx, 4)) }
+        fun row() = Ui.row(ctx).apply { setPadding(Ui.dpi(ctx, 6), Ui.dpi(ctx, 6), Ui.dpi(ctx, 6), Ui.dpi(ctx, 6)) }
         fun put(r: LinearLayout, v: View, s: Int = sz) = r.addView(v, LinearLayout.LayoutParams(Ui.dpi(ctx, s), Ui.dpi(ctx, s)))
-        val modes = MODES.map { modeButtons[it.first]!! }
-        val tools = toolButtons.values.toList()
+        fun gap(r: LinearLayout, d: Int) = r.addView(View(ctx), LinearLayout.LayoutParams(Ui.dpi(ctx, d), 1))
+        fun spring(r: LinearLayout) = r.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        // 도구 묶음 칸 안에: 도구 다섯 + 펜 색
+        for (v in toolButtons.values) put(toolGroup, v, sz - 4)
+        put(toolGroup, colorBtn, sz - 4)
+        subView.visibility = if (nar) View.GONE else View.VISIBLE
         if (nar) {
-            // 1줄: ← 제목 [보기] [쪽 추가][저장][더 보기]   2줄: 도구 5개 · 펜 색 · 되돌리기/다시
             titleView.maxWidth = Int.MAX_VALUE
             val r1 = row()
             put(r1, backBtn)
-            r1.addView(titleView, Ui.lp(0, -2, 1f))
+            r1.addView(titleBox, Ui.lp(0, -2, 1f))
             put(r1, modeMenuBtn)
-            for (v in endBtns) put(r1, v)
-            val r2 = row().apply { gravity = Gravity.CENTER }
-            for (v in tools) put(r2, v)
-            put(r2, colorBtn)
+            put(r1, addBtn); put(r1, saveIcon); put(r1, moreBtn)
+            val r2 = row().apply { gravity = Gravity.CENTER; setPadding(Ui.dpi(ctx, 6), 0, Ui.dpi(ctx, 6), Ui.dpi(ctx, 6)) }
+            r2.addView(toolGroup, Ui.lp())
+            gap(r2, 6)
             put(r2, undoBtn); put(r2, redoBtn)
             topBox.addView(r1, Ui.lp(-1, -2))
             topBox.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(r2) }, Ui.lp(-1, -2))
         } else {
-            titleView.maxWidth = Ui.dpi(ctx, 200)
+            titleView.maxWidth = Ui.dpi(ctx, if (big) 240 else 170)
             val r = row()
             put(r, backBtn)
-            r.addView(titleView, Ui.lp())
-            for (v in modes) put(r, v)
-            r.addView(sep())
-            for (v in tools) put(r, v)
-            put(r, colorBtn)
-            r.addView(sep())
+            r.addView(titleBox, Ui.lp())
+            if (big) r.addView(modeSeg, Ui.lp()) else put(r, modeMenuBtn)
+            gap(r, if (big) 16 else 6)
+            r.addView(toolGroup, Ui.lp())
+            gap(r, 10)
             put(r, undoBtn); put(r, redoBtn)
-            r.addView(sep())
-            for (v in endBtns) put(r, v)
-            topBox.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(r) }, Ui.lp(-1, -2))
+            spring(r)
+            put(r, addBtn)
+            if (big) r.addView(savePrimary, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)).apply {
+                marginStart = Ui.dpi(ctx, 6); marginEnd = Ui.dpi(ctx, 4)
+            }) else put(r, saveIcon)
+            put(r, moreBtn)
+            topBox.addView(r, Ui.lp(-1, -2))
         }
+        // 윗줄 아래 가는 선(쪽과 구분)
+        topBox.addView(View(ctx).apply { setBackgroundColor(Ui.LINE); alpha = 0.15f }, Ui.lp(-1, Ui.dpi(ctx, 1)))
         updateModeButtons()
     }
 
@@ -595,12 +672,30 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun updateModeButtons() {
         if (!::pageView.isInitialized) return
-        for ((m, b) in modeButtons) Ui.setActive(b, m == pageView.mode)
+        if (::modeSeg.isInitialized) modeSeg.set(MODES.indexOfFirst { it.first == pageView.mode })
         if (::modeMenuBtn.isInitialized) MODES.firstOrNull { it.first == pageView.mode }?.let { modeMenuBtn.setImageResource(it.second) }
     }
 
     private fun updateCounter() {
         counter.text = if (doc.pages.isEmpty()) "0쪽" else "${index + 1} / ${doc.pages.size}"
+        updateSub()
+    }
+
+    /** 제목 아래 작은 줄: 몇 쪽 중 몇 쪽 · 이 쪽 상태 */
+    private fun updateSub() {
+        if (!::subView.isInitialized) return
+        val p = current()
+        subView.text = if (p == null) "쪽 없음" else buildString {
+            append("${doc.pages.size}쪽 중 ${index + 1}쪽 · ")
+            append(when {
+                p.kind == Page.KIND_NOTE -> "노트"
+                p.status == Page.STATUS_FAILED -> "변환 실패"
+                p.done -> "재구성 끝"
+                p.isSheet -> "변환하지 않은 쪽"
+                Engine.progress(doc.id, p.id) != null -> "변환 중"
+                else -> "변환 기다림"
+            })
+        }
     }
 
     private var busyMsg: String? = null
@@ -608,6 +703,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun updateStatus() {
         val p = current()
         val prog = p?.let { Engine.progress(doc.id, it.id) }
+        updateSub()
         val text = when {
             busyMsg != null -> busyMsg!!
             p == null -> "쪽이 없습니다. 위의 쪽 추가(사진 아이콘)로 사진을 넣으세요."
@@ -649,15 +745,19 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             val cell = Ui.col(this).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 tag = p.id
-                setPadding(Ui.dpi(context, 3), Ui.dpi(context, 3), Ui.dpi(context, 3), Ui.dpi(context, 3))
+                setPadding(Ui.dpi(context, 4), Ui.dpi(context, 4), Ui.dpi(context, 4), Ui.dpi(context, 2))
                 setOnClickListener { showPage(doc.pages.indexOfFirst { it.id == p.id }) }
             }
             val img = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setBackgroundColor(Color.WHITE)
+                cropToPadding = true
             }
-            cell.addView(img, LinearLayout.LayoutParams(Ui.dpi(this, 40), Ui.dpi(this, 56)))
-            cell.addView(Ui.text(this, label(k, p), 11f, Ui.DIM))
+            cell.addView(img, LinearLayout.LayoutParams(Ui.dpi(this, 52), Ui.dpi(this, 72)))
+            // 쪽 번호(+상태): 지금 쪽은 잉크 딱지로
+            cell.addView(Ui.text(this, label(k, p), 11f, Ui.DIM, bold = true).apply {
+                gravity = Gravity.CENTER; minWidth = Ui.dpi(context, 26)
+                setPadding(Ui.dpi(context, 6), Ui.dpi(context, 1), Ui.dpi(context, 6), Ui.dpi(context, 1))
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Ui.dpi(this@DocActivity, 4) })
             strip.addView(cell)
             shownThumb[p.id] = p.stage
             thumbPool.execute {
@@ -693,8 +793,21 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun highlightStrip() {
+        // 지금 쪽: 미리보기 둘레를 굵은 잉크 테두리로, 번호는 잉크 딱지(예전엔 칸 전체를 잉크로 칠해 번호가 안 보였다)
         for (i in 0 until strip.childCount) {
-            strip.getChildAt(i).background = if (i == index) Ui.round(Ui.ACCENT, Ui.dp(this, 6f)) else null
+            val cell = strip.getChildAt(i) as? LinearLayout ?: continue
+            val on = i == index
+            val img = cell.getChildAt(0) as? ImageView
+            val num = cell.getChildAt(1) as? TextView
+            img?.background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.WHITE)
+                setStroke(Ui.dpi(this@DocActivity, if (on) 3 else 1), if (on) Ui.ACCENT else (Ui.LINE and 0x00FFFFFF) or 0x40000000)
+            }
+            val pd = Ui.dpi(this, if (on) 3 else 1)
+            img?.setPadding(pd, pd, pd, pd)
+            num?.background = if (on) Ui.round(Ui.ACCENT, Ui.dp(this, 8f)) else null
+            num?.setTextColor(if (on) Ui.ON_ACCENT else Ui.DIM)
+            cell.background = null
         }
     }
 
@@ -755,10 +868,17 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun updateColorButton() {
         val c = if (pageView.tool == PageView.TOOL_HL) pageView.hlColor else pageView.penColor
-        colorDot.background = android.graphics.drawable.GradientDrawable().apply {
+        // 고리 모양: 바깥 가는 잉크 선 + 안쪽 바탕색 띠 + 펜 색(검정 펜도 잘 보이게)
+        val outer = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(Ui.BG); setStroke(Ui.dpi(this@DocActivity, 1), Ui.LINE)
+        }
+        val inner = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
             setColor(c or 0xFF000000.toInt())
-            setStroke(Ui.dpi(this@DocActivity, 2), Ui.ON)
+        }
+        colorDot.background = android.graphics.drawable.LayerDrawable(arrayOf(outer, inner)).apply {
+            val k = Ui.dpi(this@DocActivity, 4); setLayerInset(1, k, k, k, k)
         }
     }
 
@@ -876,8 +996,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     override fun onSelectionChanged(count: Int) {
         selCount = count
-        selBar.visibility = if (count > 0) View.VISIBLE else View.GONE
-        selLabel.text = if (narrow()) "${count}개" else "${count}개 선택 — 끌어서 옮기기"
+        selWrap.visibility = if (count > 0) View.VISIBLE else View.GONE
+        selLabel.text = if (narrow()) "${count}획" else "필기 ${count}획 · 끌어서 옮기기"
     }
 
     private val saveInk = Runnable { saveInkNow() }

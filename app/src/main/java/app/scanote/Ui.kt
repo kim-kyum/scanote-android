@@ -123,6 +123,12 @@ object Ui {
             }
             if (strokeW > 0) cv.drawPath(outline, pen)
         }
+        /** 그림자(elevation)가 각진 모양을 따라가게 */
+        override fun getOutline(o: android.graphics.Outline) {
+            if (outline.isEmpty) return
+            if (android.os.Build.VERSION.SDK_INT >= 30) o.setPath(outline)
+            else @Suppress("DEPRECATION") o.setConvexPath(outline)
+        }
         override fun setAlpha(alpha: Int) { alpha0 = alpha; fillPaint.alpha = alpha; pen.alpha = alpha; invalidateSelf() }
         override fun setColorFilter(cf: android.graphics.ColorFilter?) {
             fillPaint.colorFilter = cf; pen.colorFilter = cf; facetPaint.colorFilter = cf
@@ -281,6 +287,85 @@ object Ui {
         }
         dlg = AlertDialog.Builder(a, R.style.Scanote_Dialog).setTitle(title)
             .setView(android.widget.ScrollView(a).apply { addView(grid) }).show()
+    }
+
+    /**
+     * 나눔 단추(재구성|스캔|원본, 최근 순|이름 순): 한 칸 안에 여럿, 고른 것만 잉크로 칠한다.
+     * 아이콘이 없으면 글자만. pick(i)는 사용자가 누를 때만 부른다(set(i)는 조용히 표시만).
+     */
+    class Seg(ctx: Context, private val items: List<Pair<Int?, String>>, size: Float = 14f, h: Int = 40,
+              private val pick: (Int) -> Unit) : LinearLayout(ctx) {
+        private val cells = ArrayList<LinearLayout>()
+        var index = -1
+            private set
+        init {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = PolyBox(Ui.SURFACE2, Ui.dp(ctx, 14f), Ui.LINE, Ui.dpi(ctx, 1).toFloat(), facets = false)
+            val p = Ui.dpi(ctx, 3); setPadding(p, p, p, p)
+            for ((k, it) in items.withIndex()) {
+                val (res, label) = it
+                val c = Ui.row(ctx, Gravity.CENTER).apply {
+                    setPadding(Ui.dpi(ctx, 12), 0, Ui.dpi(ctx, 14), 0)
+                    if (res != null) addView(ImageView(ctx).apply { setImageResource(res) },
+                        LinearLayout.LayoutParams(Ui.dpi(ctx, 20), Ui.dpi(ctx, 20)).apply { marginEnd = Ui.dpi(ctx, 6) })
+                    addView(Ui.text(ctx, label, size, Ui.ON, bold = true))
+                    contentDescription = label
+                    setOnClickListener { set(k); pick(k) }
+                }
+                cells += c
+                addView(c, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, h - 6)))
+            }
+        }
+        fun set(i: Int) {
+            index = i
+            for ((k, c) in cells.withIndex()) {
+                val on = k == i
+                c.background = if (on) PolyBox(Ui.ACCENT, Ui.dp(context, 10f), 0, 0f) else null
+                (c.getChildAt(0) as? ImageView)?.imageTintList = ColorStateList.valueOf(if (on) Ui.ON_ACCENT else Ui.ON)
+                (c.getChildAt(c.childCount - 1) as? TextView)?.setTextColor(if (on) Ui.ON_ACCENT else Ui.ON)
+            }
+        }
+    }
+
+    /** 도구 묶음 칸(펜·형광펜·지우개… 를 한 칸에 모아 보이게) */
+    fun group(ctx: Context) = row(ctx).apply {
+        background = PolyBox(SURFACE2, dp(ctx, 16f), LINE, dpi(ctx, 1).toFloat(), facets = false)
+        val p = dpi(ctx, 2); setPadding(p, p, p, p)
+    }
+
+    /** 가장 중요한 단추(저장 등): 잉크로 칠한 칸 + 아이콘 + 이름 */
+    fun primary(ctx: Context, res: Int, label: String, onClick: (View) -> Unit) = row(ctx, Gravity.CENTER).apply {
+        background = round(ACCENT, dp(ctx, 12f), ACCENT, dpi(ctx, 1))
+        setPadding(dpi(ctx, 14), 0, dpi(ctx, 18), 0)
+        addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ON_ACCENT) },
+            LinearLayout.LayoutParams(dpi(ctx, 22), dpi(ctx, 22)).apply { marginEnd = dpi(ctx, 8) })
+        addView(text(ctx, label, 15f, ON_ACCENT, bold = true))
+        contentDescription = label
+        if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = label
+        setOnClickListener(onClick)
+    }
+
+    /** 이름이 붙은 아이콘 단추(떠 있는 막대용): 아이콘 위, 작은 이름 아래 */
+    fun labeled(ctx: Context, res: Int, label: String, desc: String = label, danger: Boolean = false,
+                onClick: (View) -> Unit) = col(ctx).apply {
+        gravity = Gravity.CENTER
+        val col = if (danger) DANGER else ON
+        addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(col) },
+            LinearLayout.LayoutParams(dpi(ctx, 24), dpi(ctx, 24)))
+        addView(text(ctx, label, 11f, if (danger) DANGER else DIM).apply { isSingleLine = true; setPadding(0, dpi(ctx, 2), 0, 0) })
+        setPadding(dpi(ctx, 8), dpi(ctx, 6), dpi(ctx, 8), dpi(ctx, 4))
+        minimumWidth = dpi(ctx, 52)
+        background = round(Color.TRANSPARENT, dp(ctx, 10f))
+        contentDescription = desc
+        if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = desc
+        setOnClickListener(onClick)
+    }
+
+    /** 쪽 위에 떠 있는 칸(고치기 막대·알림): 바탕색 칸 + 테두리 + 그림자 */
+    fun floating(v: View, fill: Int = BG, border: Int = LINE) {
+        val ctx = v.context
+        v.background = round(fill, dp(ctx, 16f), border, dpi(ctx, 1))
+        v.elevation = dp(ctx, 8f)
     }
 
     /** 칩(작은 켜고 끄는 단추) */

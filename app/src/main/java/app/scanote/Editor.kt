@@ -741,14 +741,31 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             "part" -> "조각"
             else -> if (s.optBoolean("group")) "그림 묶음" else "도형"
         }
-        bar.addView(Ui.text(a, label, 14f, Ui.ON).apply {
-            maxWidth = Ui.dpi(a, if (a.resources.configuration.screenWidthDp < 600) 110 else 200); isSingleLine = true
+        val nar = a.resources.configuration.screenWidthDp < 600
+        bar.addView(Ui.text(a, label, 14f, Ui.ON, bold = true).apply {
+            maxWidth = Ui.dpi(a, if (nar) 110 else 200); isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 8), 0)
+            setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 10), 0)
         })
         fun chip(t: String, on: Boolean, f: () -> Unit) =
             bar.addView(Ui.chip(a, t, on) { f() }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
-        fun icon(res: Int, d: String, f: (View) -> Unit) = bar.addView(Ui.icon(a, res, d, 40, f))
+        var divided = false
+        // 아이콘 단추: 넓은 화면은 아이콘 아래에 짧은 이름(글 고치기·글꼴…), 좁은 화면은 아이콘만
+        fun icon(res: Int, d: String, f: (View) -> Unit) {
+            if (!divided) {   // 단위 칩과 할 일 단추 사이 가는 선
+                divided = true
+                bar.addView(View(a).apply { setBackgroundColor(Ui.LINE); alpha = 0.2f },
+                    android.widget.LinearLayout.LayoutParams(Ui.dpi(a, 1), Ui.dpi(a, 34)).apply {
+                        marginStart = Ui.dpi(a, 6); marginEnd = Ui.dpi(a, 4)
+                    })
+            }
+            val short = when {
+                d.startsWith("읽지 못한") || d == "글자로 바꾸기" -> "글자로"
+                else -> d.substringBefore("(").trim()
+            }
+            bar.addView(if (nar || res == R.drawable.ic_close) Ui.icon(a, res, d, 40, f)
+                else Ui.labeled(a, res, short, d, danger = res == R.drawable.ic_delete, onClick = f))
+        }
         val inBlock = kind == "block" || kind == "frame" || s.optString("block", "").isNotEmpty()
         if (kind == "text" || kind == "block" || kind == "frame") {
             chip("글자", unit == Unit_.CHAR) { unit = Unit_.CHAR; reselect() }
