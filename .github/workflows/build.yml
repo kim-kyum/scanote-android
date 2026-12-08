@@ -115,6 +115,13 @@ jobs:
         run: bash ci/fetch_fonts.sh 2>&1 | tee ci-out/fonts.txt
       - name: Fetch math models
         run: bash ci/app_models.sh 2>&1 | tee ci-out/models.txt
+      # 가짜 교과서 쪽 사진을 기기 시험에 넣는다(앱에는 안 들어감). 실패해도 시험은 한다
+      - name: Make textbook test photo
+        continue-on-error: true
+        run: |
+          pip install -q numpy pillow opencv-python-headless
+          python dev/tests/make_samples.py /tmp/samples 2>&1 | tail -n 3
+          cp /tmp/samples/03_textbook_bookpage.jpg app/src/androidTest/assets/textbook.jpg
       - name: Build app + test (x86_64)
         id: build
         run: |

@@ -179,7 +179,7 @@ def find_page_quad(img, side=900.0, refine=True):
             if s <= 0 or s <= top:
                 fin[i] = s if s <= 0 else 0.0
                 continue
-            fin[i] = s * inside_ok(cands[i]) ** 2
+            fin[i] = s * inside_ok(cands[i]) ** 2 * _border_side_factor(cands[i], gx, gy, L, sw, sh)
             top = max(top, fin[i])
         if otsu_q is not None and scores[0] > 0 and fin[0] == 0.0:  # 아래 '밝기 이진화 우선' 비교에 쓰인다
             fin[0] = scores[0] * inside_ok(cands[0]) ** 2
@@ -197,6 +197,49 @@ def find_page_quad(img, side=900.0, refine=True):
     if not refine:  # 카메라 미리보기: 빠르게(작은 그림 좌표 그대로)
         return best.astype(np.float32) / k
     return _refine_quad(img, best.astype(np.float32) / k, use_paperness=bi >= n_old)
+
+
+def _border_side_factor(q, gx, gy, L, sw, sh):
+    """사진 가장자리에 걸친 변(종이가 화면을 넘쳤다고 보고 점수를 거저 받는 변)이 진짜인지 본다.
+    그 변 바로 안쪽에 나란히, 변 길이 대부분에 걸친 또렷한 종이 경계(안쪽이 밝은 계단)가 있으면 종이는 화면 안에서
+    끝난 것이다 → 이 사각형은 책상까지 잡은 것이니 깎는다(1 또는 0.45). 밝은 회색 책상 위 책장에서 오른쪽 책상을
+    종이로 붙여 잡았다(교과서 예시)."""
+    q = np.asarray(q, np.float64)
+    ctr = q.mean(0)
+    ts = np.linspace(0.1, 0.9, 40)
+    for i in range(4):
+        a, b = q[i], q[(i + 1) % 4]
+        d = b - a
+        ln = float(np.hypot(*d))
+        if ln < 20:
+            continue
+        pts = a[None] + ts[:, None] * d[None]
+        on = (pts[:, 0] > 2) & (pts[:, 0] < sw - 3) & (pts[:, 1] > 2) & (pts[:, 1] < sh - 3)
+        if on.mean() >= 0.5:
+            continue  # 사진 안의 변 — 보통의 점수 매기기로 충분
+        nrm = np.array([-d[1], d[0]]) / ln
+        if (ctr - a) @ nrm < 0:
+            nrm = -nrm  # 안쪽
+        reach = 0.3 * abs(float((ctr - a) @ nrm)) * 2   # 마주 보는 변까지 거리의 30%
+        for off in np.arange(6.0, max(8.0, reach), 2.0):
+            p = pts + off * nrm
+            ok = (p[:, 0] >= 8) & (p[:, 0] < sw - 8) & (p[:, 1] >= 8) & (p[:, 1] < sh - 8)
+            if ok.mean() < 0.7:
+                continue
+            p = p[ok]
+            gmax = np.zeros(len(p))
+            for o in (-2.0, -1.0, 0.0, 1.0, 2.0):
+                xx = np.round(p[:, 0] + o * nrm[0]).astype(int)
+                yy = np.round(p[:, 1] + o * nrm[1]).astype(int)
+                gmax = np.maximum(gmax, gx[yy, xx] * nrm[0] + gy[yy, xx] * nrm[1])
+            xi = np.round(p[:, 0] + 6 * nrm[0]).astype(int); yi = np.round(p[:, 1] + 6 * nrm[1]).astype(int)
+            xo = np.round(p[:, 0] - 6 * nrm[0]).astype(int); yo = np.round(p[:, 1] - 6 * nrm[1]).astype(int)
+            inb = (xi >= 0) & (xi < sw) & (yi >= 0) & (yi < sh) & (xo >= 0) & (xo < sw) & (yo >= 0) & (yo < sh)
+            step = np.zeros(len(p), bool)
+            step[inb] = L[yi[inb], xi[inb]].astype(int) - L[yo[inb], xo[inb]].astype(int) > 12
+            if float(((gmax > 6) & step).mean()) >= 0.75:
+                return 0.45
+    return 1.0
 
 
 def _paper_inside_fn(P, sw, sh):
@@ -461,7 +504,9 @@ def _quad_scores(qs, gx, gy, L, sw, sh, n=50):
     okp = (xx >= 0) & (xx < sw) & (yy >= 0) & (yy < sh)
     xc, yc = np.clip(xx, 0, sw - 1), np.clip(yy, 0, sh - 1)
     g = gx[yc, xc] * nx + gy[yc, xc] * ny
-    best = np.maximum(np.where(okp, g, 0.0).max(-1), 0.0)
+    # 안쪽이 밝아지는 경계(+)가 바탕이고, 안쪽이 더 어두운 경계(−)도 센다 — 제본 쪽으로 휘어 그늘진 책장은 종이가
+    # 책상보다 어둡다(교과서 예시: 왼쪽 변을 못 잡아 종이 안쪽 그늘 끝을 변으로 골랐다). 그런 점은 아래 val에서 반만 친다
+    best = np.maximum(np.abs(np.where(okp, g, 0.0)).max(-1), 0.0)
     strong = best > 6.0
     n0, n1 = nrm[..., 0][:, :, None], nrm[..., 1][:, :, None]
     xi = np.round(px + 6 * n0).astype(np.int64); yi = np.round(py + 6 * n1).astype(np.int64)
@@ -518,8 +563,7 @@ def _quad_score(q, gx, gy, L, sw, sh, n=50):
         okp = (xx >= 0) & (xx < sw) & (yy >= 0) & (yy < sh)
         xc, yc = np.clip(xx, 0, sw - 1), np.clip(yy, 0, sh - 1)
         g = gx[yc, xc] * nrm[0] + gy[yc, xc] * nrm[1]  # 안쪽으로 밝아지면 +
-        best = np.where(okp, g, 0.0).max(1)
-        best = np.maximum(best, 0.0)
+        best = np.abs(np.where(okp, g, 0.0)).max(1)   # 그늘진 책장처럼 안쪽이 어두운 경계도(_quad_scores와 같게)
         strong = best > 6.0
         # 선(양쪽 밝기가 같음)이 아니라 경계(안쪽이 더 밝음)인지: 몇 픽셀 안팎의 밝기를 견준다
         xi = np.round(P_[:, 0] + 6 * nrm[0]).astype(np.int64)
@@ -1229,6 +1273,7 @@ def extract_rules(flat, u):
     Lmin = int(max(60, 0.045 * W))
     maxw = max(3.0, 5.5 * u)
     tol = max(4.0, 4 * u)
+    thin_col = max(4.0, 4.5 * u)   # 이보다 가는(반높이 너비) 색 선은 여기서 선으로 잡는다
     found = []  # dict(h=가로인가, c=중심 좌표, a, b=시작·끝, tw, sw, g, col)
 
     def along(horiz, ci, a0, b0):
@@ -1239,7 +1284,8 @@ def extract_rules(flat, u):
 
     def line_color(horiz, ci, a, b, mn):
         cpx = flat[ci, a:b] if horiz else flat[a:b, ci]
-        sel = cpx[mn <= np.percentile(mn, 30)]
+        # 가운데 진하기(30~70%)의 색: 가장 진한 곳은 선 위에 얹힌 글자일 수 있다(상자 윗변을 지나는 제목)
+        sel = cpx[(mn >= np.percentile(mn, 30)) & (mn <= np.percentile(mn, 70))]
         return np.median(sel, axis=0) if len(sel) else np.array([mn.min()] * 3, np.float32)
 
     for horiz in (True, False):
@@ -1251,11 +1297,23 @@ def extract_rules(flat, u):
         bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 1) if horiz else (1, 9)))
         bw = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (Lmin, 1) if horiz else (1, Lmin)))
         n, lab_, st, _ = cv2.connectedComponentsWithStats(bw, 8)
+        boxes_ = []
         for i in range(1, n):
             x, y, w, h, area = st[i]
             length, thick = (w, h) if horiz else (h, w)
-            if length < Lmin or thick > 3 * maxw:
+            if length < Lmin:
                 continue
+            if thick > 3 * maxw:
+                # 선 위에 글자가 얹혀(상자 윗변을 지나는 제목) 한 덩어리로 굵어진 것: 거의 온 길이에 걸친 줄(행)만 선으로 본다
+                sub = (lab_[y:y + h, x:x + w] == i) if horiz else (lab_[y:y + h, x:x + w] == i).T
+                cov = sub.mean(1)
+                for ra, rb in _runs(cov >= 0.85, 0):
+                    if rb - ra <= 3 * maxw:
+                        boxes_.append((x, y + ra, w, rb - ra) if horiz else (x + ra, y, rb - ra, h))
+                continue
+            boxes_.append((x, y, w, h))
+        for x, y, w, h in boxes_:
+            length, thick = (w, h) if horiz else (h, w)
             # 선의 위치·굵기: 선을 가로지르는 평균 단면에서
             pad = int(maxw) + 2
             if horiz:
@@ -1293,7 +1351,9 @@ def extract_rules(flat, u):
                 seg_mn = mn[ra:rb]
                 g = float(np.percentile(seg_mn, 20))
                 col = line_color(horiz, ci, a0 + ra, a0 + rb, seg_mn)
-                if float(col.max() - col.min()) > 24:  # 색 있는 선(빨간 밑줄, 초록 상자 테두리)은 기존 방식으로
+                # 굵은 색 선(빨간 밑줄, 초록 상자 테두리)은 기존 방식(색 면 나누기)으로. 가는 색 선(1~3px 파란 상자 테두리)은
+                # 색 면 나누기에서 제 색 무리가 안 생겨 검정으로 뭉개지고 점선처럼 끊겼다(교과서 예시 탐구 칸) → 여기서 선으로
+                if float(col.max() - col.min()) > 24 and tw > thin_col:
                     continue
                 sw = float(np.clip(float(band.sum()) / max(paper_g - g, 1.0), 0.8, max(1.0, tw)))
                 found.append(dict(h=horiz, c=ctr, a=float(a0 + ra), b=float(a0 + rb), tw=tw, sw=sw, g=g, col=col))
@@ -1343,7 +1403,7 @@ def extract_rules(flat, u):
                             best = (fr, q, m_)
                     if best and best[0] >= 0.9:
                         col = line_color(not horiz_par, best[1], lo_, hi_, best[2])
-                        if float(col.max() - col.min()) > 24:
+                        if float(col.max() - col.min()) > 24 and t["tw"] > thin_col:
                             continue
                         add.append(dict(h=not horiz_par, c=best[1] + 0.5, a=t["c"], b=bt["c"], tw=t["tw"],
                                         sw=(t["sw"] + bt["sw"]) / 2, g=float(np.percentile(best[2], 20)), col=col))
@@ -1353,7 +1413,7 @@ def extract_rules(flat, u):
     hs += complete(vs, hs, False)
 
     # 상자 만들기: 위·아래 선과, 그 양 끝 가까이에서 위부터 아래까지 이어진 세로 선 둘이 있으면 <rect>
-    rects, used, sides = [], set(), []
+    rects, used, sides, arcs = [], set(), [], []
     hs_sorted = sorted(range(len(hs)), key=lambda k: hs[k]["c"])
     for ii, ti in enumerate(hs_sorted):
         t = hs[ti]
@@ -1368,7 +1428,8 @@ def extract_rules(flat, u):
                 continue
 
             def side(ends):
-                cs = [k for k, v in enumerate(vs) if min(abs(v["c"] - e) for e in ends) <= ext
+                # 둥근 모서리면 위·아래 선이 모서리보다 반지름만큼 안에서 끝난다 → 조금 더 멀리까지 본다
+                cs = [k for k, v in enumerate(vs) if min(abs(v["c"] - e) for e in ends) <= max(ext, 24 * u)
                       and ov(v["a"], v["b"], t["c"], bt["c"]) >= 0.85 * gap]
                 return min(cs, key=lambda k: min(abs(vs[k]["c"] - e) for e in ends)) if cs else None
             li, ri = side((t["a"], bt["a"])), side((t["b"], bt["b"]))
@@ -1376,17 +1437,36 @@ def extract_rules(flat, u):
                 continue
             l_, r_ = vs[li], vs[ri]
             wd = r_["c"] - l_["c"]
-            if wd < 8 * u or ov(t["a"], t["b"], l_["c"], r_["c"]) < 0.85 * wd or ov(bt["a"], bt["b"], l_["c"], r_["c"]) < 0.85 * wd:
+            # 한 변은 80%만 이어져도 된다(윗변 왼쪽을 '탐구' 같은 딱지가 덮는다)
+            c_t, c_b = ov(t["a"], t["b"], l_["c"], r_["c"]) / wd if wd > 0 else 0, ov(bt["a"], bt["b"], l_["c"], r_["c"]) / wd if wd > 0 else 0
+            if wd < 8 * u or min(c_t, c_b) < 0.8 or max(c_t, c_b) < 0.85:
                 continue
             four = (t, bt, l_, r_)
             sw = float(np.mean([f["sw"] for f in four]))
-            col = np.mean([f["col"] for f in four], axis=0)
-            rects.append(dict(type="rect", x=l_["c"], y=t["c"], w=wd, h=gap, rx=0.0,
+            col = np.median([f["col"] for f in four], axis=0)
+            # 둥근 모서리: 변들이 모서리 앞에서 같은 만큼 일찍 끝나면 그 거리가 반지름이다(덮인 변 끝 등 튀는 값은 가운데값으로 거름)
+            ins = [t["a"] - l_["c"], r_["c"] - t["b"], bt["a"] - l_["c"], r_["c"] - bt["b"],
+                   l_["a"] - t["c"], bt["c"] - l_["b"], r_["a"] - t["c"], bt["c"] - r_["b"]]
+            rx = float(np.median(ins))
+            if not (rx >= max(3.0, 2 * sw) and sum(abs(v - rx) <= max(3.0, 0.35 * rx) for v in ins) >= 5):
+                rx = 0.0
+            rx = min(rx, 0.5 * min(wd, gap))
+            rects.append(dict(type="rect", x=l_["c"], y=t["c"], w=wd, h=gap, rx=round(rx, 1),
                               sw=round(sw, 2), bgr=np.clip(col, 0, 255).astype(np.uint8), stroke=1, rule=True,
                               shape=True))
+            if rx > 0:
+                g_ = float(np.median([f["g"] for f in four]))
+                tw_ = max(f["tw"] for f in four)
+                for cx_, cy_ in ((l_["c"] + rx, t["c"] + rx), (r_["c"] - rx, t["c"] + rx),
+                                 (l_["c"] + rx, bt["c"] - rx), (r_["c"] - rx, bt["c"] - rx)):
+                    arcs.append((cx_, cy_, rx, tw_, dict(g=g_, col=col)))
             # 지울 곳: 상자 네 변 전체(모서리에 빠진 잉크 조각까지)
-            sides += [dict(t, a=l_["c"], b=r_["c"]), dict(bt, a=l_["c"], b=r_["c"]),
-                      dict(l_, a=t["c"], b=bt["c"]), dict(r_, a=t["c"], b=bt["c"])]
+            # (찾은 선 끝에서 ext까지만 늘려 지운다 — 모서리까지 무조건 지우면 변을 덮은 딱지('탐구')에 흰 줄이 났다.
+            #  둥근 모서리는 아래 arcs가 지운다)
+            sides += [dict(t, a=max(l_["c"], t["a"] - ext), b=min(r_["c"], t["b"] + ext)),
+                      dict(bt, a=max(l_["c"], bt["a"] - ext), b=min(r_["c"], bt["b"] + ext)),
+                      dict(l_, a=max(t["c"], l_["a"] - ext), b=min(bt["c"], l_["b"] + ext)),
+                      dict(r_, a=max(t["c"], r_["a"] - ext), b=min(bt["c"], r_["b"] + ext))]
             box = (l_["c"] - ext, t["c"] - ext, r_["c"] + ext, bt["c"] + ext)
             for kind, k_, f in (("h", ti, t), ("h", bi, bt), ("v", li, l_), ("v", ri, r_)):
                 # 상자 밖으로 이어지는 선(표의 괘선, 단 나눔 선)은 선으로도 남긴다
@@ -1396,18 +1476,44 @@ def extract_rules(flat, u):
 
     out, kill = [], np.zeros((H, W), np.uint8)
 
+    def killable(ys, xs, f):
+        """선 띠 안에서 지울 픽셀: 선보다 밝거나(번진 가장자리·종이), 선과 색이 비슷한 것.
+        선 위에 얹힌 다른 색(상자 윗변을 덮은 파란 딱지, 제목 글자)은 남긴다 — 예전엔 '선보다 30 넘게 진하지 않으면'
+        지워서 딱지 가운데에 흰 줄이 났다."""
+        reg = gray[ys, xs]
+        col_ = np.asarray(f["col"], np.float32)
+        lg = float(col_ @ np.array([0.114, 0.587, 0.299], np.float32))
+        near = (np.linalg.norm(flat[ys, xs].astype(np.float32) - col_, axis=-1) < 30) & (reg > lg - 20)
+        return ((reg > lg + 8) | near | (reg > f["g"] - 30) & (lg < 100)).astype(np.uint8)
+
     def erase(f):
         c, a, b = f["c"], max(0, int(f["a"]) - 2), int(f["b"]) + 3
         lo_, hi_ = int(c - f["tw"] / 2 - 1.5), int(c + f["tw"] / 2 + 2.5)
         if f["h"]:
-            reg = gray[max(0, lo_):hi_, a:b]
-            kill[max(0, lo_):hi_, a:b] |= (reg > f["g"] - 30).astype(np.uint8)
+            sl = (slice(max(0, lo_), hi_), slice(a, b))
         else:
-            reg = gray[a:b, max(0, lo_):hi_]
-            kill[a:b, max(0, lo_):hi_] |= (reg > f["g"] - 30).astype(np.uint8)
+            sl = (slice(a, b), slice(max(0, lo_), hi_))
+        kill[sl] |= killable(sl[0], sl[1], f)
 
     for f in sides:
         erase(f)
+    # 둥근 모서리의 호(곧은 변을 지울 때 남는 부분): 모서리 쪽 사분면의 고리 띠만
+    for cx_, cy_, r_, tw_, fa in arcs:
+        m_ = int(r_ + tw_ + 4)
+        x0_, y0_ = max(0, int(cx_) - m_), max(0, int(cy_) - m_)
+        x1_, y1_ = min(W, int(cx_) + m_ + 1), min(H, int(cy_) + m_ + 1)
+        yy_, xx_ = np.mgrid[y0_:y1_, x0_:x1_].astype(np.float32)
+        dd_ = np.hypot(xx_ - cx_, yy_ - cy_)
+        band_ = (dd_ >= r_ - tw_ / 2 - 4) & (dd_ <= r_ + tw_ / 2 + 4.5)   # 반지름 어림이 몇 px 틀려도
+        # 사분면: 상자 가운데에서 멀어지는 쪽(이 모서리)
+        rc =[(r["x"] + r["w"] / 2, r["y"] + r["h"] / 2) for r in rects
+              if r["x"] - 1 <= cx_ <= r["x"] + r["w"] + 1 and r["y"] - 1 <= cy_ <= r["y"] + r["h"] + 1]
+        if not rc:
+            continue
+        qx = (xx_ - cx_) * np.sign(cx_ - rc[0][0]) >= -1
+        qy = (yy_ - cy_) * np.sign(cy_ - rc[0][1]) >= -1
+        sel_ = band_ & qx & qy & (killable(slice(y0_, y1_), slice(x0_, x1_), fa) > 0)
+        kill[y0_:y1_, x0_:x1_] |= sel_.astype(np.uint8)
     for kind, arr in (("h", hs), ("v", vs)):
         for k_, f in enumerate(arr):
             c, a, b = f["c"], f["a"], f["b"]
@@ -4321,6 +4427,24 @@ def _circle_split(M, u):
     return out
 
 
+def _glyph_core(M, g):
+    """읽지 못한 글자 조각의 마스크를 원래 획 굵기로 줄인다. 색 나누기 마스크는 번진 가장자리까지 잉크로 넣어
+    그대로 따면 글자가 굵어지고 '을'·'를'의 속이 메워졌다(교과서 예시 탐구 칸). 바탕 밝기와 가장 진한 잉크의
+    가운데를 경계로 다시 자른다. 너무 많이 줄면(옅은 색 글자 등) 그대로 둔다."""
+    if g is None or g.shape != M.shape or not M.any():
+        return M
+    m = M > 0
+    ring = cv2.dilate(M, np.ones((5, 5), np.uint8), iterations=2).astype(bool) & ~m
+    if ring.sum() < 8:
+        return M
+    paper = float(np.median(g[ring]))
+    core = float(np.percentile(g[m], 5))
+    if paper - core < 40:
+        return M
+    M2 = (m & (g < (paper + core) / 2)).astype(np.uint8)
+    return M2 if M2.sum() >= 0.3 * m.sum() else M
+
+
 def _lines_to_rect(els, x, y, bw, bh):
     """직선 묶음에서 바깥 테두리 4개를 찾으면 <rect> 하나로 합친다."""
     tol = lambda e: 2.0 + e["sw"]
@@ -6202,6 +6326,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         level[i] = d
     items = []  # (cluster, lightness, area, [elements], is_primitive, level)
     glyphs = defaultdict(list)  # 읽지 못한 글자 줄 번호 → 조각들
+    flat_gray = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY) if rej else None
     hand_items = []  # 빈칸 손글씨 조각들
     for i in range(1, len(comps)):
         k, x, y, w, h, area = comps[i]
@@ -6230,6 +6355,21 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             rv = rv[rv > 0]
             if len(rv) >= 0.6 * area:
                 gl = int(np.bincount(rv).argmax())
+                # 줄 높이보다 훨씬 큰 조각은 글자가 아니다(교과서 예시: '겨울' 줄 후보가 옆 지구의 파란 칠을 품어
+                # 읽지 못한 글자 층(맨 위)에 그려져 지구의 검은 테두리·축을 덮었다)
+                # 또 글자 획은 가늘다: 조각 안에 들어가는 가장 큰 원의 반지름이 줄 높이의 20%를 넘으면 칠한 면이다
+                # (굵은 제목 글자도 10% 남짓)
+                # (지구 자체가 글자 줄 후보로 잡힌 경우 — 줄 높이가 지구 크기라 위 조건으로는 못 거른다)
+                #  두께는 번진 가장자리를 걷어 낸 마스크로 잰다(작은 글자 '물'·'를'이 번져 뭉친 채로 재면 면으로 잘못 봤다)
+                Hl = rej[gl - 1].H
+                if max(w, h) > 1.8 * Hl and min(w, h) > 1.3 * Hl:
+                    gl = 0
+                elif min(w, h) > 6 * u:
+                    Mc = _glyph_core(M, flat_gray[Y0:Y1, X0:X1])
+                    if float(cv2.distanceTransform(Mc, cv2.DIST_L2, 3).max()) > max(3 * u, 0.2 * Hl):
+                        gl = 0
+        if gl > 0:
+            M = _glyph_core(M, flat_gray[Y0:Y1, X0:X1])
         els = None if gl else fit_primitive(M, u)
         prim = els is not None
         if not prim:
@@ -6246,12 +6386,24 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     by_cluster = defaultdict(list)
     for it in items:
         by_cluster[it[0]].append(it)
-    shapes, groups_src = [], []
+    shapes, groups_src, singles = [], [], []
     for cl, its in by_cluster.items():
         if len(its) == 1 and its[0][4]:
-            shapes += its[0][3]
+            singles.append((cl, its))
         else:
             groups_src.append((cl, its))
+    # 일러스트 바로 옆의 외곽선 도형(지구의 검은 테두리 원+축)은 도형 층(일러스트 밑)에 두면 파란 칠에 가려진다
+    # → 그 일러스트 묶음에 넣어 칠 위에 그린다(칠과 테두리 사이에 1px 틈이 있어 덩어리가 갈라진 경우)
+    near_g = None
+    if groups_src and singles:
+        rr_ = int(round(6 * u)) * 2 + 1
+        near_g = cv2.dilate(np.isin(cl_map, [cl for cl, _ in groups_src]).astype(np.uint8),
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (rr_, rr_)))
+    for cl, its in singles:
+        if near_g is not None and any(e.get("stroke") is not None for e in its[0][3]) and near_g[cl_map == cl].any():
+            groups_src.append((cl, its))
+        else:
+            shapes += its[0][3]
     # 가까이 있는 조각들은 한 일러스트로 묶는다
     illus = []
     if groups_src:

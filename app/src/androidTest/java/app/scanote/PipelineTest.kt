@@ -95,6 +95,22 @@ class PipelineTest {
         doc.pages.remove(ws)
         Store.save(doc)
 
+        // 1-3) 가짜 교과서 쪽(CI가 make_samples.py로 만들어 넣는다. 없으면 건너뜀) — 기기 글자 인식(ML Kit)으로 본 결과
+        val tbIn = File(ctx.cacheDir, "tb.jpg")
+        val hasTb = runCatching { inst.context.assets.open("textbook.jpg").use { i -> tbIn.outputStream().use { i.copyTo(it) } } }.isSuccess
+        if (hasTb) {
+            val tb = Store.addPage(doc, tbIn)
+            val tt = SystemClock.elapsedRealtime()
+            val rt = Pipeline.runPage(ctx, tb.src(doc), tb.dir(doc), onLog = { note("tb " + it) })
+            note("textbook ${(SystemClock.elapsedRealtime() - tt) / 1000.0}s ok=${rt.optBoolean("ok")} " +
+                "counts=${rt.optJSONObject("stats")?.optJSONObject("counts")}")
+            listOf("result_compare.jpg", "result.svg", "result_report.json").forEach {
+                File(tb.dir(doc), it).takeIf { f -> f.exists() }?.copyTo(File(out, "tb_$it"), overwrite = true)
+            }
+            doc.pages.remove(tb)
+            Store.save(doc)
+        }
+
         // 2) 같은 쪽을 하나 더(스캔 바탕)로 복제하고 필기를 넣어 2쪽 PDF로 내보내기
         val page2 = Page(Store.newId(), Page.STATUS_DONE, Page.BG_SCAN, "", page.widthPx, page.heightPx)
         page.dir(doc).copyRecursively(page2.dir(doc), overwrite = true)
