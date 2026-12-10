@@ -285,6 +285,43 @@ def find_quad_nv21(data, w, h):
         return ""
 
 
+OUTLINE_N = 8  # 변마다 나누는 칸 수(점은 n+1개, 양 끝이 꼭짓점)
+
+
+def find_outline_nv21(data, w, h):
+    """스캔 카메라용: 작은 미리보기 한 장(NV21)에서 종이 네 모서리와, 휜 대로의 네 변(곡선)을 찾는다.
+    돌려주는 값: "x0,y0,…,x3,y3|위 변 점들,오른쪽,아래,왼쪽"(0..1, 꼭짓점 TL TR BR BL, 변마다 OUTLINE_N+1점이
+    꼭짓점 i → i+1 차례, 양 끝은 꼭짓점과 같음) 또는 ""(못 찾음)."""
+    try:
+        import numpy as np
+        import page3d
+        w, h = int(w), int(h)
+        a = np.frombuffer(bytes(data), np.uint8)
+        img = cv2.cvtColor(a[:w * h * 3 // 2].reshape(h * 3 // 2, w), cv2.COLOR_YUV2BGR_NV21)
+        q = S.find_page_quad(img, side=max(w, h), refine=False)
+        if q is None:
+            return ""
+        q = np.asarray(q, np.float64)
+        gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (0, 0), 1.0).astype(np.float32)
+        best = page3d.outline(gray, q, n=OUTLINE_N)
+        if sum(best[2]) < 4:  # 밝기로 못 찾은 변(연한 색 책상)은 '종이다움'으로
+            P = cv2.GaussianBlur(S._paperness(cv2.cvtColor(img, cv2.COLOR_BGR2LAB)).astype(np.float32), (0, 0), 1.0)
+            o2 = page3d.outline(P, q, n=OUTLINE_N)
+            if sum(o2[2]) > sum(best[2]):
+                best = o2
+        corners, edges, found = best
+        # 찾은 꼭짓점이 사각형에서 너무 멀면(엉뚱한 곳을 경계로 잡음) 사각형 그대로
+        if np.max(np.linalg.norm(corners - q, axis=1)) > 0.12 * max(w, h):
+            corners, edges = q, [np.linspace(q[i], q[(i + 1) % 4], OUTLINE_N + 1) for i in range(4)]
+        sx = np.array([w, h], np.float64)
+
+        def fmt(p):
+            return ",".join(f"{v:.5f}" for v in (np.clip(np.asarray(p, np.float64) / sx, 0, 1)).ravel().tolist())
+        return fmt(corners) + "|" + fmt(np.concatenate(edges))
+    except BaseException:
+        return ""
+
+
 def versions():
     """앱 정보 화면·테스트용: 들어 있는 라이브러리 버전과 조판 방식."""
     import numpy

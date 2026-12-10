@@ -6001,8 +6001,13 @@ def _crop_to_hint(src, img, quad):
         fh.write(f"{X0} {Y0} {w} {h} {FOCAL_HINT or 0:.2f}")
     q2 = q - np.array([X0, Y0], np.float64)
     cw, ch = X1 - X0, Y1 - Y0
+    global EDGE_HINT
+    pts = list(q2)
+    if EDGE_HINT is not None:
+        EDGE_HINT = [np.asarray(e, np.float64) - np.array([X0, Y0], np.float64) for e in EDGE_HINT]
+        pts += [p for e in EDGE_HINT for p in e]
     with open(os.path.join(d, "quad.txt"), "w", encoding="utf-8") as fh:
-        fh.write("0 " + " ".join(f"{x / cw:.6f} {y / ch:.6f}" for x, y in q2))
+        fh.write("0 " + " ".join(f"{x / cw:.6f} {y / ch:.6f}" for x, y in pts))
     global FULL_MAX
     PRINCIPAL, FULL_MAX = (w / 2.0 - X0, h / 2.0 - Y0), float(max(w, h))
     log(f"    원본을 종이 둘레로 잘라 둠: {w}x{h} → {cw}x{ch} (사진 전체는 src_full.jpg)")
@@ -6011,30 +6016,50 @@ def _crop_to_hint(src, img, quad):
 
 def _load_quad_hint(src, shape):
     """quad.txt("회전 x0 y0 … x3 y3", 센서 방향 0..1) → 이 그림(회전 적용된) 좌표의 사각형. 없거나 이상하면 None."""
+    global EDGE_HINT
+    EDGE_HINT = None
     p = os.path.join(os.path.dirname(os.path.abspath(src)), "quad.txt")
     if not os.path.isfile(p):
         return None
     try:
         v = [float(t) for t in open(p, encoding="utf-8").read().split()]
-        if len(v) != 9:
+        # 9개: 꼭짓점만. 그 뒤에 변 네 개(변마다 n+1점, 꼭짓점 i → i+1)가 더 붙어 있으면 휜 테두리
+        ne = len(v) - 9
+        if len(v) < 9 or not (ne == 0 or (ne % 8 == 0 and ne // 8 >= 3)):
             return None
         rot = int(round(v[0])) % 360
         h, w = shape[:2]
         sw_, sh_ = (w, h) if rot in (0, 180) else (h, w)  # 센서 방향 그림의 크기
-        pts = []
-        for i in range(4):
-            x, y = v[1 + 2 * i] * sw_, v[2 + 2 * i] * sh_
-            x, y = {90: (sh_ - y, x), 180: (sw_ - x, sh_ - y), 270: (y, sw_ - x)}.get(rot, (x, y))
-            pts.append((x, y))
-        q = np.array(pts, np.float64)
+
+        def tr(x, y):
+            x, y = x * sw_, y * sh_
+            return {90: (sh_ - y, x), 180: (sw_ - x, sh_ - y), 270: (y, sw_ - x)}.get(rot, (x, y))
+        q = np.array([tr(v[1 + 2 * i], v[2 + 2 * i]) for i in range(4)], np.float64)
         # 순서: 가운데 둘레 각도로 돌린 뒤 x+y가 가장 작은 점(왼쪽 위)부터 시계 방향
         c = q.mean(0)
-        q = q[np.argsort(np.arctan2(q[:, 1] - c[1], q[:, 0] - c[0]))]
-        q = np.roll(q, -int(np.argmin(q.sum(1))), axis=0)
+        order = np.argsort(np.arctan2(q[:, 1] - c[1], q[:, 0] - c[0]))
+        order = np.roll(order, -int(np.argmin(q[order].sum(1))))
+        q = q[order]
         if cv2.contourArea(q.astype(np.float32)) < 0.03 * w * h:
             return None
+        if ne:
+            m = ne // 8
+            ev = np.array(v[9:], np.float64).reshape(4, m, 2)
+            ed = [np.array([tr(x, y) for x, y in e]) for e in ev]
+            out = []
+            for k in range(4):     # 꼭짓점 순서를 바꾼 대로 변도(돌면서 방향이 뒤집혔으면 거꾸로)
+                a, b = int(order[k]), int(order[(k + 1) % 4])
+                if (a + 1) % 4 == b:
+                    out.append(ed[a])
+                elif (b + 1) % 4 == a:
+                    out.append(ed[b][::-1])
+                else:
+                    out = None
+                    break
+            EDGE_HINT = out
         return q.astype(np.float32)
     except Exception:
+        EDGE_HINT = None
         return None
 
 
@@ -6044,6 +6069,22 @@ def _quad_from_hint(img, hint):
     h, w = img.shape[:2]
     diag = math.hypot(h, w)
     q0 = np.asarray(hint, np.float32)
+    global EDGE_HINT
+    if EDGE_HINT is not None:
+        # 휜 테두리까지 받았으면: 그 곡선 둘레(긴 변의 1.5%)에서 큰 사진으로 다시 찾아 다듬는다(꼭짓점도 곡선끼리 만나는 곳)
+        try:
+            import page3d
+            gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (0, 0), 1.5).astype(np.float32)
+            R = max(40, int(0.015 * max(h, w)))
+            c, e, f = page3d.outline(gray, q0, edges=EDGE_HINT, n=16, R=3 * R, passes=1)
+            if sum(f) >= 2 and np.max(np.linalg.norm(c - q0, axis=1)) < 0.02 * diag:
+                log(f"    종이 테두리: 카메라 화면의 휜 테두리(경계에 맞춰 다듬음, 변 {sum(f)}개)")
+                EDGE_HINT = [ee if ff else _fit_ends(eh, c[i], c[(i + 1) % 4]) for i, (ee, ff, eh) in enumerate(zip(e, f, EDGE_HINT))]
+                return c.astype(np.float32)
+        except Exception as ex:
+            log(f"    (휜 테두리 다듬기 실패: {ex})")
+        log("    종이 테두리: 카메라 화면의 휜 테두리 그대로")
+        return q0
 
     def dist(a, b):
         return float(np.max(np.linalg.norm(np.asarray(a, np.float64) - np.asarray(b, np.float64), axis=1)))
@@ -6063,6 +6104,16 @@ def _quad_from_hint(img, hint):
         pass
     log("    종이 사각형: 카메라 화면의 사각형 그대로")
     return q0
+
+
+def _fit_ends(poly, a, b):
+    """꺾은선의 양 끝이 a, b가 되게 고르게 옮긴다."""
+    p = np.asarray(poly, np.float64)
+    t = np.linspace(0, 1, len(p))[:, None]
+    return p + (1 - t) * (np.asarray(a, np.float64) - p[0]) + t * (np.asarray(b, np.float64) - p[-1])
+
+
+EDGE_HINT = None  # 카메라 화면의 휜 테두리(변 네 개의 꺾은선, 꼭짓점 i → i+1, 이 그림 좌표). quad.txt에서 읽는다
 
 
 def _paper_fills_image(img):
@@ -6146,6 +6197,17 @@ def rectify_auto(img, max_side=2400):
                 page, page_mm = r3
                 how = "테두리+입체 모델"
                 _LAST_3D = True
+            elif EDGE_HINT is not None:
+                # 입체 모델이 안 맞았어도 카메라가 휜 테두리를 줬으면, 그 네 변을 쪽의 네 변으로 편다(쿤스 면)
+                try:
+                    import page3d
+                    bend = page3d.curve_bend(quad, EDGE_HINT)
+                    if 0.008 < bend <= 0.08:   # 8% 넘게 휜 테두리는 테두리를 잘못 잡은 것일 때가 많다
+                        page = page3d.coons_unwarp(img, quad, EDGE_HINT, (page.shape[1], page.shape[0]))
+                        how = "테두리+휜 테두리 펴기"
+                        log(f"    휜 테두리대로 폄(변이 곧은 선에서 {100 * bend:.1f}% 벗어남)")
+                except Exception as e:
+                    log(f"    (휜 테두리 펴기 실패: {e})")
     elif vp is not None:
         page = rectify_by_content(img, vp, max_side)
         how = "글자·선 방향"
@@ -6217,6 +6279,8 @@ def snap_a4(flat, page_mm, max_side=2400):
 
 
 PAGE_3D = True   # 종이를 3차원(한 방향으로 휜 판)으로 맞춰 펴기
+# 크게 휜 종이(활꼴 8%↑, 펼친 책 쪽)를 믿는 조건: 네 변이 모두 또렷하고 글자 줄이 30개↑이며 휜 모델 오차가 이만큼 작을 때
+STRONG_COST, STRONG_RATIO = 4.0, 0.8
 _LAST_3D = False
 FOCAL_HINT = None  # 사진의 초점거리(px, 긴 변 기준 비율이 아닌 실제 px). prepare가 EXIF에서 읽어 넣는다
 
@@ -6240,11 +6304,29 @@ def rectify_3d(img, quad, page0, max_side=2400):
     import page3d
     gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (0, 0), 1.5).astype(np.float32)
     edges = page3d.edge_points(gray, np.asarray(quad, np.float32))
+    # 많이 휜 변은 곧은 선 둘레(긴 변의 3.5%)에서 벗어난다 → 휜 테두리 곡선(카메라가 준 것, 없으면 여기서 찾은 것) 둘레에서도 찾아
+    # 변마다 더 많이 찾은 쪽
+    Hh_, Ww_ = gray.shape[:2]
+    try:
+        curves = EDGE_HINT
+        if curves is None:
+            _, curves, cf = page3d.outline(gray, np.asarray(quad, np.float64), n=16)
+            curves = [c if f else np.linspace(quad[i], quad[(i + 1) % 4], 17) for i, (c, f) in enumerate(zip(curves, cf))]
+        ea = page3d.edge_points_along(gray, curves, R=max(48, int(0.015 * max(Hh_, Ww_))))
+        edges = [b if len(b) > len(a) else a for a, b in zip(edges, ea)]
+    except Exception as ex:
+        log(f"    (휜 테두리로 변 찾기 실패: {ex})")
     # 변을 밝기로 못 찾은 곳(연한 색 책상)은 '종이다움'으로
     if sum(len(e) for e in edges) < 200:
         P = cv2.GaussianBlur(_paperness(cv2.cvtColor(img, cv2.COLOR_BGR2LAB)).astype(np.float32), (0, 0), 1.5)
         e2 = page3d.edge_points(P, np.asarray(quad, np.float32))
+        if EDGE_HINT is not None:
+            e3 = page3d.edge_points_along(P, EDGE_HINT, R=max(48, int(0.015 * max(Hh_, Ww_))))
+            e2 = [b if len(b) > len(a) else a for a, b in zip(e2, e3)]
         edges = [b if len(b) > len(a) else a for a, b in zip(edges, e2)]
+    # 그래도 못 찾은 변은 카메라가 준 곡선 그대로(미리보기에서 찾은 것이라 조금 덜 정확하지만 휜 모양은 맞다)
+    if EDGE_HINT is not None:
+        edges = [e if len(e) >= 12 else page3d._resample(h_, 40)[2:-2].astype(np.float32) for e, h_ in zip(edges, EDGE_HINT)]
     # 글자 줄: 평면으로 편 쪽에서 찾아 사진 좌표로 되돌린다
     tl, tr, br, bl = quad
     Hh, Ww = page0.shape[:2]
@@ -6268,7 +6350,10 @@ def rectify_3d(img, quad, page0, max_side=2400):
         return None
     # 말이 안 되는 휨은 버린다: 책상 위 낱장이 활꼴 높이 8%(A4에서 2.4cm)를 넘게 휘는 일은 드물고,
     # 근거(글자 줄)가 적을 때 모델이 엉뚱하게 크게 휘는 쪽으로 빠지곤 했다(쪽이 23% 휜 것으로 보고 길게 늘림)
-    if res["curved"] > 0.08 or (res["curved"] > 0.03 and len(htr) + len(vtr) < 30):
+    # 다만 네 변이 모두 또렷하고 휜 모델이 평면보다 훨씬 잘 맞으면(책을 펼쳐 찍은 쪽처럼 정말 크게 휜 것) 25%까지 믿는다
+    strong = res["n_edge"] == 4 and res["cost"] <= STRONG_COST and res["cost"] <= STRONG_RATIO * res["cost_plane"] and len(htr) + len(vtr) >= 30
+    lim = 0.25 if strong else 0.08
+    if res["curved"] > lim or (res["curved"] > 0.03 and len(htr) + len(vtr) < 30):
         log(f"    (입체 모델 버림: 휜 정도 {100 * res['curved']:.1f}%는 믿기 어려움)")
         return None
     out, (Wu, Hu) = page3d.unwarp(img, res, max_side)
@@ -6280,6 +6365,8 @@ def rectify_3d(img, quad, page0, max_side=2400):
         tl_, tr_, br_, bl_ = [np.asarray(p, np.float64) for p in quad]
         r_plane = (np.linalg.norm(bl_ - tl_) + np.linalg.norm(br_ - tr_)) / (np.linalg.norm(tr_ - tl_) + np.linalg.norm(br_ - bl_))
         tol = 0.15
+    if strong and res["curved"] > 0.04:
+        tol = max(tol, 0.15)   # 크게 휜 종이는 꼭짓점 네 개로 잰 비율부터 틀린다
     if abs(ratio / r_plane - 1) > tol:
         log(f"    (입체 모델 버림: 펴진 비율 {ratio:.3f}가 꼭짓점으로 잰 비율 {r_plane:.3f}와 너무 다름)")
         return None

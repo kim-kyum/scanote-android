@@ -153,13 +153,60 @@ def _lm(model, groups, scale, free, prior, iters=40):
     return r
 
 
+def _edge_scan(gray, base, nrm, tt, R, win=(3, 13, 34), thr=15.0, outermost=False):
+    """경계 찾기 한 변: base(n,2) 점마다 안쪽 방향 nrm(n,2)으로 ±R px 밝기 단면을 떠, '바깥은 계속 어둡고 안은 계속 밝은'
+    계단이 가장 센 곳을 경계로 본다. outermost면 가장 센 것의 60% 넘는 계단 가운데 가장 바깥 것(종이 끝은 늘 가장 바깥이고,
+    안쪽의 굵은 제목 줄·상자 선도 계단처럼 보일 수 있다). 돌려주는 값: (점들, 쓸 만한가, 기준점에서 벗어난 거리)."""
+    H, W = gray.shape[:2]
+    ts = np.arange(-R, R + 1, dtype=np.float32)
+    gx = base[:, None, 0] + ts[None] * nrm[:, None, 0]
+    gy = base[:, None, 1] + ts[None] * nrm[:, None, 1]
+    prof = cv2.remap(gray, gx.astype(np.float32), gy.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    # 종이 경계는 '계단'(바깥은 계속 어둡고 안은 계속 밝음)이고, 상자 선·글자는 '골짜기'(양쪽 다 밝음)다.
+    # 그래서 몇 px 떨어진 안쪽 평균 − 바깥쪽 평균이 가장 큰 곳을 찾고, 그 둘레에서 기울기가 가장 센 곳으로 다듬는다
+    cs = np.concatenate([np.zeros((len(prof), 1), np.float32), np.cumsum(prof, 1)], 1)
+    a0, a1, a2 = win
+    nT = prof.shape[1]
+    jj = np.arange(a2, nT - a1)
+    if len(jj) == 0:
+        return base.copy(), np.zeros(len(base), bool), np.zeros(len(base), np.float32)
+    inner = (cs[:, jj + a1 + 1] - cs[:, jj + a0]) / (a1 - a0 + 1)
+    outer = (cs[:, jj - a0 + 1] - cs[:, jj - a1]) / (a1 - a0 + 1)
+    # 더 바깥(a1~a2px)도 어두워야 계단이다: 머리 상자 윗선처럼 바로 바깥만 어두운 굵은 선을 종이 끝으로 잡던 것을 막는다
+    far = (cs[:, jj - a1] - cs[:, jj - a2]) / (a2 - a1)
+    step = inner - outer
+    step = np.where(inner - far < 0.4 * step, 0.0, step)   # 진짜 종이 끝의 점수·자리는 그대로(바깥이 밝으면 버리기만)
+    if outermost:
+        big = step >= 0.6 * step.max(1, keepdims=True)
+        js = jj[np.argmax(big, 1)]
+    else:
+        js = jj[step.argmax(1)]
+    ok = step.max(1) > thr
+    g = np.zeros_like(prof)
+    g[:, 1:-1] = prof[:, 2:] - prof[:, :-2]
+    j = np.array([js[k] - 3 + int(np.argmax(g[k, max(0, js[k] - 3):js[k] + 4])) + (0 if js[k] >= 3 else 3 - js[k])
+                  for k in range(len(js))])
+    off = ts[np.clip(j, 0, nT - 1)]
+    pts = base + off[:, None] * nrm
+    inside = (pts[:, 0] > 4) & (pts[:, 0] < W - 5) & (pts[:, 1] > 4) & (pts[:, 1] < H - 5)
+    ok &= inside
+    # 매끈한 곡선(3차)에서 크게 벗어난 점(그림자·옆 물건)을 뺀다
+    for _ in range(3):
+        if ok.sum() < 12:
+            break
+        cf = np.polyfit(tt[ok], off[ok], 3)
+        res = np.abs(np.polyval(cf, tt) - off)
+        mad = float(np.median(res[ok])) + 0.7
+        ok &= res < max(3.0 * mad, 2.0)
+    return pts, ok, off
+
+
 def edge_points(gray, quad, n=90, rfrac=0.035):
     """종이 네 변(위·오른쪽·아래·왼쪽) 각각의 실제 경계점들(휘었으면 휜 대로). 변이 사진 밖이면 빈 배열.
     꼭짓점을 이은 곧은 선에 수직으로 밝기 단면을 떠, 안쪽으로 밝아지는 가장 센 곳을 경계로 본다."""
     H, W = gray.shape[:2]
     ctr = quad.mean(0)
     R = max(14, int(rfrac * max(H, W)))
-    ts = np.arange(-R, R + 1, dtype=np.float32)
     out = []
     for i in range(4):
         a, b = quad[i].astype(np.float32), quad[(i + 1) % 4].astype(np.float32)
@@ -170,40 +217,125 @@ def edge_points(gray, quad, n=90, rfrac=0.035):
             nrm = -nrm
         tt = np.linspace(0.04, 0.96, n, dtype=np.float32)
         base = a[None] + tt[:, None] * (b - a)[None]
-        gx = base[:, None, 0] + ts[None] * nrm[0]
-        gy = base[:, None, 1] + ts[None] * nrm[1]
-        prof = cv2.remap(gray, gx, gy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        # 종이 경계는 '계단'(바깥은 계속 어둡고 안은 계속 밝음)이고, 상자 선·글자는 '골짜기'(양쪽 다 밝음)다.
-        # 그래서 몇 px 떨어진 안쪽 평균 − 바깥쪽 평균이 가장 큰 곳을 찾고, 그 둘레에서 기울기가 가장 센 곳으로 다듬는다
-        cs = np.concatenate([np.zeros((len(prof), 1), np.float32), np.cumsum(prof, 1)], 1)
-        a0, a1, a2 = 3, 13, 34
-        nT = prof.shape[1]
-        jj = np.arange(a2, nT - a1)
-        inner = (cs[:, jj + a1 + 1] - cs[:, jj + a0]) / (a1 - a0 + 1)
-        outer = (cs[:, jj - a0 + 1] - cs[:, jj - a1]) / (a1 - a0 + 1)
-        # 더 바깥(14~34px)도 어두워야 계단이다: 머리 상자 윗선처럼 바로 바깥만 어두운 굵은 선을 종이 끝으로 잡던 것을 막는다
-        far = (cs[:, jj - a1] - cs[:, jj - a2]) / (a2 - a1)
-        step = inner - outer
-        step = np.where(inner - far < 0.4 * step, 0.0, step)   # 진짜 종이 끝의 점수·자리는 그대로(바깥이 밝으면 버리기만)
-        js = jj[step.argmax(1)]
-        ok = step.max(1) > 15
-        g = np.zeros_like(prof)
-        g[:, 1:-1] = prof[:, 2:] - prof[:, :-2]
-        j = np.array([js[k] - 3 + int(np.argmax(g[k, js[k] - 3:js[k] + 4])) for k in range(len(js))])
-        off = ts[j]
-        pts = base + off[:, None] * nrm[None]
-        inside = (pts[:, 0] > 4) & (pts[:, 0] < W - 5) & (pts[:, 1] > 4) & (pts[:, 1] < H - 5)
-        ok &= inside
-        # 매끈한 곡선(3차)에서 크게 벗어난 점(그림자·옆 물건)을 뺀다
-        for _ in range(3):
-            if ok.sum() < 12:
-                break
-            cf = np.polyfit(tt[ok], off[ok], 3)
-            res = np.abs(np.polyval(cf, tt) - off)
-            mad = float(np.median(res[ok])) + 0.7
-            ok &= res < max(3.0 * mad, 2.0)
+        pts, ok, _ = _edge_scan(gray, base, np.repeat(nrm[None], n, 0), tt, R)
         out.append(pts[ok] if ok.sum() >= 12 else np.zeros((0, 2), np.float32))
     return out
+
+
+def edge_points_along(gray, polys, n=90, R=20, win=(3, 13, 34)):
+    """edge_points와 같되, 곧은 선 대신 주어진 곡선(변 네 개의 꺾은선, 꼭짓점 i → i+1) 둘레 ±R px에서 찾는다.
+    많이 휜 변(곧은 선에서 크게 벗어난 변)도 놓치지 않는다."""
+    ctr = np.mean([np.asarray(p, np.float64).mean(0) for p in polys], 0)
+    out = []
+    for poly in polys:
+        base = _resample(poly, n)
+        tan = np.gradient(base, axis=0)
+        tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-9)
+        nrm = np.c_[-tan[:, 1], tan[:, 0]]
+        if np.mean((ctr - base) * nrm) < 0:
+            nrm = -nrm
+        tt = np.linspace(0.0, 1.0, n)
+        keep = (tt >= 0.04) & (tt <= 0.96)
+        pts, ok, _ = _edge_scan(gray, base[keep].astype(np.float32), nrm[keep].astype(np.float32),
+                                tt[keep].astype(np.float32), int(R), win, outermost=True)
+        out.append(pts[ok] if ok.sum() >= 12 else np.zeros((0, 2), np.float32))
+    return out
+
+
+def _resample(poly, n):
+    """꺾은선을 길이 따라 고르게 n점으로."""
+    p = np.asarray(poly, np.float64)
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    if s[-1] <= 0:
+        return np.repeat(p[:1], n, 0)
+    u = np.linspace(0, s[-1], n)
+    return np.c_[np.interp(u, s, p[:, 0]), np.interp(u, s, p[:, 1])]
+
+
+def _is_boundary(gray, curve, nrm, w):
+    """곡선이 정말 종이 끝인가: 바로 바깥 띠가 안쪽 띠보다 뚜렷이 어두워야 한다(바깥도 종이면 글자 줄 사이를 잡은 것).
+    변 길이의 60% 이상에서 그래야 참."""
+    d = np.arange(3, 3 + max(3, int(w)), dtype=np.float64)
+    pi = curve[:, None, :] + d[None, :, None] * nrm[:, None, :]
+    po = curve[:, None, :] - d[None, :, None] * nrm[:, None, :]
+    g = gray.astype(np.float32)
+    vi = cv2.remap(g, pi[..., 0].astype(np.float32), pi[..., 1].astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    vo = cv2.remap(g, po[..., 0].astype(np.float32), po[..., 1].astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    H, W = g.shape[:2]
+    inside = (po[:, -1, 0] > 0) & (po[:, -1, 0] < W - 1) & (po[:, -1, 1] > 0) & (po[:, -1, 1] < H - 1)
+    if inside.sum() < 0.5 * len(curve):
+        return True   # 바깥이 사진 밖이면 따질 수 없다(테두리가 사진 끝에 닿은 경우)
+    # 안쪽은 글자가 있어도 밝은 쪽(70%)으로, 바깥은 평균으로
+    diff = np.percentile(vi, 70, axis=1) - vo.mean(1)
+    return float(np.mean(diff[inside] > 12)) >= 0.6
+
+
+def outline(gray, quad, edges=None, n=8, R=None, win=None, passes=2, deg=3):
+    """휜 종이 테두리: 네 변을 각각 매끈한 곡선으로. edges(네 변의 꺾은선, 꼭짓점 i → i+1)가 있으면 그 둘레에서 다시 찾는다.
+    돌려주는 값: (꼭짓점 (4,2), 변 네 개 [(n+1,2) 꼭짓점 i → i+1], 변마다 찾았나[4]). 못 찾은 변은 곧은 선."""
+    H, W = gray.shape[:2]
+    q = np.asarray(quad, np.float64)
+    if R is None:
+        R = max(14, int(0.07 * max(H, W)))
+    if win is None:
+        s = max(0.3, min(1.0, max(H, W) / 3000.0))
+        # 바깥 확인 구간(a1~a2)은 굵은 제목 줄보다 넓게: 작은 미리보기에서도 긴 변의 4% 쯤
+        win = (max(1, int(round(3 * s))), max(2, int(round(13 * s))), max(int(round(34 * s)), int(0.04 * max(H, W))))
+        R = max(R, win[2] + win[1] + 4)
+    ctr = q.mean(0)
+    polys = [np.array([q[i], q[(i + 1) % 4]]) if edges is None else np.asarray(edges[i], np.float64) for i in range(4)]
+    found = [False] * 4
+    m = 80
+    for ps in range(passes):
+        curves, found = [], []
+        for i in range(4):
+            base = _resample(polys[i], m)
+            tan = np.gradient(base, axis=0)
+            tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-9)
+            nrm = np.c_[-tan[:, 1], tan[:, 0]]
+            if np.mean((ctr - base) * nrm) < 0:
+                nrm = -nrm
+            tt = np.linspace(0.0, 1.0, m)
+            keep = (tt >= 0.04) & (tt <= 0.96)
+            pts, ok, off = _edge_scan(gray.astype(np.float32), base[keep].astype(np.float32), nrm[keep].astype(np.float32),
+                                      tt[keep].astype(np.float32), R if ps == 0 else max(win[2] + win[1] + 2, R // 3), win,
+                                      outermost=True)
+            tk = tt[keep][ok]
+            # 찾은 점이 변의 앞뒤 끝까지 퍼져 있어야(가운데 몇 곳만으로 곡선을 늘이면 양 끝이 엉뚱하게 휜다)
+            if ok.sum() >= 12 and tk.min() < 0.3 and tk.max() > 0.7:
+                # 기준선에서 벗어난 거리를 매끈한 곡선으로(양 끝까지 늘여서). 차수는 근거만큼: 낮은 차수로 거의 같게
+                # 맞으면 낮은 것(곧은 변이 물결치지 않게)
+                fits = []
+                for dg in range(1, deg + 1):
+                    c_ = np.polyfit(tk, off[ok], dg)
+                    fits.append((float(np.sqrt(np.mean((np.polyval(c_, tk) - off[ok]) ** 2))), c_))
+                best_rms = min(f[0] for f in fits)
+                cf = next(c_ for r_, c_ in fits if r_ <= best_rms * 1.25 + 0.3)
+                offc = np.polyval(cf, tt)
+                cur = base + offc[:, None] * nrm
+                if _is_boundary(gray, cur, nrm, win[2]):
+                    curves.append(cur)
+                    found.append(True)
+                else:   # 바깥도 종이(글자 줄 사이를 경계로 잡음 등) → 이 변은 못 찾은 것으로
+                    curves.append(base)
+                    found.append(False)
+            else:
+                curves.append(base)
+                found.append(False)
+        # 꼭짓점: 이웃한 두 변 곡선의 끝을 평균(찾은 변만). 그 뒤 변의 양 끝을 꼭짓점에 맞게 고르게 옮긴다
+        corners = np.zeros((4, 2))
+        for i in range(4):
+            prev, cur = (i - 1) % 4, i
+            cand = [c for c, f in ((curves[prev][-1], found[prev]), (curves[cur][0], found[cur])) if f]
+            corners[i] = np.mean(cand, 0) if cand else q[i]
+        polys = []
+        for i in range(4):
+            c = curves[i]
+            t = np.linspace(0, 1, len(c))[:, None]
+            c = c + (1 - t) * (corners[i] - c[0]) + t * (corners[(i + 1) % 4] - c[-1])
+            polys.append(c)
+        ctr = corners.mean(0)
+    return corners, [_resample(p, n + 1) for p in polys], found
 
 
 def fit(img_shape, quad, edges, htr, vtr, f0=None, log=print, c0=None, full_max=None):
@@ -324,3 +456,64 @@ def unwarp(img, res, max_side=2400, st=8):
     shrink = k < 0.9 * res["scale"] / (Xr - Xl)
     out = cv2.remap(img, mx, my, cv2.INTER_AREA if shrink else cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     return out, (Wu, Hu)
+
+
+def coons_unwarp(img, corners, edges, size, st=8):
+    """3차원 모델이 안 맞을 때의 대안: 휜 테두리 네 변을 출력의 네 변으로 펴는 쿤스 면(경계 곡선 사이를 고르게 메움).
+    원근은 꼭짓점 사각형(호모그래피)으로 먼저 없애고, 그 위에서 남은 휨만 쿤스 면으로 편다.
+    corners: (4,2) TL TR BR BL, edges: 변 네 개(꼭짓점 i → i+1), size: (가로, 세로) 출력 px. 돌려주는 값: 편 그림."""
+    Wo, Ho = int(size[0]), int(size[1])
+    q = np.asarray(corners, np.float32)
+    dst = np.float32([[0, 0], [Wo, 0], [Wo, Ho], [0, Ho]])
+    Hm = cv2.getPerspectiveTransform(q, dst)
+    Hi = np.linalg.inv(Hm)
+
+    def to_r(p):
+        p = np.c_[np.asarray(p, np.float64), np.ones(len(p))] @ Hm.T
+        return p[:, :2] / p[:, 2:3]
+
+    def arc_fn(poly, rev=False):
+        p = to_r(poly)
+        if rev:
+            p = p[::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        s /= max(s[-1], 1e-9)
+        return lambda u: np.stack([np.interp(u, s, p[:, 0]), np.interp(u, s, p[:, 1])], -1)
+    T = arc_fn(edges[0])            # 위: TL → TR
+    Rr = arc_fn(edges[1])           # 오른쪽: TR → BR
+    B = arc_fn(edges[2], rev=True)  # 아래: BR → BL 을 BL → BR 로
+    L = arc_fn(edges[3], rev=True)  # 왼쪽: BL → TL 을 TL → BL 로
+    gu = np.arange(0, Wo + st, st, dtype=np.float64) / Wo
+    gv = np.arange(0, Ho + st, st, dtype=np.float64) / Ho
+    gu, gv = np.clip(gu, 0, 1), np.clip(gv, 0, 1)
+    U, V = np.meshgrid(gu, gv)
+    Tu, Bu = T(U), B(U)
+    Lv, Rv = L(V), Rr(V)
+    P00, P10, P11, P01 = dst.astype(np.float64)
+    u_, v_ = U[..., None], V[..., None]
+    S = ((1 - v_) * Tu + v_ * Bu + (1 - u_) * Lv + u_ * Rv
+         - ((1 - u_) * (1 - v_) * P00 + u_ * (1 - v_) * P10 + (1 - u_) * v_ * P01 + u_ * v_ * P11))
+    p = np.c_[S.reshape(-1, 2), np.ones(S.shape[0] * S.shape[1])] @ Hi.T
+    p = (p[:, :2] / p[:, 2:3]).reshape(S.shape)
+    xs = np.arange(Wo, dtype=np.float32) / st
+    ys = np.arange(Ho, dtype=np.float32) / st
+    Xg, Yg = np.meshgrid(xs, ys)
+    mx = cv2.remap(p[..., 0].astype(np.float32), Xg, Yg, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    my = cv2.remap(p[..., 1].astype(np.float32), Xg, Yg, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return cv2.remap(img, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def curve_bend(corners, edges):
+    """꼭짓점 사각형으로 원근을 없앤 뒤, 변이 곧은 선에서 가장 많이 벗어난 정도(변 길이 대비)."""
+    q = np.asarray(corners, np.float32)
+    dst = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
+    Hm = cv2.getPerspectiveTransform(q, dst)
+    worst = 0.0
+    for i, e in enumerate(edges):
+        p = np.c_[np.asarray(e, np.float64), np.ones(len(e))] @ Hm.T
+        p = p[:, :2] / p[:, 2:3]
+        k = 1 if i in (0, 2) else 0      # 위·아래 변은 y가, 왼쪽·오른쪽 변은 x가 곧은 선에서 벗어난 정도
+        a, b = p[0, k], p[-1, k]
+        t = np.linspace(0, 1, len(p))
+        worst = max(worst, float(np.max(np.abs(p[:, k] - (a + (b - a) * t)))))
+    return worst

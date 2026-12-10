@@ -222,6 +222,7 @@ class ScanCameraActivity : ComponentActivity() {
     private val pyBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var pyReady = false
     @Volatile private var pyQuad: FloatArray? = null
+    @Volatile private var pyEdge: FloatArray? = null   // 휜 대로의 네 변(변마다 같은 수의 점, 꼭짓점 i → i+1, 센서 방향 0..1)
     @Volatile private var pyKAt: FloatArray? = null
     @Volatile private var pyAt = 0L
     @Volatile private var precise = false
@@ -286,9 +287,13 @@ class ScanCameraActivity : ComponentActivity() {
                 val kAt = kq?.copyOf()
                 pyPool.execute {
                     try {
-                        val s = Pipeline.python(this).getModule("android_main").callAttr("find_quad_nv21", nv, sw, sh).toString()
-                        val v = s.split(',').mapNotNull { it.toFloatOrNull() }
+                        // 정밀 찾기는 네 모서리와 함께 휜 대로의 네 변(곡선)도 준다: "꼭짓점 8개|변 점들"
+                        val s = Pipeline.python(this).getModule("android_main").callAttr("find_outline_nv21", nv, sw, sh).toString()
+                        val parts = s.split('|')
+                        val v = parts[0].split(',').mapNotNull { it.toFloatOrNull() }
+                        val e = parts.getOrNull(1)?.split(',')?.mapNotNull { it.toFloatOrNull() }
                         pyQuad = if (v.size == 8) v.toFloatArray() else null
+                        pyEdge = if (v.size == 8 && e != null && e.size >= 24 && e.size % 8 == 0) e.toFloatArray() else null
                         pyKAt = kAt
                         pyAt = System.currentTimeMillis()
                     } catch (_: Throwable) {
@@ -299,29 +304,33 @@ class ScanCameraActivity : ComponentActivity() {
             // 빠른 찾기가 못 찾은 경우(흰 책상 등)에도 최근 정밀 결과를 쓴다
             val now = System.currentTimeMillis()
             val pq = pyQuad
+            val pe = pyEdge
             val fresh = pq != null && now - pyAt < 1600
             val still = kq != null && pyKAt != null && (0 until 8).maxOf { abs(kq[it] - pyKAt!![it]) } < 0.03f
             val usePy = fresh && (still || (kq == null && now - pyAt < 1000))
             val q = if (usePy) pq else kq
+            val qe = if (usePy) pe else null   // 빠른 찾기는 곧은 사각형만
             val edgeHit = if (usePy) pq!!.any { it < 0.008f || it > 0.992f } else kEdge
             precise = usePy
-            if (q != null) { shownQ = q.copyOf(); shownAt = now }
+            // 찍을 때 남기는 것: 꼭짓점 8개 + (있으면) 휜 변 점들. 엔진이 이 테두리대로 잘라 편다
+            if (q != null) { shownQ = if (qe != null) q + qe else q.copyOf(); shownAt = now }
             val vw = overlay.width.toFloat(); val vh = overlay.height.toFloat()
             val iw0 = img.width.toFloat(); val ih0 = img.height.toFloat()
             val (iw, ih) = if (rot % 180 == 0) iw0 to ih0 else ih0 to iw0
-            val pts = q?.let { qq ->
-                FloatArray(8).also { out ->
-                    for (k in 0 until 4) {
-                        var x = qq[2 * k] * iw0; var y = qq[2 * k + 1] * ih0
-                        val (rx, ry) = when (rot) { 90 -> (ih0 - y) to x; 180 -> (iw0 - x) to (ih0 - y); 270 -> y to (iw0 - x); else -> x to y }
-                        x = rx; y = ry
-                        val s = max(vw / iw, vh / ih)
-                        out[2 * k] = x * s + (vw - iw * s) / 2
-                        out[2 * k + 1] = y * s + (vh - ih * s) / 2
-                    }
+            // 센서 방향 0..1 → 화면 좌표
+            fun toView(qq: FloatArray) = FloatArray(qq.size).also { out ->
+                for (k in 0 until qq.size / 2) {
+                    var x = qq[2 * k] * iw0; var y = qq[2 * k + 1] * ih0
+                    val (rx, ry) = when (rot) { 90 -> (ih0 - y) to x; 180 -> (iw0 - x) to (ih0 - y); 270 -> y to (iw0 - x); else -> x to y }
+                    x = rx; y = ry
+                    val s = max(vw / iw, vh / ih)
+                    out[2 * k] = x * s + (vw - iw * s) / 2
+                    out[2 * k + 1] = y * s + (vh - ih * s) / 2
                 }
             }
-            runOnUiThread { onQuad(pts, q != null && edgeHit) }
+            val pts = q?.let { toView(it) }
+            val epts = if (q != null) qe?.let { toView(it) } else null
+            runOnUiThread { overlay.edges = epts; onQuad(pts, q != null && edgeHit) }
         } catch (_: Throwable) {
         } finally {
             img.close()
@@ -446,18 +455,40 @@ class ScanCameraActivity : ComponentActivity() {
     class QuadOverlay(ctx: android.content.Context) : View(ctx) {
         var quad: FloatArray? = null
             set(v) { field = v; invalidate() }
+        /** 휜 대로의 네 변(화면 좌표, 변마다 같은 수의 점, 꼭짓점 i → i+1). 없으면 곧은 사각형 */
+        var edges: FloatArray? = null
+            set(v) { field = v; invalidate() }
         var steady = false
             set(v) { field = v; invalidate() }
         private var flashUntil = 0L
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 6f; strokeJoin = Paint.Join.ROUND }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
+        /** 변마다 점들을 매끈한 곡선(캣멀-롬 → 3차 베지어)으로 잇는다. 꼭짓점에서는 꺾인 채로 */
+        private fun curvedPath(e: FloatArray): Path {
+            val m = e.size / 8
+            val p = Path()
+            for (s in 0 until 4) {
+                fun x(i: Int) = e[2 * (s * m + i.coerceIn(0, m - 1))]
+                fun y(i: Int) = e[2 * (s * m + i.coerceIn(0, m - 1)) + 1]
+                if (s == 0) p.moveTo(x(0), y(0)) else p.lineTo(x(0), y(0))
+                for (i in 0 until m - 1) {
+                    p.cubicTo(x(i) + (x(i + 1) - x(i - 1)) / 6f, y(i) + (y(i + 1) - y(i - 1)) / 6f,
+                        x(i + 1) - (x(i + 2) - x(i)) / 6f, y(i + 1) - (y(i + 2) - y(i)) / 6f,
+                        x(i + 1), y(i + 1))
+                }
+            }
+            p.close()
+            return p
+        }
+
         fun flash() { flashUntil = System.currentTimeMillis() + 180; invalidate(); postDelayed({ invalidate() }, 200) }
 
         override fun onDraw(c: Canvas) {
             if (System.currentTimeMillis() < flashUntil) { c.drawColor(0x66FFFFFF); return }
             val q = quad ?: return
-            val p = Path().apply {
+            val e = edges
+            val p = if (e != null && e.size % 8 == 0 && e.size >= 24) curvedPath(e) else Path().apply {
                 moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close()
             }
             val col = if (steady) CAM_INK else 0xFFA79F90.toInt()   // 찾는 중엔 흐린 베이지, 멈추면 밝은 베이지 펜
