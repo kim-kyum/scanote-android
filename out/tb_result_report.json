@@ -1,0 +1,816 @@
+{
+ "source": "src.jpg",
+ "page_found": true,
+ "size": [
+  1577,
+  2230
+ ],
+ "page_mm": [
+  210.0,
+  297.0
+ ],
+ "raqm": false,
+ "math_found": 0,
+ "math_sec": 3.92,
+ "blank_fill_parts": 0,
+ "blur_sigma": 1.15,
+ "blur_from": "edges",
+ "font_candidates": 384,
+ "coarse_evals": 1387,
+ "fine_evals": 286,
+ "full_scans": 14,
+ "tree_scans": 13,
+ "lines": 21,
+ "font_match_sec": 13.88,
+ "ko_locl": false,
+ "reread_lines": 22,
+ "reread_changed": 0,
+ "chars_fixed": 0,
+ "reread_cut": true,
+ "reread_sec": 30.11,
+ "context_fixed": 4,
+ "context_unknown": 1,
+ "context_latin": 0,
+ "context_spacing": 1,
+ "context_sec": 0.99,
+ "median_text_px": 28,
+ "low_resolution": false,
+ "text_black_snapped": 2,
+ "tables": 0,
+ "blocks": 23,
+ "block_font_unified": 2,
+ "block_size_unified": 0,
+ "block_color_unified": 0,
+ "indent_levels": 5,
+ "indent_snapped": 8,
+ "pitch_snapped": 4,
+ "size_snapped": 7,
+ "mean_abs_diff": 3.17,
+ "pixels_off": 1.047,
+ "texts": [
+  {
+   "text": "Il. 지구와 우주",
+   "ocr_conf": 57,
+   "accepted": true,
+   "font": "Song Myung Regular",
+   "score": 0.823,
+   "size_px": 30.6,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.835,
+     "IBM Plex Sans KR Medium"
+    ],
+    [
+     0.823,
+     "Song Myung Regular"
+    ],
+    [
+     0.823,
+     "IBM Plex Sans KR Regular"
+    ],
+    [
+     0.802,
+     "Noto Serif KR Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "02 지구의 자전과 공전",
+   "ocr_conf": 84,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.959,
+   "size_px": 51.7,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.96,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.959,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.958,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.95,
+     "Spoqa Han Sans Neo Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "지구는 자전축을 중심으로 하루에 한 바퀴씩 서쪽에서 동쪽으로 돈다. 그래서 우리 눈에는 태양과 별이",
+   "ocr_conf": 83,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.893,
+   "size_px": 29.4,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.896,
+     "Noto Serif KR Light"
+    ],
+    [
+     0.895,
+     "MaruBuri Light"
+    ],
+    [
+     0.893,
+     "NanumMyeongjo Regular"
+    ],
+    [
+     0.893,
+     "Noto Serif KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "지",
+     0.36
+    ],
+    [
+     "구",
+     0.65
+    ],
+    [
+     "는",
+     0.76
+    ],
+    [
+     "이",
+     0.73
+    ]
+   ]
+  },
+  {
+   "text": "동쪽에서 떠서 서쪽으로 지는 것처럼 보인다. 이처럼 천체가 하루 동안 움직이는 것처럼 보이는 현상을",
+   "ocr_conf": 82,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.879,
+   "size_px": 29.4,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.883,
+     "Noto Serif CJK KR Regular"
+    ],
+    [
+     0.882,
+     "Noto Serif KR Light"
+    ],
+    [
+     0.879,
+     "Noto Serif KR Regular"
+    ],
+    [
+     0.867,
+     "NanumMyeongjo Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "동",
+     0.58
+    ],
+    [
+     "쪽",
+     0.67
+    ],
+    [
+     "에",
+     0.65
+    ],
+    [
+     "서",
+     0.78
+    ],
+    [
+     "을",
+     0.77
+    ]
+   ]
+  },
+  {
+   "text": "일주 운동이라고 한다.",
+   "ocr_conf": 73,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.94,
+   "size_px": 30.0,
+   "word_spacing_px": -1.4,
+   "alternatives": [
+    [
+     0.94,
+     "Noto Serif KR Regular"
+    ],
+    [
+     0.936,
+     "Noto Serif KR Medium"
+    ],
+    [
+     0.932,
+     "Noto Serif KR SemiBold"
+    ],
+    [
+     0.928,
+     "Noto Serif KR Light"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "지구는 자전하는 동시에 대양 둘레를 일 년에 한 바퀴씩 공전한다. 자전축이 공전 궤도면에 대해 악",
+   "ocr_conf": 76,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.888,
+   "size_px": 29.4,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.915,
+     "Noto Serif KR Light"
+    ],
+    [
+     0.905,
+     "Noto Serif CJK KR Regular"
+    ],
+    [
+     0.897,
+     "Noto Serif KR Regular"
+    ],
+    [
+     0.875,
+     "NanumMyeongjo Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "지",
+     0.38
+    ],
+    [
+     "구",
+     0.67
+    ],
+    [
+     "는",
+     0.77
+    ],
+    [
+     "를",
+     0.68
+    ],
+    [
+     "악",
+     0.64
+    ]
+   ]
+  },
+  {
+   "text": "23.5 기울어져 있기 때문에, 공전 궤도의 위치에 따라 태양의 남중 고도와 낮의 길이가 달라지고 계절이",
+   "ocr_conf": 81,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.879,
+   "size_px": 29.4,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.879,
+     "Noto Serif KR Regular"
+    ],
+    [
+     0.861,
+     "Noto Serif KR Medium"
+    ],
+    [
+     0.857,
+     "Noto Serif KR Light"
+    ],
+    [
+     0.835,
+     "Noto Serif CJK KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "2",
+     0.41
+    ],
+    [
+     "3",
+     0.1
+    ],
+    [
+     ".",
+     0.26
+    ],
+    [
+     "5",
+     0.11
+    ],
+    [
+     "지",
+     0.8
+    ],
+    [
+     "계",
+     0.74
+    ]
+   ]
+  },
+  {
+   "text": "바뀐다.",
+   "ocr_conf": 61,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.939,
+   "size_px": 29.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.921,
+     "NanumMyeongjo Regular"
+    ],
+    [
+     0.849,
+     "NanumMyeongjo Bold"
+    ],
+    [
+     0.812,
+     "NanumGothic Regular"
+    ],
+    [
+     0.795,
+     "NanumMyeongjo ExtraBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "봄",
+   "ocr_conf": 54,
+   "accepted": true,
+   "font": "NanumGothic Regular",
+   "score": 0.942,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.954,
+     "NanumGothic Regular"
+    ],
+    [
+     0.867,
+     "NanumGothic Bold"
+    ],
+    [
+     0.86,
+     "NanumMyeongjo Bold"
+    ],
+    [
+     0.847,
+     "NanumMyeongjo Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "토성",
+   "ocr_conf": 73,
+   "accepted": true,
+   "font": "NanumGothic Regular",
+   "score": 0.937,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.937,
+     "NanumGothic Regular"
+    ],
+    [
+     0.869,
+     "Song Myung Regular"
+    ],
+    [
+     0.867,
+     "NanumMyeongjo Bold"
+    ],
+    [
+     0.865,
+     "NanumMyeongjo Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": ",여름",
+   "ocr_conf": 54,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.591,
+   "size_px": 32.0,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.733,
+     "Orbit Regular"
+    ],
+    [
+     0.658,
+     "D2Coding Regular"
+    ],
+    [
+     0.641,
+     "NanumGothicCoding Regular"
+    ],
+    [
+     0.61,
+     "Noto Serif CJK KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     ",",
+     0.11
+    ]
+   ]
+  },
+  {
+   "text": "그림 3-2 지구의 공전과 계절의 변화",
+   "ocr_conf": 84,
+   "accepted": true,
+   "font": "Wanted Sans Regular",
+   "score": 0.911,
+   "size_px": 26.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.911,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.902,
+     "Spoqa Han Sans Neo Medium"
+    ],
+    [
+     0.901,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.89,
+     "Wanted Sans Medium"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "-",
+     0.29
+    ],
+    [
+     "2",
+     0.34
+    ]
+   ]
+  },
+  {
+   "text": "탐구",
+   "ocr_conf": 81,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.979,
+   "size_px": 32.6,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.983,
+     "Noto Sans KR ExtraBold"
+    ],
+    [
+     0.979,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.978,
+     "Noto Sans KR Black"
+    ],
+    [
+     0.976,
+     "Spoqa Han Sans Neo Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "지구본과 전등으로계찰현화알아보기",
+   "ocr_conf": 36,
+   "accepted": false,
+   "font": "Gothic A1 ExtraBold",
+   "score": 0.766,
+   "size_px": 29.6,
+   "word_spacing_px": -3.56,
+   "alternatives": [
+    [
+     0.766,
+     "Gothic A1 ExtraBold"
+    ],
+    [
+     0.764,
+     "Gothic A1 Black"
+    ],
+    [
+     0.749,
+     "Gothic A1 SemiBold"
+    ],
+    [
+     0.722,
+     "D2Coding Bold"
+    ]
+   ]
+  },
+  {
+   "text": "준비물 지구본, 전등, 각도기, 30 cm 자",
+   "ocr_conf": 72,
+   "accepted": true,
+   "font": "Noto Sans KR Light",
+   "score": 0.826,
+   "size_px": 28.1,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.826,
+     "Noto Sans KR Light"
+    ],
+    [
+     0.785,
+     "Noto Sans KR ExtraLight"
+    ],
+    [
+     0.77,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.767,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "준",
+     0.53
+    ],
+    [
+     "비",
+     0.41
+    ],
+    [
+     "물",
+     0.64
+    ],
+    [
+     "0",
+     0.74
+    ]
+   ]
+  },
+  {
+   "text": "① 전등을 책상 가운데에 놓고, 지구본을 전등에서 30 cm 떨어진 곳에 둔다.",
+   "ocr_conf": 78,
+   "accepted": true,
+   "font": "NanumGothic Regular",
+   "score": 0.845,
+   "size_px": 27.6,
+   "word_spacing_px": -3.24,
+   "alternatives": [
+    [
+     0.845,
+     "NanumGothic Regular"
+    ],
+    [
+     0.804,
+     "NanumGothic Bold"
+    ],
+    [
+     0.786,
+     "Song Myung Regular"
+    ],
+    [
+     0.775,
+     "NanumMyeongjo Bold"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "가",
+     0.51
+    ],
+    [
+     "데",
+     0.65
+    ],
+    [
+     "에",
+     0.73
+    ],
+    [
+     "지",
+     0.75
+    ],
+    [
+     "에",
+     0.73
+    ],
+    [
+     "서",
+     0.74
+    ],
+    [
+     "0",
+     0.44
+    ]
+   ]
+  },
+  {
+   "text": "자전축의 기울기를 그대로 유지한 채 지구본을 전등 둘레의 네 곳으로 옮긴다.",
+   "ocr_conf": 85,
+   "accepted": true,
+   "font": "NanumGothic Regular",
+   "score": 0.884,
+   "size_px": 27.1,
+   "word_spacing_px": -1.79,
+   "alternatives": [
+    [
+     0.883,
+     "NanumGothic Regular"
+    ],
+    [
+     0.817,
+     "NanumGothic Bold"
+    ],
+    [
+     0.809,
+     "NanumMyeongjo Bold"
+    ],
+    [
+     0.804,
+     "NanumMyeongjo Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "자",
+     0.73
+    ],
+    [
+     ".",
+     0.48
+    ]
+   ]
+  },
+  {
+   "text": "위치마다 우리나라에 닿는 빛과 지면이 이루는 각을 각도기로 잰다.",
+   "ocr_conf": 81,
+   "accepted": true,
+   "font": "NanumGothic Regular",
+   "score": 0.888,
+   "size_px": 27.1,
+   "word_spacing_px": -1.79,
+   "alternatives": [
+    [
+     0.896,
+     "NanumGothic Regular"
+    ],
+    [
+     0.813,
+     "NanumMyeongjo Bold"
+    ],
+    [
+     0.811,
+     "NanumGothic Bold"
+    ],
+    [
+     0.805,
+     "NanumMyeongjo Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     ".",
+     0.48
+    ]
+   ]
+  },
+  {
+   "text": "④ 잔각도를 비교하여 계절에 따라 태양의 남중 고도가 어떻게 달라지는지 이야기해 보자.",
+   "ocr_conf": 84,
+   "accepted": true,
+   "font": "NanumGothic Regular",
+   "score": 0.884,
+   "size_px": 26.4,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.879,
+     "NanumGothic Regular"
+    ],
+    [
+     0.806,
+     "Song Myung Regular"
+    ],
+    [
+     0.803,
+     "NanumGothic Bold"
+    ],
+    [
+     0.794,
+     "NanumMyeongjo Bold"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "잔",
+     0.53
+    ],
+    [
+     "각",
+     0.57
+    ],
+    [
+     "어",
+     0.76
+    ]
+   ]
+  },
+  {
+   "text": "87",
+   "ocr_conf": 90,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.961,
+   "size_px": 26.0,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.965,
+     "Noto Serif KR Medium"
+    ],
+    [
+     0.961,
+     "Noto Serif KR Regular"
+    ],
+    [
+     0.958,
+     "Noto Serif KR Light"
+    ],
+    [
+     0.951,
+     "Noto Serif KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  }
+ ],
+ "palette": [
+  "#dadada",
+  "#f3d695",
+  "#fec641",
+  "#70b1f5",
+  "#2174b4",
+  "#000000",
+  "#cf8925",
+  "#848484",
+  "#ffffff"
+ ],
+ "counts": {
+  "text_lines": 19,
+  "shapes": 15,
+  "illustration_groups": 17,
+  "illustration_paths": 69,
+  "images": 0,
+  "formulas": 0,
+  "unread_lines": 11
+ },
+ "seconds": {
+  "rectify": 0.19,
+  "segment": 7.87,
+  "ocr": 7.87,
+  "fonts_index": 0.01,
+  "font_match": 14.2,
+  "reread": 31.11,
+  "shapes": 1.27
+ },
+ "total_sec": 63.71,
+ "page_px": [
+  1577,
+  2230
+ ]
+}
