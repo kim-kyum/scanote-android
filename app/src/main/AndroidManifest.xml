@@ -24,6 +24,7 @@
     </queries>
 
     <application
+        android:usesCleartextTraffic="${cleartext}"
         android:name=".App"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
