@@ -209,8 +209,13 @@ object Engine {
     fun resume(ctx: Context) {
         if (resumed) return
         resumed = true
+        // 업데이트를 설치하면 변환하던 앱이 꺼진다. 그건 멈춘 것이 아니므로 새 버전으로 처음 켰을 때는 세지 않는다
+        val pref = ctx.getSharedPreferences("engine", Context.MODE_PRIVATE)
+        val updated = pref.getInt("version", 0) != BuildConfig.VERSION_CODE
+        if (updated) pref.edit().putInt("version", BuildConfig.VERSION_CODE).apply()
         for (d in Store.all(ctx)) for (p in d.pages) {
             if (p.status != Page.STATUS_QUEUED && p.status != Page.STATUS_RUNNING) continue
+            if (updated) p.tries = 0
             // 변환하다 앱이 두 번 멈춘 쪽은 다시 돌리지 않는다(열 때마다 다시 멈추는 일을 막는다)
             if (p.tries >= 2) {
                 p.status = Page.STATUS_FAILED

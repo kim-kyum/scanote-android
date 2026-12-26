@@ -37,6 +37,20 @@ object SettingsDialog {
             (Outbox.count(a).let { if (it > 0) ". 보낼 것 ${it}쪽 남음" else "" }),
             Settings.sendScans(a)) { Settings.setSendScans(a, it); if (!it) Outbox.clear(a) }
         box.addView(Ui.text(a, "저장 위치: ${Saver.WHERE}", 12f, Ui.DIM).apply { setPadding(0, Ui.dpi(a, 8), 0, Ui.dpi(a, 8)) })
+        val ver = Ui.row(a)
+        ver.addView(Ui.text(a, "버전 ${BuildConfig.VERSION_NAME}", 13f, Ui.DIM), LinearLayout.LayoutParams(0, -2, 1f))
+        if (Updater.available) ver.addView(Ui.button(a, "업데이트 확인") { b ->
+            b.isEnabled = false
+            Updater.check(a, force = true) { r ->
+                b.isEnabled = true
+                Ui.toast(a, when (r) {
+                    true -> "새 버전이 있어요(${Updater.info?.name}). 문서함 위의 '업데이트'를 누르세요"
+                    false -> "지금 최신 버전이에요"
+                    null -> "서버에 연결하지 못했어요. PC가 꺼져 있을 수 있어요"
+                })
+            }
+        })
+        box.addView(ver)
         AlertDialog.Builder(a).setTitle("설정").setView(android.widget.ScrollView(a).apply { addView(box) })
             .setPositiveButton("닫기", null).show()
     }

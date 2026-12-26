@@ -31,6 +31,9 @@ class LibraryActivity : Activity(), Engine.Listener {
     private lateinit var fontInfo: TextView
     private lateinit var countView: TextView
     private lateinit var sectionView: TextView
+    private lateinit var updBar: LinearLayout
+    private lateinit var updText: TextView
+    private lateinit var updBtn: android.widget.Button
     private val adapter = DocAdapter()
     private val thumbs = HashMap<String, Bitmap?>()
     private val thumbPool = Executors.newSingleThreadExecutor()
@@ -78,6 +81,17 @@ class LibraryActivity : Activity(), Engine.Listener {
         head.addView(Ui.icon(ctx, R.drawable.ic_font_download, "글꼴 추가(.ttf .otf)") { pickFonts() })
         head.addView(Ui.icon(ctx, R.drawable.ic_settings, "설정") { SettingsDialog.show(this) })
         root.addView(head)
+
+        // 새 버전이 있을 때만 보인다(Updater)
+        updText = Ui.text(ctx, "", 14f)
+        updBtn = Ui.button(ctx, "업데이트", 0) { Updater.start(this) }
+        updBar = Ui.row(ctx).apply {
+            setPadding(Ui.dpi(ctx, 2), Ui.dpi(ctx, 8), 0, 0)
+            addView(updText, Ui.lp(0, -2, 1f))
+            addView(updBtn)
+        }
+        root.addView(updBar, Ui.lp(-1, -2))
+        showUpdate()
 
         // 새로 만들기: 가장 많이 쓰는 '스캔'은 크게(잉크 칸), 나머지 넷은 옆에 작게
         val others = listOf(Triple(R.drawable.ic_photo_library, "사진에서" to "갤러리 사진 고르기", DocActivity.START_IMPORT),
@@ -188,14 +202,27 @@ class LibraryActivity : Activity(), Engine.Listener {
         handleShare(intent)
     }
 
+    private fun showUpdate() {
+        val i = Updater.info
+        updBar.visibility = if (i == null) View.GONE else View.VISIBLE
+        if (i == null) return
+        updText.text = "새 버전 ${i.name} (${i.size / 1_000_000}MB)"
+        updBtn.text = Updater.label
+        updBtn.isEnabled = Updater.percent < 0
+    }
+
     override fun onResume() {
         super.onResume()
         Engine.addListener(this)
         refresh()
+        Updater.onChange = { showUpdate() }
+        showUpdate()
+        Updater.resume(this)
     }
 
     override fun onPause() {
         super.onPause()
+        Updater.onChange = null
         Engine.removeListener(this)
     }
 

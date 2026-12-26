@@ -7,6 +7,8 @@
     <!-- 인식 고치기용 스캔 자료 보내기(Outbox)에만 쓴다. 설정에서 끌 수 있고, 서버 주소 없이 만든 앱은 보내지 않는다 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 앱 안 업데이트: 받은 새 버전을 설치 화면으로 넘긴다(Updater.kt) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 안드로이드 9 이하에서 '문서/Scanote' 폴더에 저장할 때만 필요(10부터는 권한 없이 저장한다) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <!-- 다른 앱으로 옮기거나 화면을 꺼도 변환이 이어지게: 변환하는 동안만 알림이 뜨는 포그라운드 서비스 + CPU 깨움 -->
