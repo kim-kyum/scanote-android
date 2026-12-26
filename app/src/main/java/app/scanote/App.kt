@@ -140,8 +140,8 @@ object CrashLog {
     fun showIfAny(a: Activity) {
         val txt = takePending(a) ?: return
         AlertDialog.Builder(a)
-            .setTitle("지난번에 앱이 멈췄습니다")
-            .setMessage("아래 기록을 복사해 보내 주시면 원인을 고칠 수 있습니다.\n\n" + txt.take(4000))
+            .setTitle("지난번에 앱이 멈췄어요")
+            .setMessage("아래 기록을 복사해 보내 주시면 원인을 고칠 수 있어요.\n\n" + txt.take(4000))
             .setPositiveButton("복사") { _, _ ->
                 a.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("scan2svg 오류 기록", txt))

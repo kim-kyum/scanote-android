@@ -260,7 +260,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             if (page !== p) return@background
             loadIndex()
             pageView.reload()
-            if (hasParas) f() else Ui.toast(a, "문단 정보를 만들지 못했습니다: " + r.optString("error"))
+            if (hasParas) f() else Ui.toast(a, "문단 정보를 만들지 못했어요: " + r.optString("error"))
         }
     }
 
@@ -686,9 +686,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             onBusy(null)
             if (page !== j.page) return@background
             if (!r.optBoolean("ok")) {
-                Ui.toast(a, "고치지 못했습니다: " + r.optString("error"))
+                Ui.toast(a, "고치지 못했어요: " + r.optString("error"))
             } else if ((r.optJSONArray("failed")?.length() ?: 0) > 0 && j.hasOp) {
-                Ui.toast(a, "이 작업은 적용되지 않았습니다")
+                Ui.toast(a, "이 작업은 적용되지 않았어요")
             }
             if (j.seq != seq) return@background
             loadIndex()
@@ -840,7 +840,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val s = sel ?: return
         val lines = members(s).filter { it.optString("kind") == "text" }
             .sortedWith(compareBy({ Math.round(it.optDouble("baseline") / maxOf(8.0, it.optDouble("size") * 0.6)) }, { arr4(it, "bbox")!![0] }))
-        if (lines.isEmpty()) { Ui.toast(a, "이 묶음에는 글자로 바꾼 줄이 없습니다 — '읽지 못한 줄을 글자로'를 먼저 쓰세요"); return }
+        if (lines.isEmpty()) { Ui.toast(a, "이 묶음에는 글자로 바꾼 줄이 없어요 — '읽지 못한 줄을 글자로'를 먼저 쓰세요"); return }
         val old = lines.joinToString("\n") { it.optString("text") }
         val e = EditText(a).apply {
             setText(old)
@@ -951,7 +951,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     private fun pickFont() {
         val s0 = sel ?: return
         val s = if (isGroupSel()) members(s0).firstOrNull { it.optString("kind") == "text" }
-            ?: run { Ui.toast(a, "이 묶음에는 글자로 바꾼 줄이 없습니다"); return } else s0
+            ?: run { Ui.toast(a, "이 묶음에는 글자로 바꾼 줄이 없어요"); return } else s0
         val opts = mutableListOf<Pair<String, JSONObject>>()
         opts += "기본 고딕" to JSONObject().put("default", "sans")
         opts += "기본 명조" to JSONObject().put("default", "serif")
@@ -976,7 +976,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     }
 
     private fun pickFamily(names: List<JSONArray>) {
-        if (names.isEmpty()) { Ui.toast(a, "글꼴 목록을 읽지 못했습니다"); return }
+        if (names.isEmpty()) { Ui.toast(a, "글꼴 목록을 읽지 못했어요"); return }
         Ui.choose(a, "글꼴 모음", names.map { it.getString(0) }) { k ->
             val f = names[k]
             val ws = f.getJSONArray(1)
@@ -1004,12 +1004,12 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     /** 문맥 검사로 고친 낱말·확인이 필요한 낱말을 보여 주고, 눌러서 바꾸게 한다. */
     fun showContext(only: List<JSONObject>? = null) {
-        if (!active) { Ui.toast(a, "변환이 끝난 쪽에서 쓸 수 있습니다"); return }
+        if (!active) { Ui.toast(a, "변환이 끝난 쪽에서 쓸 수 있어요"); return }
         val list = (only ?: items.filter { it.optString("kind") == "text" }).flatMap { t ->
             val c = t.optJSONArray("context") ?: JSONArray()
             (0 until c.length()).map { t to c.getJSONObject(it) }
         }
-        if (list.isEmpty()) { Ui.toast(a, "문맥 검사에서 걸린 낱말이 없습니다"); return }
+        if (list.isEmpty()) { Ui.toast(a, "문맥 검사에서 걸린 낱말이 없어요"); return }
         val col = Ui.col(a).apply { setPadding(Ui.dpi(a, 16), Ui.dpi(a, 8), Ui.dpi(a, 16), Ui.dpi(a, 8)) }
         var dlg: AlertDialog? = null
         for ((t, c) in list) {
@@ -1039,7 +1039,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     /** 쪽의 글을 위에서 아래로 모아 보여 주고 복사하게 한다. */
     fun showAllText() {
-        if (!active) { Ui.toast(a, "변환이 끝난 쪽에서 쓸 수 있습니다"); return }
+        if (!active) { Ui.toast(a, "변환이 끝난 쪽에서 쓸 수 있어요"); return }
         val lines = items.filter { it.optString("kind") == "text" }
             .sortedWith(compareBy({ Math.round(it.optDouble("baseline") / maxOf(8.0, it.optDouble("size") * 0.6)) }, { arr4(it, "bbox")!![0] }))
         val sb = StringBuilder()
@@ -1058,7 +1058,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         AlertDialog.Builder(a).setTitle("이 쪽의 글 (${lines.size}줄)").setView(ScrollView(a).apply { addView(tv) })
             .setPositiveButton("복사") { _, _ ->
                 a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("scan2svg", txt))
-                Ui.toast(a, "복사했습니다")
+                Ui.toast(a, "복사했어요")
             }.setNegativeButton("닫기", null).show()
     }
 }

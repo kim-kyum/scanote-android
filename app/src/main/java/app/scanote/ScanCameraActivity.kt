@@ -161,7 +161,7 @@ class ScanCameraActivity : ComponentActivity() {
                     capture = cap
                 }
             } catch (e: Exception) {
-                Ui.toast(this, "카메라를 열지 못했습니다: $e")
+                Ui.toast(this, "카메라를 열지 못했어요: $e")
                 setResult(RESULT_FIRST_USER); finish()
             }
         }, androidx.core.content.ContextCompat.getMainExecutor(this))
@@ -273,7 +273,7 @@ class ScanCameraActivity : ComponentActivity() {
                             File(bf.parentFile, bf.nameWithoutExtension + "_quad.txt").writeText("$rot " + bq.joinToString(" "))
                         } catch (_: Throwable) {}
                         runOnUiThread {
-                            if (ok) onSaved(bf) else { busy = false; Ui.toast(this, "찍지 못했습니다") }
+                            if (ok) onSaved(bf) else { busy = false; Ui.toast(this, "찍지 못했어요") }
                         }
                     }
                 }
@@ -430,7 +430,7 @@ class ScanCameraActivity : ComponentActivity() {
 
             override fun onError(e: ImageCaptureException) {
                 busy = false
-                Ui.toast(this@ScanCameraActivity, "찍지 못했습니다: ${e.message}")
+                Ui.toast(this@ScanCameraActivity, "찍지 못했어요: ${e.message}")
             }
         })
     }

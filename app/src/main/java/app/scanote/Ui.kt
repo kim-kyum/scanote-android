@@ -407,7 +407,7 @@ object Ui {
         try {
             a.startActivity(Intent.createChooser(i, "열 앱 고르기"))
         } catch (e: Exception) {
-            toast(a, "열 수 있는 앱이 없습니다")
+            toast(a, "열 수 있는 앱이 없어요")
         }
     }
 
@@ -421,7 +421,7 @@ object Ui {
     fun copyTo(a: Activity, src: File, uri: Uri) {
         try {
             a.contentResolver.openOutputStream(uri)?.use { o -> src.inputStream().use { it.copyTo(o) } }
-            toast(a, "저장했습니다")
+            toast(a, "저장했어요")
         } catch (e: Exception) {
             toast(a, "저장 실패: $e")
         }

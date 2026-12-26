@@ -108,7 +108,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             START_SAMPLE -> addSample()
             START_PDF -> importPdf()
             START_NOTE -> { Store.addNotePage(doc, "lined"); refreshStrip(); showPage(0)
-                Ui.toast(this, "줄 노트 쪽을 만들었습니다 — 쪽 추가에서 무지·모눈·점 쪽도 넣을 수 있어요") }
+                Ui.toast(this, "줄 노트 쪽을 만들었어요 — 쪽 추가에서 무지·모눈·점 쪽도 넣을 수 있어요") }
         }
     }
 
@@ -225,7 +225,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         selBar.addView(selLabel)
         for ((res, label, act) in listOf<Triple<Int, String, (View) -> Unit>>(
             Triple(R.drawable.ic_content_copy, "복제") { _ -> pageView.duplicateSelection() },
-            Triple(R.drawable.ic_share, "복사") { _ -> Ui.toast(this, "필기 ${pageView.copySelection()}획을 복사했습니다 — 다른 쪽에서 '더 보기 → 붙여넣기'") },
+            Triple(R.drawable.ic_share, "복사") { _ -> Ui.toast(this, "필기 ${pageView.copySelection()}획을 복사했어요 — 다른 쪽에서 '더 보기 → 붙여넣기'") },
             Triple(R.drawable.ic_text_increase, "크게") { _ -> pageView.scaleSelection(1.2f) },
             Triple(R.drawable.ic_text_decrease, "작게") { _ -> pageView.scaleSelection(1 / 1.2f) },
             Triple(R.drawable.ic_palette, "색") { v -> pickColorFor(v) },
@@ -614,7 +614,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         Store.save(doc)
         AlertDialog.Builder(this).setTitle("두 쪽으로 나눌까요?")
             .setMessage("이 사진은 책처럼 두 쪽이 펼쳐진 것 같아요. 왼쪽과 오른쪽을 따로 쪽으로 나눠 다시 변환할까요?\n\n" +
-                "나누면 이 쪽 대신 두 쪽이 들어갑니다(이 쪽에 한 필기·고친 내용은 옮겨지지 않아요).")
+                "나누면 이 쪽 대신 두 쪽이 들어가요(이 쪽에 한 필기·고친 내용은 옮겨지지 않아요).")
             .setPositiveButton("두 쪽으로 나누기") { _, _ -> splitPage(p) }
             .setNegativeButton("그대로 두기", null).show()
     }
@@ -634,7 +634,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 }
             }.also { bmp.recycle() }
         }) { got ->
-            val files = got ?: run { Ui.toast(this, "스캔 그림을 읽지 못해 나누지 못했습니다"); return@background }
+            val files = got ?: run { Ui.toast(this, "스캔 그림을 읽지 못해 나누지 못했어요"); return@background }
             val at = doc.pages.indexOf(p)
             if (at < 0) { files.forEach { it.delete() }; return@background }
             val a = Store.addPage(doc, files[0], at + 1)
@@ -647,7 +647,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             Engine.enqueue(this, doc, a, front = true)
             refreshStrip()
             showPage(at)
-            Ui.toast(this, "두 쪽으로 나눴습니다 — 변환은 뒤에서 이어집니다")
+            Ui.toast(this, "두 쪽으로 나눴어요 — 변환은 뒤에서 이어져요")
         }
     }
 
@@ -663,9 +663,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             updateStatus()
             val at = doc.pages.indexOf(p)
             when {
-                !r.optBoolean("ok") -> Ui.toast(this, "손글씨를 지우지 못했습니다: " + r.optString("error"))
+                !r.optBoolean("ok") -> Ui.toast(this, "손글씨를 지우지 못했어요: " + r.optString("error"))
                 at < 0 -> {}
-                r.optDouble("erased", 0.0) <= 0.0 || !out.exists() -> Ui.toast(this, "이 쪽에서 손글씨를 찾지 못했습니다")
+                r.optDouble("erased", 0.0) <= 0.0 || !out.exists() -> Ui.toast(this, "이 쪽에서 손글씨를 찾지 못했어요")
                 else -> {
                     saveInkNow()
                     val a = Store.addPage(doc, out, at + 1)
@@ -673,7 +673,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                     Engine.enqueue(this, doc, a, front = true)
                     refreshStrip()
                     showPage(at + 1)
-                    Ui.toast(this, "손글씨를 지운 쪽을 바로 뒤에 만들었습니다 — 원래 쪽은 그대로 있습니다")
+                    Ui.toast(this, "손글씨를 지운 쪽을 바로 뒤에 만들었어요 — 원래 쪽은 그대로 있어요")
                 }
             }
             out.delete()
@@ -683,12 +683,12 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun setViewMode(m: PageView.Mode) {
         val p = current() ?: return
         if (m == PageView.Mode.VECTOR && !p.done) {
-            Ui.toast(this, if (p.isSheet) "이 쪽은 변환하지 않은 쪽입니다 — PDF 쪽은 '더 보기 → 재구성하기'로 변환할 수 있습니다"
-                else "재구성은 아직 변환 중입니다 — 스캔 보기에서 먼저 필기할 수 있습니다"); return
+            Ui.toast(this, if (p.isSheet) "이 쪽은 변환하지 않은 쪽이에요 — PDF 쪽은 '더 보기 → 재구성하기'로 변환할 수 있어요"
+                else "재구성은 아직 변환 중이에요 — 스캔 보기에서 먼저 필기할 수 있어요"); return
         }
         if (m == PageView.Mode.PHOTO && p.kind == Page.KIND_NOTE) return
         if (m == PageView.Mode.SCAN && !p.scannable) {
-            Ui.toast(this, "스캔을 준비하는 중입니다"); return
+            Ui.toast(this, "스캔을 준비하는 중이에요"); return
         }
         if (m != PageView.Mode.PHOTO && p.done) {
             val bg = if (m == PageView.Mode.SCAN) Page.BG_SCAN else Page.BG_VECTOR
@@ -735,13 +735,13 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         updateSub()
         val text = when {
             busyMsg != null -> busyMsg!!
-            p == null -> "쪽이 없습니다. 위의 쪽 추가(사진 아이콘)로 사진을 넣으세요."
+            p == null -> "쪽이 없어요. 위의 쪽 추가(사진 아이콘)로 사진을 넣으세요."
             prog != null && !p.scannable -> ""   // 진행은 아래 진행판에 크게 보인다
             prog != null -> "스캔 보기에서 먼저 필기할 수 있어요"
             p.status == Page.STATUS_DONE && pageView.tool == PageView.TOOL_SELECT ->
                 "글자나 도형을 톡 눌러 고르세요 · 펜으로 끌면 여러 글자 · 고른 것을 끌어 옮기기"
             p.status == Page.STATUS_DONE && pageView.mode == PageView.Mode.PHOTO -> "찍은 사진 그대로 — 확대해서 흔들림·초점을 확인하세요"
-            p.status == Page.STATUS_DONE && pageView.mode == PageView.Mode.SCAN -> "스캔 보기 — 이 쪽은 PDF에 사진으로 들어갑니다"
+            p.status == Page.STATUS_DONE && pageView.mode == PageView.Mode.SCAN -> "스캔 보기 — 이 쪽은 PDF에 사진으로 들어가요"
             p.status == Page.STATUS_DONE -> p.message
             else -> p.message.ifEmpty { "변환 대기 중" }
         }
@@ -885,7 +885,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun setTool(t: Int) {
         if (t == PageView.TOOL_SELECT) {
             val p = current()
-            if (p == null || !p.done) { Ui.toast(this, "변환이 끝난 쪽에서 고를 수 있습니다"); return }
+            if (p == null || !p.done) { Ui.toast(this, "변환이 끝난 쪽에서 고를 수 있어요"); return }
             if (pageView.mode != PageView.Mode.VECTOR) setViewMode(PageView.Mode.VECTOR)
         } else editor.clear()
         pageView.tool = t
@@ -1071,7 +1071,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun importPdf() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf")
-        try { startActivityForResult(i, REQ_PDF) } catch (e: Exception) { Ui.toast(this, "파일을 고를 수 없습니다") }
+        try { startActivityForResult(i, REQ_PDF) } catch (e: Exception) { Ui.toast(this, "파일을 고를 수 없어요") }
     }
 
     /** PDF의 모든 쪽을 '변환하지 않은 쪽'으로 넣는다. 화면에는 원본 PDF를 그대로 그리고, 필기할 수 있다. */
@@ -1107,7 +1107,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
         }) { r ->
             dlg.dismiss()
-            if (r.startsWith("err:")) { Ui.toast(this, "PDF를 읽지 못했습니다: " + r.removePrefix("err:")); dropIfEmpty(); return@background }
+            if (r.startsWith("err:")) { Ui.toast(this, "PDF를 읽지 못했어요: " + r.removePrefix("err:")); dropIfEmpty(); return@background }
             // 새 문서이고 이름을 아직 안 바꿨으면 PDF 파일 이름을 문서 이름으로
             if (firstNew == 0 && Store.isAutoTitle(doc.title)) {
                 displayName(this, u)?.substringBeforeLast('.')?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -1116,7 +1116,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
             refreshStrip()
             showPage(firstNew)
-            Ui.toast(this, "PDF ${r.removePrefix("ok:")}쪽을 넣었습니다 — 바로 필기할 수 있어요")
+            Ui.toast(this, "PDF ${r.removePrefix("ok:")}쪽을 넣었어요 — 바로 필기할 수 있어요")
         }
     }
 
@@ -1139,7 +1139,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         try {
             startActivityForResult(i, REQ_CAMERA)
         } catch (e: Exception) {
-            Ui.toast(this, "카메라 앱을 열 수 없습니다")
+            Ui.toast(this, "카메라 앱을 열 수 없어요")
             dropIfEmpty()
         }
     }
@@ -1165,12 +1165,12 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 val p = Store.addPage(doc, f)
                 Engine.enqueue(this, doc, p)
             } catch (e: Exception) {
-                Ui.toast(this, "예시 $n 을 넣지 못했습니다: ${e.message}")
+                Ui.toast(this, "예시 $n 을 넣지 못했어요: ${e.message}")
             } finally { f.delete() }
         }
         refreshStrip()
         showPage(first)
-        Ui.toast(this, "예시 ${names.size}쪽을 넣었습니다 — 변환은 뒤에서 차례로 이어집니다")
+        Ui.toast(this, "예시 ${names.size}쪽을 넣었어요 — 변환은 뒤에서 차례로 이어져요")
     }
 
     private fun addPhoto(f: File) {
@@ -1203,7 +1203,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                         // 앞 장은 뒤에서 변환하고, 바로 다음 장을 찍는다(카메라에서 '뒤로'를 누르면 끝)
                         Ui.toast(this, "${doc.pages.size}쪽 넣음 · 변환은 뒤에서 · 다음 장을 찍거나 뒤로 가기로 끝내세요")
                         main.postDelayed({ if (!isFinishing) takePhoto() }, 350)
-                    } else AlertDialog.Builder(this).setMessage("${doc.pages.size}쪽을 넣었습니다. 변환은 뒤에서 이어집니다.")
+                    } else AlertDialog.Builder(this).setMessage("${doc.pages.size}쪽을 넣었어요. 변환은 뒤에서 이어져요.")
                         .setPositiveButton("다음 장 찍기") { _, _ -> takePhoto() }
                         .setNegativeButton("그만 찍기", null).show()
                 } else dropIfEmpty()
@@ -1234,7 +1234,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 }
                 refreshStrip()
                 showPage(doc.pages.size - 1)
-                Ui.toast(this, "${files.size}쪽을 넣었습니다 — 변환은 뒤에서 이어집니다")
+                Ui.toast(this, "${files.size}쪽을 넣었어요 — 변환은 뒤에서 이어져요")
             }
             REQ_PDF -> {
                 val u = data?.data
@@ -1283,7 +1283,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
         items += Triple(R.drawable.ic_touch_app, if (pageView.fingerDraws) "손가락 필기 ✓" else "손가락 필기") {
             pageView.fingerDraws = !pageView.fingerDraws
-            Ui.toast(this, if (pageView.fingerDraws) "손가락으로도 필기합니다(이동은 두 손가락)" else "펜으로만 필기합니다")
+            Ui.toast(this, if (pageView.fingerDraws) "손가락으로도 필기해요(이동은 두 손가락)" else "펜으로만 필기해요")
         }
         items += Triple(R.drawable.ic_title, "제목 바꾸기") { rename() }
         items += Triple(R.drawable.ic_settings, "설정") { SettingsDialog.show(this) }
@@ -1291,7 +1291,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun reconvert(p: Page) {
-        AlertDialog.Builder(this).setMessage("이 쪽을 다시 변환할까요? 필기는 그대로 둡니다.")
+        AlertDialog.Builder(this).setMessage("이 쪽을 다시 변환할까요? 필기는 그대로 둬요.")
             .setPositiveButton("다시 변환") { _, _ ->
                 saveInkNow()
                 Engine.enqueue(this, doc, p)
@@ -1314,7 +1314,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun clearInk() {
         if (pageView.strokes.isEmpty()) return
-        AlertDialog.Builder(this).setMessage("이 쪽의 필기를 모두 지울까요? (되돌리기로 살릴 수 있습니다)")
+        AlertDialog.Builder(this).setMessage("이 쪽의 필기를 모두 지울까요? (되돌리기로 살릴 수 있어요)")
             .setPositiveButton("지우기") { _, _ ->
                 pageView.replaceAll(emptyList())
                 updateUndo()
@@ -1322,7 +1322,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun deletePage(p: Page) {
-        AlertDialog.Builder(this).setMessage("${index + 1}쪽을 지울까요? 필기도 함께 지워집니다.")
+        AlertDialog.Builder(this).setMessage("${index + 1}쪽을 지울까요? 필기도 함께 지워져요.")
             .setPositiveButton("삭제") { _, _ ->
                 shownPage = null
                 Store.deletePage(doc, p)
@@ -1381,7 +1381,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                     Engine.enqueue(ctx, doc, p)
                 }
             } catch (e: Exception) {
-                Ui.toast(ctx, "사진을 읽지 못했습니다: $e")
+                Ui.toast(ctx, "사진을 읽지 못했어요: $e")
             } finally {
                 tmp.delete()
             }

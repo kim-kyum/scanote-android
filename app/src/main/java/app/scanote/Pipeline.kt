@@ -160,7 +160,7 @@ object Pipeline {
             if (!forceVector && p.bg == Page.BG_SCAN && p.scan(doc).exists()) o.put("scan", p.scan(doc).absolutePath)
             arr.put(o)
         }
-        if (arr.length() == 0) throw RuntimeException("내보낼 쪽이 없습니다(변환이 끝난 쪽만 PDF로 만들 수 있습니다)")
+        if (arr.length() == 0) throw RuntimeException("내보낼 쪽이 없어요(변환이 끝난 쪽만 PDF로 만들 수 있어요)")
         out.parentFile?.mkdirs()
         val spec = JSONObject().put("title", title).put("pages", arr)
         JSONObject(
@@ -214,7 +214,7 @@ object Engine {
             // 변환하다 앱이 두 번 멈춘 쪽은 다시 돌리지 않는다(열 때마다 다시 멈추는 일을 막는다)
             if (p.tries >= 2) {
                 p.status = Page.STATUS_FAILED
-                p.message = "변환 중 앱이 멈춰 중단했습니다 — 쪽 메뉴의 '다시 변환'으로 다시 시도할 수 있습니다"
+                p.message = "변환 중 앱이 멈춰 중단했어요 — 쪽 메뉴의 '다시 변환'으로 다시 시도할 수 있어요"
                 p.tries = 0
                 Store.save(d)
                 continue
@@ -263,7 +263,7 @@ object Engine {
                     notify(doc, page)
                 }, { w, h ->
                     page.widthPx = w; page.heightPx = h; page.scanReady = true
-                    page.message = "스캔 준비됨 — 재구성 중(그동안 스캔 보기에서 필기할 수 있습니다)"
+                    page.message = "스캔 준비됨 — 재구성 중(그동안 스캔 보기에서 필기할 수 있어요)"
                     Store.save(doc)
                     notify(doc, page)
                 }, noRectify = page.kind == Page.KIND_PDF || page.flat)

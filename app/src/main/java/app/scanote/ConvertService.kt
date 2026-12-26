@@ -55,7 +55,7 @@ class ConvertService : Service() {
             val nm = ctx.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CH) == null) {
                 nm.createNotificationChannel(NotificationChannel(CH, "변환", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "사진을 편집할 수 있는 문서로 바꾸는 동안 보입니다"
+                    description = "사진을 편집할 수 있는 문서로 바꾸는 동안 보여요"
                 })
             }
             val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, LibraryActivity::class.java)
@@ -63,7 +63,7 @@ class ConvertService : Service() {
             val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, CH) else @Suppress("DEPRECATION") Notification.Builder(ctx)
             return b.setSmallIcon(R.drawable.ic_document_scanner)
                 .setContentTitle("Scanote 변환 중")
-                .setContentText(if (left > 0) "${left}쪽 남음 — 다른 앱을 써도 계속됩니다" else "마무리하는 중")
+                .setContentText(if (left > 0) "${left}쪽 남음 — 다른 앱을 써도 계속돼요" else "마무리하는 중")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open)

@@ -5698,7 +5698,7 @@ def prepare(src, max_side=2400, do_rectify=True):
     앱은 이것을 먼저 '스캔'으로 보여 주고(필기 가능), 재구성은 뒤에서 이어 한다. 좌표는 재구성과 같다."""
     img = cv2.imread(src)
     if img is None:
-        raise SystemExit(f"이미지를 열 수 없습니다: {src}")
+        raise SystemExit(f"사진을 열 수 없어요: {src}")
     img = merge_burst(img, src)
     global FOCAL_HINT, QUAD_HINT, PRINCIPAL, FULL_MAX
     PRINCIPAL = FULL_MAX = None
@@ -6646,7 +6646,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if prepared is None:
         img = cv2.imread(src)
         if img is None:
-            raise SystemExit(f"이미지를 열 수 없습니다: {src}")
+            raise SystemExit(f"사진을 열 수 없어요: {src}")
     stats = dict(source=os.path.basename(src))
 
     # 1) 펴기 + 평탄화 (앱은 미리 해 둔 것을 넘긴다)
@@ -6669,7 +6669,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     progress(0.08, "용지 펴기")
     log(f"[1] 용지 {'검출' if quad is not None else '미검출(전체 사용)'} → {W}x{H}px")
     if not RAQM:
-        log("    (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행합니다: 커닝·합자 없이 글자를 놓습니다)")
+        log("    (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행: 커닝·합자 없이 글자를 놓음)")
     stats["raqm"] = bool(RAQM)
 
     # 2) 색 면 분할
@@ -6817,7 +6817,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     try:
         words, ocr_sheet = ocr_rows([p_["ocr_img"] for p_ in pre], lang) if pre else ([], None)
     except Exception as e:  # Tesseract가 없거나 언어 데이터가 없을 때: 글자도 도형(경로)으로 남긴다
-        log(f"    ! OCR 실패({type(e).__name__}: {str(e)[:80]}) → 글자는 경로로 처리합니다")
+        log(f"    ! OCR 실패({type(e).__name__}: {str(e)[:80]}) → 글자는 경로로 처리")
         words, ocr_sheet = [[] for _ in pre], None
     if debug_dir:  # 줄 후보 상자와 그 줄에 붙은 OCR 단어(시험용)
         os.makedirs(debug_dir, exist_ok=True)
@@ -7007,7 +7007,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     stats["median_text_px"] = int(hs[len(hs) // 2]) if hs else None
     stats["low_resolution"] = bool(hs and hs[len(hs) // 2] < 28)
     if stats["low_resolution"]:
-        log(f"    ! 글자가 작게 찍혔습니다(줄 높이 중앙값 {hs[len(hs) // 2]}px). 닮은 글자의 오인식을 걸러내기 어려우니 "
+        log(f"    ! 글자가 작게 찍힘(줄 높이 중앙값 {hs[len(hs) // 2]}px). 닮은 글자의 오인식을 걸러내기 어려우니 "
             "더 가까이서, 또는 더 높은 해상도로 찍어 주세요")
     # 같은 잉크로 보이는 줄들은 글자색을 하나로 통일한다(줄마다 따로 되짚은 색은 조금씩 다르다)
     by_ink = defaultdict(list)

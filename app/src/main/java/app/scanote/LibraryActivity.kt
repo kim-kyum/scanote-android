@@ -311,7 +311,7 @@ class LibraryActivity : Activity(), Engine.Listener {
     private fun confirmDelete(docs: List<Doc>) {
         val pages = docs.sumOf { it.pages.size }
         AlertDialog.Builder(this).setTitle(if (docs.size == 1) "'${docs[0].title}'을 지울까요?" else "문서 ${docs.size}개를 지울까요?")
-            .setMessage("쪽 ${pages}개와 필기가 모두 지워지고, 되살릴 수 없습니다.")
+            .setMessage("쪽 ${pages}개와 필기가 모두 지워지고, 되살릴 수 없어요.")
             .setPositiveButton("삭제") { _, _ -> docs.forEach { Store.delete(this, it) }; selected.clear(); updateSelBar(); refresh() }
             .setNegativeButton("취소", null).show()
     }
@@ -365,7 +365,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         }
         // 글꼴 목록 캐시를 지워 다음 변환 때 새로 읽게 한다
         Pipeline.cacheDir(this).listFiles()?.filter { it.name.startsWith("fonts_index") }?.forEach { it.delete() }
-        Ui.toast(this, if (ok > 0) "글꼴 ${ok}개를 추가했습니다" else "글꼴 파일(.ttf .otf .ttc)이 아닙니다")
+        Ui.toast(this, if (ok > 0) "글꼴 ${ok}개를 추가했어요" else "글꼴 파일(.ttf .otf .ttc)이 아니에요")
         refresh()
     }
 

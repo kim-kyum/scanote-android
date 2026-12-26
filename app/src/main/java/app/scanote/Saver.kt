@@ -46,12 +46,12 @@ object Saver {
 
     /** 종류마다 한두 줄 설명(PDF는 누구나 알아서 뺀다). 저장 창에서 고른 것은 진하게 보인다. */
     val DESC = mapOf(
-        "ori" to "찍은 사진 그대로(JPG). 종이 밖 책상까지 다 나오고, 펴거나 고치지 않은 원래 사진입니다.",
-        "scn" to "종이만 잘라 반듯하게 펴고 그늘·얼룩을 고른 사진(JPG). 스캐너로 긁은 것처럼 보이지만 글자는 그림이라 고칠 수 없습니다.",
+        "ori" to "찍은 사진 그대로(JPG). 종이 밖 책상까지 다 나오고, 펴거나 고치지 않은 원래 사진이에요.",
+        "scn" to "종이만 잘라 반듯하게 펴고 그늘·얼룩을 고른 사진(JPG). 스캐너로 긁은 것처럼 보이지만 글자는 그림이라 고칠 수 없어요.",
         "rec_svg" to "글자는 글꼴 글자로, 선·도형은 도형으로 다시 그린 벡터 그림(SVG). 아무리 키워도 깨지지 않고, " +
-            "잉크스케이프·일러스트레이터·피그마에서 열어 글자와 도형을 하나씩 고칠 수 있습니다. 웹 브라우저로도 열립니다.",
-        "rec_png" to "다시 그린 결과를 그림 한 장으로(PNG). 어느 앱에서나 열리고 깔끔하지만, 크게 키우면 흐려지고 고칠 수는 없습니다.",
-        "diag" to "인식이 이상할 때 고치는 데 쓰는 파일 묶음(ZIP: 사진·중간 결과·기록). 드라이브 등으로 보내 주면 원인을 찾을 수 있습니다.",
+            "잉크스케이프·일러스트레이터·피그마에서 열어 글자와 도형을 하나씩 고칠 수 있어요. 웹 브라우저로도 열려요.",
+        "rec_png" to "다시 그린 결과를 그림 한 장으로(PNG). 어느 앱에서나 열리고 깔끔하지만, 크게 키우면 흐려지고 고칠 수는 없어요.",
+        "diag" to "인식이 이상할 때 고치는 데 쓰는 파일 묶음(ZIP: 사진·중간 결과·기록). 드라이브 등으로 보내 주면 원인을 찾을 수 있어요.",
     )
 
     /** 저장 창: 이름·종류·범위를 고르고 저장하거나 공유한다. */
@@ -148,10 +148,10 @@ object Saver {
         }) { (items, err) ->
             dlg.dismiss()
             if (items.isEmpty()) {
-                AlertDialog.Builder(a).setTitle("만들지 못했습니다").setMessage(err).setPositiveButton("닫기", null).show()
+                AlertDialog.Builder(a).setTitle("만들지 못했어요").setMessage(err).setPositiveButton("닫기", null).show()
                 return@background
             }
-            AlertDialog.Builder(a).setTitle("PDF ${items.size}개를 만들었습니다")
+            AlertDialog.Builder(a).setTitle("PDF ${items.size}개를 만들었어요")
                 .setMessage(items.joinToString("\n") { it.name } + if (err.isNotEmpty()) "\n\n못 만든 것:\n$err" else "")
                 .setPositiveButton("저장") { _, _ ->
                     if (Build.VERSION.SDK_INT < 29 &&
@@ -195,7 +195,7 @@ object Saver {
         Settings.setSaveKinds(a, kinds)
         val pages = if (all) doc.pages.indices.toList() else listOf(current)
         val plan = plan(doc, pages, kinds, base)
-        if (plan.isEmpty()) { Ui.toast(a, "저장할 것이 없습니다(변환이 끝난 쪽만 재구성·스캔·PDF를 저장할 수 있습니다)"); return }
+        if (plan.isEmpty()) { Ui.toast(a, "저장할 것이 없어요(변환이 끝난 쪽만 재구성·스캔·PDF를 저장할 수 있어요)"); return }
         if (Build.VERSION.SDK_INT < 29 && !share &&
             a.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 77)
@@ -207,7 +207,7 @@ object Saver {
             dlg.dismiss()
             val (items, err) = r
             if (items.isEmpty()) {
-                AlertDialog.Builder(a).setTitle("만들지 못했습니다").setMessage(err).setPositiveButton("닫기", null).show()
+                AlertDialog.Builder(a).setTitle("만들지 못했어요").setMessage(err).setPositiveButton("닫기", null).show()
                 return@background
             }
             if (share) shareAll(a, items) else saveAll(a, items)
@@ -311,7 +311,7 @@ object Saver {
     private fun saveAll(a: Activity, items: List<Item>) {
         val dup = items.filter { exists(a, it.name) }
         if (dup.isEmpty()) { write(a, items, overwrite = false); return }
-        AlertDialog.Builder(a).setTitle("같은 이름의 파일이 있습니다")
+        AlertDialog.Builder(a).setTitle("같은 이름의 파일이 있어요")
             .setMessage(dup.take(5).joinToString("\n") { it.name } + (if (dup.size > 5) "\n… 모두 ${dup.size}개" else "") +
                 "\n\n덮어쓸까요, 아니면 새 이름(… (2))으로 둘 다 둘까요?")
             .setPositiveButton("덮어쓰기") { _, _ -> write(a, items, overwrite = true) }
@@ -331,7 +331,7 @@ object Saver {
                 errs += "${it.name}: ${e.message}"
             }
         }
-        val msg = "${ok}개를 저장했습니다 — $WHERE" + if (errs.isNotEmpty()) "\n실패: " + errs.joinToString("; ") else ""
+        val msg = "${ok}개를 저장했어요 — $WHERE" + if (errs.isNotEmpty()) "\n실패: " + errs.joinToString("; ") else ""
         Ui.toast(a, msg)
     }
 
