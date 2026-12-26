@@ -62,11 +62,42 @@ def erase_mask(bgr, p, th=.5):
     frac = np.bincount(cc.ravel(), weights=hot.ravel(), minlength=n) / np.maximum(1, area)
     whole, none = frac >= .6, frac < .12
     whole[0], none[0] = False, True
-    out = whole[cc] | (hot & faint & ~none[cc])
+    out = hot & faint & ~none[cc]
+    # 거의 다 손글씨인 덩어리의 남은 자투리: 찾은 획 바로 옆이거나 작은 조각이면 함께. 크게 남는 것은 맞닿은 인쇄 글자·밑줄이다 → 둔다
+    u = max(bgr.shape[:2]) / SIDE
+    rest = whole[cc] & faint & ~out
+    near = cv2.dilate(out.astype(np.uint8), np.ones((2 * int(round(1.5 * u)) + 1,) * 2, np.uint8)) > 0
+    out |= rest & near
+    rest &= ~near
+    n2, c2, s2, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8), 8)
+    small = s2[:, cv2.CC_STAT_AREA] < 40 * u * u
+    small[0] = False
+    out |= small[c2]
     # 지우는 획의 옅은 가장자리(번짐)까지. 이어진 인쇄 획은 확률이 낮아 남는다
     fringe = cv2.dilate(out.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     keep = none[cc] & faint
     return out | (fringe & ~keep & ((p > .15) | ~faint)), faint
+
+
+def _lines(bgr, faint, m):
+    """손글씨가 지나간 가로줄(밑줄·표 선)의 끊긴 자리: (되살릴 화소, 그 자리의 색). 줄이 양옆에 남아 있고 원본에도 잉크가 있던 곳만"""
+    u = max(bgr.shape[:2]) / SIDE
+    kept = (faint & ~m).astype(np.uint8)
+    tall = cv2.morphologyEx(kept, cv2.MORPH_OPEN, np.ones((int(6 * u) + 1, 1), np.uint8))
+    seg = cv2.morphologyEx(kept & ~tall, cv2.MORPH_OPEN, np.ones((1, int(14 * u)), np.uint8))
+    if not seg.any():
+        return None, None
+    L = int(90 * u)
+    pad = cv2.copyMakeBorder(seg, 2, 2, L, L, cv2.BORDER_CONSTANT)
+    thick = cv2.dilate(pad, np.ones((3, 1), np.uint8))          # 조금 기운 줄도 이어지게
+    full = cv2.morphologyEx(thick, cv2.MORPH_CLOSE, np.ones((1, L), np.uint8))[2:-2, L:-L]
+    fill = (full > 0) & m & faint
+    if not fill.any():
+        return None, None
+    num = cv2.blur(bgr.astype(np.float32) * seg[..., None], (2 * L + 1, 7))
+    den = cv2.blur(seg.astype(np.float32), (2 * L + 1, 7))
+    fill &= den > 1e-6
+    return fill, num[fill] / den[fill][:, None]
 
 
 def clean(runner, bgr, th=.5):
@@ -78,4 +109,7 @@ def clean(runner, bgr, th=.5):
     a = cv2.GaussianBlur(m.astype(np.float32), (0, 0), .8)
     a = np.maximum(a, m)[..., None]
     out = bgr * (1 - a) + _paper(bgr, ink | m) * a
+    fill, col = _lines(bgr, ink, m)
+    if fill is not None:
+        out[fill] = col
     return out.clip(0, 255).astype(np.uint8), float((m & ink).mean())
