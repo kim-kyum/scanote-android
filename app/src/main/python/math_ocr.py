@@ -36,7 +36,7 @@ class LocalRunner:
         return dict(inputs=[(i.name, i.shape, i.type) for i in s.get_inputs()],
                     outputs=[(o.name, o.shape, o.type) for o in s.get_outputs()])
 
-    def run(self, model, feeds, outputs, keep=None, argmax_last=()):
+    def run(self, model, feeds, outputs, keep=None, argmax_last=(), argmax_seq=()):
         s = self._s(model)
         f = {k: (self.kept[v[1]] if isinstance(v, tuple) else v) for k, v in feeds.items()}
         names = [o for o in outputs]
@@ -47,6 +47,8 @@ class LocalRunner:
                 self.kept[keep[n]] = v
             if n in argmax_last:
                 out[n] = int(np.argmax(v[0, -1]))
+            elif n in argmax_seq:   # 칸마다 으뜸 번호와 그 값(CTC 글자 읽기 — ppocr.py)
+                out[n] = (v[0].argmax(-1), v[0].max(-1))
             else:
                 out[n] = v
         return out
@@ -61,7 +63,7 @@ class DeviceRunner:
         os.makedirs(tmp_dir, exist_ok=True)
         self.n = 0
 
-    def run(self, model, feeds, outputs, keep=None, argmax_last=()):
+    def run(self, model, feeds, outputs, keep=None, argmax_last=(), argmax_seq=()):
         req = {"model": model, "inputs": {}, "outputs": []}
         for k, v in feeds.items():
             if isinstance(v, tuple):
@@ -82,6 +84,8 @@ class DeviceRunner:
                 o["keep"] = keep[n]
             elif n in argmax_last:
                 o["mode"] = "argmax_last"
+            elif n in argmax_seq:
+                o["mode"] = "argmax_seq"
             else:
                 o["file"] = os.path.join(self.tmp, f"out_{n}.bin")
             req["outputs"].append(o)
@@ -93,6 +97,8 @@ class DeviceRunner:
             r = res["outputs"][o["name"]]
             if "argmax" in r:
                 out[o["name"]] = int(r["argmax"])
+            elif "seq" in r:
+                out[o["name"]] = (np.array(r["seq"], np.int64), np.array(r["val"], np.float32))
             elif "file" in o:
                 out[o["name"]] = np.fromfile(o["file"], dtype=np.float32).reshape(r["shape"])
         return out

@@ -74,6 +74,8 @@ REREAD_BUDGET = 12.0  # 다시 읽기에 쓸 최대 시간(초)
 MATH_BACKEND = None  # 수식: find(bgr) -> [(x1,y1,x2,y2,점수,종류)], read(bgr 조각) -> LaTeX, font = 수식 글꼴 경로
 LOG_SINK = None     # 진행 메시지를 받을 함수(문자열 하나). 없으면 stderr로 찍는다
 CACHE_DIR = None    # 글꼴 색인 캐시를 둘 폴더. 없으면 ~/.cache/scan2svg
+LINE_READER = None  # 둘째 읽기(ppocr.LineReader): read(줄 잉크 0..1) -> dict(words, conf, chars, probs). 없으면 첫 읽기만 쓴다
+SECOND_BUDGET = 10.0  # 둘째 읽기에 쓸 최대 시간(초)
 OCR_BACKEND = None  # OCR 엔진. 없으면 Tesseract(pytesseract)를 쓴다.
 #   OCR_BACKEND(회색조 uint8 그림, 한_줄인가, lang) -> (단어들, 글자들)
 #     단어들: [dict(text, x, y, w, h, conf)]  conf는 0~100
@@ -3458,6 +3460,220 @@ def splice(f, variants):
     return changed
 
 
+def second_read(fits, stats):
+    """둘째 엔진(한국어 PP-OCRv5)으로 줄을 다시 읽어, 첫 읽기(ML Kit)와 다른 글자만 골라 고친다.
+    둘은 잘하는 것이 다르다: 둘째는 글자(옳/옮, 량/랑, 렴/렵)를, 첫째는 띄어쓰기·동그라미 숫자·끝 마침표를 더 잘 읽는다.
+    그래서 줄을 통째로 바꾸지 않고, 다른 자리만 바꿔 같은 글꼴로 그려 봐서 원본과 겹침이 나빠지지 않을 때만 받아들인다.
+    글자로 읽히지 않은 줄에는 f.second로 남겨 rescue가 후보로 쓴다."""
+    for f in fits:
+        f.second = None
+    if LINE_READER is None:
+        return
+    t0 = time.time()
+    try:
+        import korean_lm
+        L = korean_lm.lexicon()
+    except Exception:
+        L = None
+
+    def sc(f):
+        return f.result["score"] if getattr(f, "result", None) else -1.0
+    hs = [f.H for f in fits if sc(f) >= 0.85]
+    hmax = 2.5 * max(hs) if hs else 1e9
+    todo = [f for f in fits if (f.text or len(f.ids) >= 2) and f.H <= hmax]
+    # 시간이 모자랄 때를 대비해 한글 줄, 그 가운데서도 덜 미더운 줄부터
+    todo.sort(key=lambda f: (bool(f.text) and not any(_is_hangul(c) for c in f.text), f.conf))
+    use = defaultdict(float)
+    for f in fits:
+        if sc(f) >= 0.85:
+            use[f.result["face"]] += len(f.text)
+    doc = [fc for fc, _ in sorted(use.items(), key=lambda kv: -kv[1])[:4]]
+    n = n_fix = 0
+    for f in todo:
+        if time.time() - t0 > SECOND_BUDGET:
+            stats["second_cut"] = True
+            break
+        try:
+            v = LINE_READER.read(getattr(f, "ocr_img", f.soft))
+        except Exception as e:
+            log(f"    ! 둘째 읽기 실패({type(e).__name__}: {str(e)[:80]})")
+            break
+        n += 1
+        if v["conf"] >= 60 and v["words"]:
+            f.second = v
+            if f.text and f.result:
+                n_fix += _merge_second(f, v, L, doc[:3])
+    # 첫 읽기가 못 읽은 줄: 둘째 읽기를 문서에서 확인된 글꼴로 그려 보고 맞으면 바로 쓴다(①ㄱ 같은 짧은 선지 등)
+    options = _option_page(fits)
+    n_new = 0
+    for f in todo:
+        if f.second is None or sc(f) >= 0.6 or f.second["conf"] < 70:
+            continue
+        keep, best = list(f.words), None
+        for w in _second_variants(f, options):
+            text = " ".join(w["words"])
+            if sum(ch.isalnum() for ch in text) < 2:
+                continue
+            f.set_words(w["words"])
+            for fc in doc:
+                r = f.fine(fc) if all(fc.supports(ch) for ch in text if ch != " ") else None
+                if r and (best is None or r["score"] > best[0]["score"]):
+                    best = (r, w)
+        if best and best[0]["score"] >= max(0.62, sc(f) + 0.05):
+            f.set_words(best[1]["words"])
+            f.result, f.conf = best[0], best[1]["conf"]
+            f.option_line = bool(options and _OPTION.match("".join(f.second["words"])))
+            n_new += 1
+        else:
+            f.set_words(keep)
+    n_fix += n_new
+    stats["second_lines"], stats["second_fixed"], stats["second_sec"] = n, n_fix, round(time.time() - t0, 2)
+    log(f"    둘째 읽기: {n}줄 → {n_fix}곳 고침 ({stats['second_sec']}s)")
+
+
+def _merge_second(f, v, L, doc=(), tol=0.004):
+    """첫 읽기 f와 둘째 읽기 v가 다른 곳을 하나씩: 글자 바꾸기, 그다음 띄어쓰기. 고친 곳 수를 돌려준다."""
+    import difflib
+
+    def try_text(text, need, resize=False, faces=()):
+        """text로 그려 봐서 겹침이 need 이상 좋아지면(음수면 그만큼까지 나빠져도) 받아들인다."""
+        keep, r = list(f.words), f.result
+        if not all(r["face"].supports(ch) for ch in text if not ch.isspace()):
+            return False
+        f.set_words(text.split())
+        rr = f.fine(r["face"]) if resize else f.refit(r["face"], r["s"], r["d"])
+        for fc in faces:   # 잘못 읽은 글에 맞춰 고른 글꼴일 수 있다 → 문서의 다른 줄에서 확인된 글꼴로도
+            if fc is not r["face"] and all(fc.supports(ch) for ch in text if not ch.isspace()):
+                r3 = f.fine(fc)
+                if r3 is not None and (rr is None or r3["score"] > rr["score"]):
+                    rr = r3
+        if rr is not None and rr["score"] - r["score"] >= need:
+            f.result = rr
+            return True
+        f.set_words(keep)
+        return False
+
+    def known(text, a, b):
+        """[a, b)에 걸친 낱말이 모두 아는 낱말인가. 볼 낱말이 없으면 None"""
+        import korean_lm
+        ws = [w for x, y, w in korean_lm.words_of(text) if x < b and y > a and len(w) >= 2]
+        return all(L.known(w) for w in ws) if ws else None
+
+    def hangul(s):
+        return any(_is_hangul(c) for c in s)
+
+    b_, pr = "".join(c[0] for c in v["chars"]), v["probs"]
+    b_sp, k = set(), 0   # 둘째 읽기에서 띄어쓴 자리(앞에 온 글자 수)
+    for w in v["words"][:-1]:
+        k += len(w)
+        b_sp.add(k)
+    n = 0
+    a_ = f.text.replace(" ", "")
+    ops = difflib.SequenceMatcher(None, a_, b_, autojunk=False).get_opcodes()
+    diff = [o for o in ops if o[0] != "equal"]
+    if sum(max(o[2] - o[1], o[4] - o[3]) for o in diff) > max(3, 0.4 * len(a_)):
+        return 0   # 절반 가까이 다르면 자리 맞추기를 믿을 수 없다(통째 후보는 rescue가 본다)
+    # 0) 다른 곳을 한꺼번에 고친 줄. 여러 곳이 틀린 줄은 하나씩 고치면 나머지 때문에 자리가 안 맞아 모두 거절된다
+    a_sp, k = set(), 0
+    for w in f.text.split()[:-1]:
+        k += len(w)
+        a_sp.add(k)
+    out = []   # (글자, 앞에서 띄우나)
+    for tag, i1, i2, j1, j2 in ops:
+        old, new = a_[i1:i2], b_[j1:j2]
+        if tag == "equal":
+            for q, ch in enumerate(old):
+                sa, sb = i1 + q in a_sp, j1 + q in b_sp
+                pair = i1 + q > 0 and _is_hangul(a_[i1 + q - 1]) and _is_hangul(ch)
+                out.append((ch, sb if pair and q > 0 else sa or sb))
+        elif not any(c in _CIRC for c in old + new) and (
+                tag == "replace" and max(len(old), len(new)) <= 4 or tag == "delete" and all(_is_hangul(c) for c in old)
+                or tag == "insert" and hangul(new)):
+            out += [(ch, j1 + q in b_sp or q == 0 and i1 in a_sp) for q, ch in enumerate(new)]
+        else:
+            out += [(ch, i1 + q in a_sp) for q, ch in enumerate(old)]
+    whole = "".join((" " if sp and q else "") + ch for q, (ch, sp) in enumerate(out))
+    if whole != f.text and hangul(whole) and try_text(whole, 0.003, resize=True, faces=doc if f.result["score"] < 0.85 else ()):
+        return max(1, len(diff))
+    # 1) 빠진 띄어쓰기: 둘 다 같게 읽은 글자 사이에서 둘째만 띄어 쓴 곳
+    for tag, i1, i2, j1, j2 in ops:
+        if tag != "equal":
+            continue
+        for q in range(0, i2 - i1):
+            i, j = i1 + q, j1 + q
+            if j not in b_sp or i == 0 or not (_is_hangul(a_[i - 1]) or _is_hangul(a_[i])):
+                continue
+            pos = [k for k, ch in enumerate(f.text) if ch != " "]
+            if f.text[pos[i] - 1] != " ":
+                n += try_text(f.text[:pos[i]] + " " + f.text[pos[i]:], 0.0, resize=True)
+    # 2) 다른 글자(뒤에서부터: 앞자리 번호가 밀리지 않게)
+    for tag, i1, i2, j1, j2 in reversed(diff):
+        old, new = a_[i1:i2], b_[j1:j2]
+        if max(len(old), len(new)) > 4 or any(c in _CIRC for c in old + new):
+            continue
+        pos = [k for k, ch in enumerate(f.text) if ch != " "]
+        if tag == "insert":   # 첫 읽기가 빠뜨린 한글
+            if not hangul(new) or i1 == 0 or i1 >= len(pos):
+                continue
+            p0 = p1 = pos[i1]
+        else:
+            if tag == "delete" and not all(_is_hangul(c) for c in old):
+                continue   # 둘째는 끝 마침표 같은 작은 기호를 잘 빠뜨린다
+            p0, p1 = pos[i1], pos[i2 - 1] + 1
+        seg = f.text[p0:p1]
+        if len(old) == len(new):   # 띄어쓰기는 첫 읽기 그대로
+            it = iter(new)
+            seg2 = "".join(ch if ch == " " else next(it) for ch in seg)
+        else:
+            seg2 = new
+        text = f.text[:p0] + seg2 + f.text[p1:]
+        need = 0.004
+        if tag == "replace" and len(old) == len(new) and all(_is_hangul(c) for c in old + new) and min(pr[j1:j2]) >= 0.8:
+            k0 = k1 = None
+            if L is not None:
+                k0, k1 = known(f.text, p0, p1), known(text, p0, p0 + len(seg2))
+            if k0 and k1 is False:   # 아는 낱말을 모르는 낱말로 바꾸려면 잉크가 뚜렷이 더 맞아야 한다
+                need = 0.01
+            elif k1 or min(pr[j1:j2]) >= 0.95:
+                need = -tol
+            else:
+                need = 0.0
+        elif tag == "replace" and len(old) == len(new) and all(_is_hangul(c) for c in old + new) and L is not None \
+                and known(text, p0, p0 + len(seg2)):
+            need = 0.0
+        n += try_text(text, need, resize=len(old) != len(new))
+    # 3) 잘못 든 띄어쓰기(보 존형): 글자가 같아진 줄에서, 둘째는 붙여 쓴 곳을 붙여 본다
+    if f.text.replace(" ", "") == b_ and hangul(b_):
+        for k in range(len(b_) - 1, 0, -1):
+            pos = [q for q, ch in enumerate(f.text) if ch != " "]
+            if k not in b_sp and _is_hangul(b_[k - 1]) and _is_hangul(b_[k]) and pos[k] - pos[k - 1] > 1:
+                n += try_text(f.text[:pos[k - 1] + 1] + f.text[pos[k]:], 0.0, resize=True)
+    return n
+
+
+_OPTION = re.compile(r"^([①②③④⑤])([7Lㄱㄴㄷㄹ](?:,[7Lㄱㄴㄷㄹ])*)$")
+
+
+def _option_page(fits):
+    """보기 고르기 선지(①ㄱ, ②ㄴ, ③ㄱ,ㄴ …)가 모인 쪽인가"""
+    ms = [_OPTION.match("".join(f.second["words"])) for f in fits if getattr(f, "second", None)]
+    ms = [m for m in ms if m]
+    return len(ms) >= 3 and any(c in m.group(2) for m in ms for c in "ㄴㄷㄹ")
+
+
+def _second_variants(f, options):
+    """둘째 읽기를 rescue의 후보로. 보기 고르기 선지(①ㄱ, ③ㄱ,ㄴ)는 ㄱ을 7로, ㄴ을 L로 읽곤 한다 → 그런 줄이 모인 쪽에서만 고친 후보도."""
+    v = f.second
+    if not v:
+        return []
+    m = _OPTION.match("".join(v["words"]))
+    if m and options:
+        mark = m.group(2).replace("7", "ㄱ").replace("L", "ㄴ").split(",")
+        ws = [m.group(1)] + [c + "," for c in mark[:-1]] + mark[-1:]
+        return [dict(v, words=ws, chars=[], conf=v["conf"] + 1)]
+    return [v]
+
+
 def rescue(fits, faces, lang, stats, good=0.93):
     """첫 OCR이 미덥지 않은 줄을 바로잡는다. OCR은 후보를 내는 역할만 하고, 채택은 '그려 본 것과 원본의 겹침'이 결정한다.
       1) 줄을 다른 설정으로 다시 읽어, 읽은 결과들을 하나씩 그려 보고 가장 잘 겹치는 것을 고른다(글꼴은 문서에서 확인된 것부터)
@@ -3487,7 +3703,9 @@ def rescue(fits, faces, lang, stats, good=0.93):
     except Exception as e:
         log(f"    ! 다시 읽기 실패({type(e).__name__})")
         return
+    options = _option_page(fits)
     for k_, (f, vs) in enumerate(zip(todo, variants)):
+        vs = list(vs) + (_second_variants(f, options) if getattr(f, "second", None) else [])
         progress(0.62 + 0.18 * k_ / max(1, len(todo)), "다시 읽기")
         if time.time() - t0 > REREAD_BUDGET:  # 느린 기기에서 끝없이 붙들지 않게: 남은 줄은 첫 결과대로
             stats["reread_cut"] = True
@@ -3717,6 +3935,21 @@ def _jamo_run_fix(fits, refit=True):
         return m
     n = 0
     for chain in _line_chains(live):
+        for x, y in zip(chain, chain[1:]):   # 바로 아래 줄이 'ㄴ.'인 '7.'은 문항 번호가 아니라 'ㄱ.'
+            m7 = re.match(r"^7\.(.*)$", x.text.split(" ")[0])
+            if m7 and y.text.startswith("ㄴ."):
+                r, text0 = getattr(x, "result", None), x.text
+                x.set_words(["ㄱ."] + ([m7.group(1)] if m7.group(1) else []) + x.text.split(" ")[1:])
+                rr = x.refit(r["face"], r["s"], r["d"]) if refit else None
+                if refit and rr is None:
+                    x.set_words(text0.split(" "))
+                    continue
+                if refit:
+                    x.result = _keep_score(rr, r)
+                if not hasattr(x, "ctx"):
+                    x.ctx = []
+                x.ctx.append((0, 2, "7.", "ㄱ.", []))
+                n += 1
         ms = [mark(x) for x in chain]
         i = 0
         while i < len(chain):
@@ -6641,6 +6874,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     log(f"[4] 글꼴 대입: 줄 {len(fits)}개 × 후보 글꼴 {len(faces)}개 = {n_pairs}쌍 중, 작게 그려 훑기 {stats['coarse_evals']}회"
         f"(전체 글꼴과 견준 줄은 {stats['full_scans']}개) + 제 크기 정밀 비교 {stats['fine_evals']}쌍 ({T['font_match']:.1f}s)")
     t = time.time()
+    second_read(fits_all, stats)
     rescue(fits_all, faces, lang, stats)
     fits = [f for f in fits_all if f.text and f.result]
     harmonize(fits)
@@ -6672,6 +6906,8 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         cell = bool(cells_pre) and in_cell(f)
         # 글자 수가 적을수록 우연히 맞기 쉽다(주황 삼각형이 굵은 'A'와 꽤 닮았다) → 기준을 높인다
         ok = r is not None and r["score"] >= (min_text_score if n_ch >= 4 or cell else 0.88 if n_ch == 3 else 0.93)
+        # 보기 고르기 선지(① ㄱ, ③ ㄱ, ㄴ): 짧고 ① 모양이 글꼴마다 달라 겹침이 낮지만, 같은 꼴의 줄이 셋 이상 모인 것이라 믿는다
+        ok = ok or r is not None and getattr(f, "option_line", False) and r["score"] >= 0.62
         fallback = False
         # 1035(사용자: "글을 인식했는데도 변환 안 한다, 바로 변환해"): OCR 확신 60 → 45, 아래 겹침 기준 0.55 → 0.5로 낮춰
         # 읽은 줄은 되도록 글자로 바꾼다(문맥 검사가 더 많은 오독을 잡게 됐다). 표 칸 안은 한 글자도

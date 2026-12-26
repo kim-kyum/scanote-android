@@ -126,6 +126,19 @@ object Pipeline {
         } catch (_: Throwable) {}
     }
 
+    /** 편 스캔에서 손글씨만 지운 그림을 out에 만든다. {"ok", "erased"(0이면 손글씨 없음)}. 백그라운드 스레드에서만. */
+    fun removeHandwriting(ctx: Context, scan: File, out: File): JSONObject = try {
+        JSONObject(
+            python(ctx).getModule("android_main").callAttr(
+                "remove_handwriting", scan.absolutePath, out.absolutePath, cacheDir(ctx).absolutePath,
+                Bridge(ctx, {}), Ort.modelDir(ctx).absolutePath,
+            ).toString()
+        )
+    } catch (e: Throwable) {
+        Log.e(TAG, "remove handwriting failed", e)
+        JSONObject().put("ok", false).put("error", e.toString())
+    }
+
     /** 앱이 가진 글꼴 모음 이름들 [[이름, [굵기…]], …] */
     fun fontFamilies(ctx: Context): JSONArray = try {
         JSONArray(python(ctx).getModule("android_main").callAttr("font_families", fontDirs(ctx), cacheDir(ctx).absolutePath).toString())

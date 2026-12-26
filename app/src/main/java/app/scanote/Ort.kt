@@ -15,8 +15,8 @@ import java.nio.channels.FileChannel
 /**
  * 수식 모델(ONNX)을 돌리는 범용 실행기. 무엇을 넣고 꺼낼지는 파이썬(math_ocr.py)이 JSON으로 정한다.
  *  요청: {"model": "mfr_encoder", "inputs": {이름: {"file"|"data"|"ref", "shape", "dtype"}},
- *        "outputs": [{"name", "file"} | {"name", "keep": 키} | {"name", "mode": "argmax_last"}]}
- *  응답: {"outputs": {이름: {"shape", "file"} | {"kept": true} | {"argmax": n}}} 또는 {"error": "..."}
+ *        "outputs": [{"name", "file"} | {"name", "keep": 키} | {"name", "mode": "argmax_last" | "argmax_seq"}]}
+ *  응답: {"outputs": {이름: {"shape", "file"} | {"kept": true} | {"argmax": n} | {"seq": [n…], "val": [x…]}}} 또는 {"error": "..."}
  * 큰 배열은 파일(리틀 엔디언 float32/int64)로 주고받는다. "keep"한 출력은 메모리에 두고 다음 요청에서 "ref"로 쓴다
  * (수식 읽기에서 인코더 결과를 글자마다 다시 넘기지 않으려고).
  */
@@ -47,8 +47,10 @@ object Ort {
         return dir
     }
 
-    fun available(ctx: Context): Boolean =
-        (ctx.assets.list("models") ?: emptyArray()).contains("mfd.onnx")
+    fun available(ctx: Context): Boolean = has(ctx, "mfd")
+
+    fun has(ctx: Context, model: String): Boolean =
+        (ctx.assets.list("models") ?: emptyArray()).contains("$model.onnx")
 
     @Synchronized
     fun close() {
@@ -134,6 +136,21 @@ object Ort {
                             if (x > bv) { bv = x; best = j }
                         }
                         res.put(name, JSONObject().put("argmax", best))
+                    }
+                    o.optString("mode") == "argmax_seq" -> {  // 칸마다 으뜸 번호와 값(글자 읽기): 큰 배열을 파일로 넘기지 않게
+                        val v = shape[shape.size - 1].toInt()
+                        val n = fb.remaining() / v
+                        val row = FloatArray(v)
+                        val seq = JSONArray()
+                        val value = JSONArray()
+                        for (s in 0 until n) {
+                            fb.get(row)
+                            var best = 0
+                            for (j in 1 until v) if (row[j] > row[best]) best = j
+                            seq.put(best)
+                            value.put(row[best].toDouble())
+                        }
+                        res.put(name, JSONObject().put("seq", seq).put("val", value))
                     }
                     else -> {
                         val bb = ByteBuffer.allocate(fb.remaining() * 4).order(ByteOrder.LITTLE_ENDIAN)

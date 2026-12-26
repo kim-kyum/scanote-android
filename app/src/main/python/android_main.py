@@ -129,6 +129,14 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
                 S.MATH_BACKEND = _DeviceMath(bridge, str(model_dir), cache_dir, [str(d) for d in font_dirs])
             except Exception as e:
                 bridge.log(f"    ! 수식 인식을 준비하지 못함({type(e).__name__}: {e})")
+        S.LINE_READER = None
+        try:   # 둘째 읽기(한국어 PP-OCRv5): 모델이 들어 있을 때만
+            import math_ocr
+            import ppocr
+            if ppocr.available(model_dir):
+                S.LINE_READER = ppocr.LineReader(math_ocr.DeviceRunner(bridge, os.path.join(cache_dir, "ort")), str(model_dir))
+        except Exception as e:
+            bridge.log(f"    ! 둘째 읽기를 준비하지 못함({type(e).__name__}: {e})")
         # 1단계: 펴기·보정만 먼저 해서 '스캔'을 내놓는다(앱이 바로 열고 필기할 수 있게)
         import time as _t
         t0 = _t.time()
@@ -255,6 +263,23 @@ def page_text(page_dir):
         return json.dumps(edit.text_of(str(page_dir)), ensure_ascii=False)
     except BaseException:
         return "[]"
+
+
+def remove_handwriting(scan_path, out_path, cache_dir, bridge, model_dir):
+    """편 스캔에서 손글씨만 지운 그림을 out_path에. 돌려주는 값(JSON): {"ok": true, "erased": 지운 잉크 비율} — 손글씨가 없으면 erased 0"""
+    try:
+        import hand
+        import math_ocr
+        img = cv2.imread(str(scan_path))
+        if img is None:
+            raise IOError("스캔 그림을 읽지 못함")
+        os.makedirs(str(cache_dir), exist_ok=True)
+        out, frac = hand.clean(math_ocr.DeviceRunner(bridge, os.path.join(str(cache_dir), "ort_hand")), img)
+        if frac > 0:
+            cv2.imwrite(str(out_path), out, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        return json.dumps(dict(ok=True, erased=frac))
+    except BaseException as e:
+        return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)
 
 
 def export_pdf(spec_json, out_pdf, font_dirs, cache_dir):

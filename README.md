@@ -44,6 +44,12 @@
 읽기 모델은 int8로 줄였습니다. 다시 그리기는 [ziamath](https://github.com/cdelker/ziamath)(MIT)와 STIX Two Math 글꼴로 합니다.
 `math-check` 작업이 CI에서 같은 코드를 onnxruntime으로 돌려 결과를 `ci-math` 브랜치에 남깁니다.
 
+## 글자 읽기
+
+첫 읽기는 기기 안의 ML Kit(한국어)가 하고, 한국어 [PP-OCRv5](https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx)
+(PaddlePaddle, Apache-2.0, 13 MB)가 한 번 더 읽습니다. 두 읽기가 다른 글자는 둘 다 그려 보고 원본과 더 잘 겹치는 쪽을 씁니다.
+이 모델도 빌드 때 받아 넣습니다.
+
 ## 빌드
 
 `main`에 올리면 GitHub Actions가 APK가 만들어지는지 보고, 에뮬레이터(태블릿)에서 예시 사진과 수학 문제지를 변환하고,

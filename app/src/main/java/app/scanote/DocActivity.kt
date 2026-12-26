@@ -651,6 +651,35 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
     }
 
+    /** 이 쪽의 스캔에서 손글씨만 지운 새 쪽을 바로 뒤에 만든다. 이 쪽은 그대로 둔다. */
+    private fun makeCleanPage(p: Page) {
+        if (busyMsg != null) return
+        busyMsg = "손글씨를 찾아 지우는 중…"
+        updateStatus()
+        val scan = p.scan(doc)
+        val out = File(cacheDir, "clean_${System.currentTimeMillis()}.jpg")
+        Engine.background({ Pipeline.removeHandwriting(this, scan, out) }) { r ->
+            busyMsg = null
+            updateStatus()
+            val at = doc.pages.indexOf(p)
+            when {
+                !r.optBoolean("ok") -> Ui.toast(this, "손글씨를 지우지 못했습니다: " + r.optString("error"))
+                at < 0 -> {}
+                r.optDouble("erased", 0.0) <= 0.0 || !out.exists() -> Ui.toast(this, "이 쪽에서 손글씨를 찾지 못했습니다")
+                else -> {
+                    saveInkNow()
+                    val a = Store.addPage(doc, out, at + 1)
+                    a.flat = true   // 이미 편 스캔이다
+                    Engine.enqueue(this, doc, a, front = true)
+                    refreshStrip()
+                    showPage(at + 1)
+                    Ui.toast(this, "손글씨를 지운 쪽을 바로 뒤에 만들었습니다 — 원래 쪽은 그대로 있습니다")
+                }
+            }
+            out.delete()
+        }
+    }
+
     private fun setViewMode(m: PageView.Mode) {
         val p = current() ?: return
         if (m == PageView.Mode.VECTOR && !p.done) {
@@ -1244,6 +1273,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 items += Triple(R.drawable.ic_spellcheck, "문맥 검사") { editor.showContext() }
             }
             if (p.kind != Page.KIND_NOTE) items += Triple(R.drawable.ic_refresh, if (p.isSheet && !p.done) "재구성하기(편집 가능하게)" else "다시 변환") { reconvert(p) }
+            if (p.kind != Page.KIND_NOTE && p.scannable && p.scan(doc).exists() && Ort.has(this, "hand"))
+                items += Triple(R.drawable.ic_ink_eraser, "손글씨 지운 쪽 만들기") { makeCleanPage(p) }
             items += Triple(R.drawable.ic_arrow_upward, "앞으로") { movePage(-1) }
             items += Triple(R.drawable.ic_arrow_downward, "뒤로") { movePage(1) }
             items += Triple(R.drawable.ic_ink_eraser, "필기 지우기") { clearInk() }

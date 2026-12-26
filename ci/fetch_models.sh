@@ -25,5 +25,10 @@ for n in ("mfr_encoder", "mfr_decoder"):
     except Exception as e:
         print("FAIL int8", n, e)
 PY
+# 글자 둘째 읽기: PP-OCRv5 korean mobile rec (PaddlePaddle, Apache-2.0). 글자표는 함께 있는 inference.yml에서 뽑는다
+KO=https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/main
+curl -fsSL --retry 3 -o "$D/ko_rec.onnx" "$KO/inference.onnx" && curl -fsSL --retry 3 -o "$D/ko_rec.yml" "$KO/inference.yml" \
+  && $(command -v python3 || command -v python) ci/ko_dict.py "$D/ko_rec.yml" "$D/ko_rec_dict.txt" \
+  && echo "ok   ko_rec.onnx $(stat -c %s "$D/ko_rec.onnx")" || { echo "FAIL ko_rec"; rm -f "$D/ko_rec.onnx" "$D/ko_rec_dict.txt"; }
 for f in preprocessor_config.json generation_config.json config.json tokenizer.json; do echo "== $f"; head -c 1500 "$D/$f"; echo; done
 ls -la "$D" "$D/q"
