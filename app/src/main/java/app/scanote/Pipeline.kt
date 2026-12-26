@@ -282,7 +282,10 @@ object Engine {
                 CrashLog.context = ""
                 CrashLog.mark(app, null)
                 synchronized(queued) { queued.remove(key) }
-                if (Store.get(app, doc.id)?.page(page.id) != null) Store.save(doc)
+                if (Store.get(app, doc.id)?.page(page.id) != null) {
+                    Store.save(doc)
+                    Outbox.add(app, doc, page)   // 인식 고치기용 자료(설정에서 끌 수 있음)
+                }
                 notify(doc, page)
                 main.post { ConvertService.sync(app) }
             }

@@ -10,6 +10,11 @@ def abiList = (project.findProperty('abis') ?: 'arm64-v8a,x86_64').toString().sp
 // 빌드 번호: -PbuildNumber가 없으면 저장소의 build-number.txt (PC·깃허브 빌드가 같은 번호를 쓰게)
 def buildNum = (project.findProperty('buildNumber') ?: rootProject.file('build-number.txt').text.trim()).toString()
 
+// 스캔 자료를 보낼 서버(주소·토큰). 비밀이라 저장소 밖에 둔다. 파일이 없으면(깃허브 빌드 등) 비어서 보내기 기능이 꺼진다.
+def server = new Properties()
+def serverFile = file(project.findProperty('serverProps') ?: rootProject.file('../scanote-server/server.properties'))
+if (serverFile.exists()) serverFile.withInputStream { server.load(it) }
+
 android {
     namespace 'app.scanote'
     compileSdk 34
@@ -21,8 +26,12 @@ android {
         versionCode(buildNum.toInteger())
         versionName "0.1." + buildNum
         ndk { abiFilters.addAll(abiList) }
+        buildConfigField 'String', 'SERVER_URL', "\"${server.getProperty('url', '')}\""
+        buildConfigField 'String', 'SERVER_TOKEN', "\"${server.getProperty('token', '')}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    buildFeatures { buildConfig true }
 
     // 시제품용 서명 키(비밀이 아님). 빌드마다 같은 키로 서명해야 앱을 지우지 않고 덮어 설치할 수 있다.
     signingConfigs {

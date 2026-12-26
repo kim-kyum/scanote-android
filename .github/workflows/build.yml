@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 태블릿·폰용(arm64) APK를 만들어 Releases에 올린다
+  # 태블릿·폰용(arm64) APK가 만들어지는지 본다
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -73,15 +73,7 @@ jobs:
             unzip -l "$OUT" | sort -k1 -n -r | head -n 40 >> ci-out/apk-info.txt
           fi
           echo "sha=$GITHUB_SHA run=$GITHUB_RUN_NUMBER build=${{ steps.build.outcome }}" > ci-out/status.txt
-      - name: Release
-        if: steps.build.outcome == 'success'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ steps.num.outputs.n }}
-          name: Scanote ${{ steps.num.outputs.n }}
-          body: 시제품 빌드입니다. scanote-${{ steps.num.outputs.n }}.apk를 내려받아 설치하세요(arm64 기기용).
-          files: scanote-${{ steps.num.outputs.n }}.apk
-          make_latest: true
+      # Releases에는 올리지 않는다(1046, 12/26부터 APK는 드라이브에만). 여기서는 빌드가 되는지만 본다
       - name: Push results branch
         if: always()
         env:

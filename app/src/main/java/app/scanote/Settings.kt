@@ -38,6 +38,10 @@ object Settings {
     fun paperA4(ctx: Context) = pr(ctx).getBoolean("paper_a4", true)
     fun setPaperA4(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("paper_a4", v).apply()
 
+    /** 변환이 끝난 쪽의 사진·스캔본·변환본을 인식 고치기용으로 보낸다(Outbox). 끄면 쌓인 것도 지운다 */
+    fun sendScans(ctx: Context) = pr(ctx).getBoolean("send_scans", true)
+    fun setSendScans(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("send_scans", v).apply()
+
     fun options(ctx: Context): String = JSONObject()
         .put("fallback_font", fallbackFont(ctx))
         .put("context_check", contextCheck(ctx))

@@ -26,7 +26,7 @@
   (google/fonts·각 글꼴 GitHub·DejaVu zip에서 받아 KS 2350자로 줄이고 굵기별 고정 글꼴로 → `app/src/main/assets/fonts/`, 저장소에는 안 넣음),
   `app_models.sh`/`fetch_models.sh`(수식 모델 → `assets/models/`), `build_lexicon.py`
 - `dev/` — 로컬 시험: `regress.sh`(합성 사진 2장, 정답 비교), `sim_device.sh`(앱 글꼴만·단순 조판으로 기기 흉내), `tests/`, `testdata/`
-- `.github/workflows/` — `build.yml`(arm64 APK → Releases `build-N`, N = `build-number.txt`, x86_64 에뮬레이터 계기 시험 `PipelineTest.kt` → `ci-test` 가지),
+- `.github/workflows/` — `build.yml`(arm64 APK가 만들어지는지 보기만 함 — 1046부터 Releases에 올리지 않는다, x86_64 에뮬레이터 계기 시험 `PipelineTest.kt` → `ci-test` 가지),
   `math.yml`. cancel-in-progress라 빌드 중 푸시하면 앞 빌드가 취소된다
 
 ## 빌드 (윈도우 PC)
@@ -45,7 +45,7 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
 
 - **서명**: `app/scan2svg-prototype.jks`(저장소에 있음)로 debug·release 모두 서명한다. 이 키를 바꾸면 기기의 기존 앱 위에 설치되지 않는다.
 - **versionCode = buildNumber**. 1036부터 PC·GitHub 빌드 모두 저장소의 `build-number.txt`를 쓴다(-PbuildNumber를 주면 그것이 우선).
-  새 판을 만들 때마다 이 파일 숫자를 하나 올려 함께 커밋한다. 그래야 GitHub Releases `build-N`도 기기에 덮어 설치된다.
+  새 판을 만들 때마다 이 파일 숫자를 하나 올려 함께 커밋한다. 그래야 기기에 덮어 설치된다.
   (1035까지 GitHub 빌드는 run 번호(50대)라서 1000번대가 깔린 기기에 "앱이 설치되지 않음"으로 거부됐다)
 - 에뮬레이터용은 `-Pabis=x86_64`, 계기 시험은 `assembleDebugAndroidTest` 후 `adb shell am instrument`.
 - **이 PC(2026-11-30 준비)**: 도구는 모두 `D:\Projects\AndroidBuild`(한글 없는 경로)에 있다. Git Bash에서 `source /d/Projects/AndroidBuild/env.sh` 하면
@@ -362,6 +362,12 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
     약하게 안다 → 빈도표·교과 용어에 있는 후보로만, 잉크가 나빠지지 않을 때 바꿈(란소와 → 탄소와). 교과 용어는 닮은 낱말 바꾸기에서 보호.
   - 결과(1043 → 1044, 폰 재현): 시험지 81.7 → 93.6, 영어 95.5 → 97.6, 신문 92.2 → 92.7, 교과서 97.7 → 98.0, 책 98.3 → 98.8, 나머지 그대로.
     Windows OCR로도 모두 같거나 나음. 남은 것: 보기 선택지 줄(① ㄱ ② ㄴ …)이 칸마다 쪼개져 못 읽음, 손글씨 쪽, 수식.
+- 2026-12-26 0.1.1046 (사용자: "내가 멈추자고 할 때까지 스캔할 때마다 원래 사진과 스캔본, 변환본 등의 데이터를 보내도록 해", "드라이브에만 올리는 형태로"):
+  **스캔 자료 보내기** `Outbox.kt` — 사진 쪽의 변환이 끝나면(실패 포함) 진단 묶음과 같은 zip(ink.json·pkl 제외)을 `files/outbox`에 쌓고 JobScheduler가 인터넷이 될 때
+  PC 서버로 보낸다(`PUT /scanote/scan/<쪽id-시각>`, X-Sha256). 받은 것은 PC `E:\프로젝트\Scanote 받은 스캔`. 서버 코드는 `E:\프로젝트\iljeong\server\scanote.py`(일정 서버에 얹음).
+  서버 주소·토큰은 저장소 밖 `D:\Projects\AndroidBuild\scanote-server\server.properties` → BuildConfig. **토큰이 든 APK는 공개 장소(GitHub Releases)에 올리지 않는다** → APK는 드라이브 `앱 빌드/Scanote`에만.
+  이 파일이 없는 빌드(깃허브)는 기능이 꺼진다. **사용자가 멈추자고 하면** `scanote-server\collect.txt`를 off로(앱은 다음에 보낼 때 410을 받고 쌓은 것을 지움) → 다음 판에서 `Settings.sendScans` 기본값을 끈다.
+  시험: `-PserverProps=<시험용 properties>`로 주소를 바꿔 짓고 `python scanote.py 8790` + `adb reverse`(평문 http는 API 27 이하 에뮬레이터에서만)
 - 2026-12-10 0.1.1045 (사용자: "vFlat처럼 스캔할 때 뜨는 사각형을 종이가 휜 모양 그대로 그려서 정확하게 스캔해", "휘어져서 극단적으로
   알아보기 어려운 각도도 글자를 알아볼 수 있게"):
   - **휜 테두리 찾기** `page3d.outline(gray, quad, edges=None, n)`: 변마다 곧은 선(또는 주어진 곡선) 둘레 ±R에서 경계점(`_edge_scan`,

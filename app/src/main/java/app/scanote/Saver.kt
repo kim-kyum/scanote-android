@@ -259,7 +259,7 @@ object Saver {
 
     /** 쪽 폴더(들)의 파일을 zip 하나로(편집 원본 .pkl은 크고 기기 밖에선 안 써서 뺀다) + 마지막 파이썬 멈춤 기록.
      *  dirs: (zip 안 앞머리 "01쪽/" 또는 "", 쪽 폴더). trace/(기기 OCR 원자료)도 함께 들어간다 */
-    private fun zipDiag(ctx: Context, dirs: List<Pair<String, File>>, out: File) {
+    fun zipDiag(ctx: Context, dirs: List<Pair<String, File>>, out: File, skip: Set<String> = emptySet()) {
         java.util.zip.ZipOutputStream(out.outputStream().buffered()).use { z ->
             fun add(f: File, entry: String) {
                 z.putNextEntry(java.util.zip.ZipEntry(entry))
@@ -268,7 +268,7 @@ object Saver {
             }
             for ((prefix, pageDir) in dirs) {
                 if (!pageDir.isDirectory) continue
-                pageDir.walkTopDown().filter { it.isFile && !it.name.endsWith(".pkl") }.forEach {
+                pageDir.walkTopDown().filter { it.isFile && !it.name.endsWith(".pkl") && it.name !in skip }.forEach {
                     add(it, prefix + it.relativeTo(pageDir).invariantSeparatorsPath)
                 }
             }

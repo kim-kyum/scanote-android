@@ -44,6 +44,7 @@ class LibraryActivity : Activity(), Engine.Listener {
 
         CrashLog.showIfAny(this)
         Engine.resume(this)
+        Outbox.kick(this)
         handleShare(intent)
         // 알림 허용(안드로이드 13부터): 다른 앱을 쓰는 동안 '변환 중 n쪽 남음'을 보여 주려고 한 번만 묻는다(거절해도 변환은 이어진다)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&

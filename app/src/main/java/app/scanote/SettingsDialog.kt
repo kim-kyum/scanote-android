@@ -32,6 +32,10 @@ object SettingsDialog {
             Settings.silentShot(a)) { Settings.setSilentShot(a, it) }
         row("이어 찍기", "사진을 찍으면 앞 장은 뒤에서 변환하고 바로 다음 장을 찍습니다",
             Settings.cameraLoop(a)) { Settings.setCameraLoop(a, it) }
+        if (Outbox.available) row("스캔 자료 보내기", "변환이 끝날 때마다 그 쪽의 원래 사진·스캔본·변환본·기록을 이 앱을 만든 PC로 보내 인식을 고치는 데 씁니다" +
+            "(한 쪽에 몇 MB, 모바일 데이터도 씀). 필기와 문서 이름은 보내지 않습니다" +
+            (Outbox.count(a).let { if (it > 0) ". 보낼 것 ${it}쪽 남음" else "" }),
+            Settings.sendScans(a)) { Settings.setSendScans(a, it); if (!it) Outbox.clear(a) }
         box.addView(Ui.text(a, "저장 위치: ${Saver.WHERE}", 12f, Ui.DIM).apply { setPadding(0, Ui.dpi(a, 8), 0, Ui.dpi(a, 8)) })
         AlertDialog.Builder(a).setTitle("설정").setView(android.widget.ScrollView(a).apply { addView(box) })
             .setPositiveButton("닫기", null).show()
