@@ -90,6 +90,8 @@ object Updater {
                 else {
                     if (info?.code != r.second?.code) { file = null; failed = false }
                     info = r.second
+                    // 다 받아 두고 앱을 껐다 켠 경우: 검사까지 끝나야 .apk 이름이 되므로 그대로 쓴다
+                    r.second?.let { i -> if (file == null) file = File(dir(app), "scanote-${i.code}.apk").takeIf { it.length() == i.size } }
                 }
                 onChange?.invoke(); done(r.first)
             }
