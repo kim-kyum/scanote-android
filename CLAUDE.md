@@ -368,6 +368,8 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   서버 주소·토큰은 저장소 밖 `D:\Projects\AndroidBuild\scanote-server\server.properties` → BuildConfig. **토큰이 든 APK는 공개 장소(GitHub Releases)에 올리지 않는다** → APK는 드라이브 `앱 빌드/Scanote`에만.
   이 파일이 없는 빌드(깃허브)는 기능이 꺼진다. **사용자가 멈추자고 하면** `scanote-server\collect.txt`를 off로(앱은 다음에 보낼 때 410을 받고 쌓은 것을 지움) → 다음 판에서 `Settings.sendScans` 기본값을 끈다.
   시험: `-PserverProps=<시험용 properties>`로 주소를 바꿔 짓고 `python scanote.py 8790` + `adb reverse`(평문 http는 API 27 이하 에뮬레이터에서만)
+  주의: BuildConfig 값을 상수로 두면 코틀린이 다른 클래스에 박아 넣어, 주소를 바꿔 지어도 옛 주소가 남았다 → `.toString()`으로 상수가 아니게 했다. 배포 전에 dex에 `127.0.0.1:8790`이 없는지 본다.
+  에뮬레이터는 API 28 이상에서: 안드로이드 8(test26)은 한 앱이 여는 파일이 1024개까지라 글꼴을 많이 여는 변환이 'Too many open files'로 멈춘다.
 - 2026-12-10 0.1.1045 (사용자: "vFlat처럼 스캔할 때 뜨는 사각형을 종이가 휜 모양 그대로 그려서 정확하게 스캔해", "휘어져서 극단적으로
   알아보기 어려운 각도도 글자를 알아볼 수 있게"):
   - **휜 테두리 찾기** `page3d.outline(gray, quad, edges=None, n)`: 변마다 곧은 선(또는 주어진 곡선) 둘레 ±R에서 경계점(`_edge_scan`,

@@ -26,8 +26,9 @@ android {
         versionCode(buildNum.toInteger())
         versionName "0.1." + buildNum
         ndk { abiFilters.addAll(abiList) }
-        buildConfigField 'String', 'SERVER_URL', "\"${server.getProperty('url', '')}\""
-        buildConfigField 'String', 'SERVER_TOKEN', "\"${server.getProperty('token', '')}\""
+        // .toString(): 상수로 두면 코틀린이 값을 다른 클래스에 박아 넣어, 주소를 바꿔 지어도 옛 주소가 남는다
+        buildConfigField 'String', 'SERVER_URL', "\"${server.getProperty('url', '')}\".toString()"
+        buildConfigField 'String', 'SERVER_TOKEN', "\"${server.getProperty('token', '')}\".toString()"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
