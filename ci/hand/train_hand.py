@@ -90,7 +90,9 @@ def curve_pts(r, x0, y0, x1, y1):
 
 
 def printed(seed, pf):
+    """(인쇄 쪽 그림, 답 쓰는 자리 [(가운데 x, 가운데 y, 글자 크기, 폭)])"""
     r = random.Random(seed)
+    slots = []
     im = Image.new("RGB", (W, H), (255, 255, 255))
     d = ImageDraw.Draw(im)
     body = [p for p in r.sample(pf, min(8, len(pf)))]
@@ -121,9 +123,17 @@ def printed(seed, pf):
                             break
                         s += w + " "
                     d.text((x0, y), s, font=f, fill=col)
+                    if r.random() < .3 and s:    # 괄호 빈칸 ( ) 과 그 뒤의 글
+                        a, g = x0 + d.textlength(s, font=f), size * r.uniform(1.5, 5)
+                        d.text((a, y), "(", font=f, fill=col)
+                        d.text((a + g, y), r.choice((")", ").", ") " + (words(r, path, 1) or [""])[0])), font=f, fill=col)
+                        slots.append((a + g * .55, y + size * .6, size, g * .8))
+                        s = ""
                     if r.random() < .15 and s:   # 답 쓸 빈칸·밑줄
                         a = x0 + d.textlength(s, font=f)
-                        d.line([a, y + size * 1.1, min(x0 + cw, a + r.randint(40, 200)), y + size * 1.1], fill=col, width=r.choice((1, 1, 2)))
+                        b = min(x0 + cw, a + r.randint(40, 200))
+                        d.line([a, y + size * 1.1, b, y + size * 1.1], fill=col, width=r.choice((1, 1, 2)))
+                        slots.append(((a + b) / 2, y + size * .5, size, b - a))
                     y += lh
             elif k < .72:    # 표
                 nr, nc, rh = r.randint(2, 6), r.randint(2, 6), size * r.uniform(1.6, 3)
@@ -138,6 +148,8 @@ def printed(seed, pf):
                         ws = words(r, path, 1)
                         if ws and r.random() < .75 and d.textlength(ws[0], font=f) < w_ / nc - 4:
                             d.text((x0 + w_ * (j + .5) / nc, y + rh * (i + .5)), ws[0], font=f, fill=col, anchor="mm")
+                        else:
+                            slots.append((x0 + w_ * (j + .5) / nc, y + rh * (i + .5), size, w_ / nc * .9))
                 y += nr * rh + 12
             elif k < .84:    # 그래프·도형
                 w_, h_ = r.uniform(80, min(330, cw)), r.uniform(70, 240)
@@ -159,7 +171,15 @@ def printed(seed, pf):
                     d.polygon(pts, outline=col, fill=None if r.random() < .7 else tuple(r.randint(120, 240) for _ in range(3)), width=lw)
                     for p in pts:
                         d.text(p, r.choice("ABCDPQxy"), font=f, fill=col)
-                elif g < .85:
+                elif g < .8:      # 삽화: 매끈한 닫힌 곡선을 겹친 그림(인쇄된 만화·기호)
+                    cx, cy, R = ox + w_ / 2, y + h_ / 2, min(w_, h_) / 2
+                    for q in range(r.randint(2, 7)):
+                        k_, e_, f_ = r.uniform(.15, 1), r.randint(2, 5), r.random() * 6
+                        px, py = cx + r.uniform(-.5, .5) * R * (1 - k_), cy + r.uniform(-.5, .5) * R * (1 - k_)
+                        pts = [(px + R * k_ * (1 + .22 * math.sin(e_ * t + f_)) * math.cos(t), py + R * k_ * (1 + .18 * math.cos(e_ * t)) * math.sin(t))
+                               for t in np.linspace(0, 6.283, 50)]
+                        d.polygon(pts, outline=col, width=lw, fill=None if r.random() < .5 else r.choice([(255,) * 3, (dark,) * 3, tuple(r.randint(100, 250) for _ in range(3))]))
+                elif g < .88:
                     d.ellipse([ox, y, ox + min(w_, h_), y + min(w_, h_)], outline=col, width=lw)
                     d.line([ox, y + h_ / 2, ox + w_, y + h_ * r.random()], fill=col, width=lw)
                 else:        # 사진·음영 그림
@@ -187,6 +207,7 @@ def printed(seed, pf):
                 for _ in range(r.randint(1, 5)):
                     d.line([x0, y, x0 + cw, y], fill=(r.randint(0, 190),) * 3, width=1)
                     y += r.randint(24, 48)
+                    slots.append((x0 + cw * r.uniform(.2, .5), y - 12, size, cw * .4))
             y += r.uniform(4, size0 * 3)
             if r.random() < .12:
                 y += r.uniform(60, 300)
@@ -194,7 +215,8 @@ def printed(seed, pf):
     if r.random() < .3:      # 조금 비뚤게
         M = cv2.getRotationMatrix2D((W / 2, H / 2), r.uniform(-1.2, 1.2), 1)
         a = cv2.warpAffine(a, M, (W, H), borderValue=(255, 255, 255))
-    return a
+        slots = [(*(M @ (x, y, 1)), s, w) for x, y, s, w in slots]
+    return a, slots
 
 
 # ───────────── 손글씨 층: 잉크 0..1 (색은 겹칠 때 정한다) ─────────────
@@ -222,7 +244,7 @@ def stroke(a, pts, w, r):
 
 
 def scribble(a, x, y, s, w, r):
-    k = r.choice(("circle", "circle", "under", "check", "check", "arrow", "slash", "cross", "strike", "box", "brace", "squig", "axis", "frac"))
+    k = r.choice(("circle", "circle", "under", "check", "check", "arrow", "slash", "cross", "strike", "box", "brace", "squig", "axis", "frac", "join"))
     j = lambda q: q + r.uniform(-.08, .08) * s
     if k == "circle":
         t0, rx, ry = r.random() * 6, s * r.uniform(.4, 1.8), s * r.uniform(.4, .9)
@@ -260,6 +282,10 @@ def scribble(a, x, y, s, w, r):
         n = r.uniform(1.5, 5) * s
         stroke(a, [(x, y), (x + n, j(y))], w, r); stroke(a, [(x + n / 2, y - n / 2), (j(x + n / 2), y + n / 3)], w, r)
         stroke(a, [(x + n * t, y - n * (.45 - 1.6 * (t - .5) ** 2) * r.uniform(.9, 1.1)) for t in np.linspace(.05, .95, 7)], w, r)
+    elif k == "join":       # 짝 잇기 선·긴 화살표
+        for q in range(r.randint(1, 4)):
+            y2 = y + q * s * r.uniform(1, 2)
+            stroke(a, [(x, y2), (x + r.uniform(60, 420), y2 + r.uniform(-160, 160))], w, r)
     else:
         stroke(a, [(x, y), (x + s * r.uniform(.6, 2.5), j(y))], w, r)
 
@@ -292,7 +318,7 @@ def hand_word(a, s, path, size, x, y, r, slant):
         g = g[:, xs[0]:xs[-1] + 1]
         yy, xx = int(y - n / 2 + r.uniform(-.09, .09) * size), int(x)
         h_, w_ = g.shape
-        y0, y1, x0, x1 = max(0, yy), min(H, yy + h_), max(0, xx), min(W, xx + w_)
+        y0, y1, x0, x1 = max(0, yy), min(a.shape[0], yy + h_), max(0, xx), min(a.shape[1], xx + w_)
         if y1 > y0 and x1 > x0:
             a[y0:y1, x0:x1] = np.maximum(a[y0:y1, x0:x1], g[y0 - yy:y1 - yy, x0 - xx:x1 - xx])
         x += w_ + size * r.uniform(-.06, .16)
@@ -304,7 +330,7 @@ def handwriting(seed, hf):
     a = np.zeros((H, W), np.uint8)
     amount = r.choice((3, 6, 12, 22, 40))
     paths = [r.choice(hf) for _ in range(r.choice((1, 1, 2)))]
-    size, w, slant = r.randint(16, 46), r.choice((1, 1, 1, 2, 2, 3)), r.uniform(-.35, .15)
+    size, w, slant = r.choice((r.randint(14, 30), r.randint(16, 46), r.randint(30, 72))), r.choice((1, 1, 1, 2, 2, 3, 4)), r.uniform(-.35, .15)
     for _ in range(amount):
         x, y, path = r.uniform(5, W * .9), r.uniform(20, H - 20), r.choice(paths)
         if r.random() < .6:
@@ -347,16 +373,54 @@ def _mk(job):
 
 
 # ───────────── 겹치기 + 사진처럼 망가뜨리기 ─────────────
+ANS = ("A", "B", "C", "D", "E", "O", "X", "1", "2", "3", "4", "5", "√", "×", "ㄱ", "ㄴ", "ㄷ", "ㄱ,ㄴ", "①", "③")
+
+
+def fill_slots(a, slots, ox, oy, m, r):
+    """인쇄 쪽의 답 자리에 답을 써 넣는다(괄호 안의 A, 표 칸의 숫자…)"""
+    hf = _G["hf"]
+    path, w, slant = r.choice(hf), r.choice((1, 2, 2, 3)), r.uniform(-.3, .15)
+    big = r.uniform(.9, 2)
+    for x, y, size, wd in slots:
+        x, y = x - ox, y - oy
+        if not (10 < x < m - 10 and 10 < y < m - 10) or r.random() < .25:
+            continue
+        q = max(12, int(size * big * r.uniform(.9, 1.1)))
+        t = r.random()
+        if t < .5:
+            s = r.choice(ANS)
+        elif t < .8:
+            s = "".join(r.choice("0123456789.-") for _ in range(r.randint(1, 4)))
+        else:
+            s = (words(r, path, 1) or ["7"])[0]
+        s = "".join(c for c in s if covers(path, c))
+        if not s or r.random() < .08:
+            scribble(a, x, y, q, w, r)
+            continue
+        hand_word(a, s, path, q, x - min(wd / 2, q * .35 * len(s)), y, r, slant)
+
+
 def compose(P, A, r, n):
     """인쇄 쪽 P와 손글씨 층 A의 아무 자리나 n×n으로 잘라 겹친다 → (그림 RGB float 0..1, 손글씨 마스크)"""
-    z = r.uniform(.75, 1.35)
+    P, slots = P
+    z = r.uniform(.62, 1.8) if r.random() < .5 else r.uniform(.85, 1.3)
     m = int(n / z)
     y, x = r.randint(0, H - m), r.randint(0, W - m)
     p = P[y:y + m, x:x + m].astype(np.float32)
+    ox, oy = x, y
     y, x = r.randint(0, H - m), r.randint(0, W - m)
     a = A[y:y + m, x:x + m]
     if r.random() < .1:
         a = np.zeros_like(a)
+    elif r.random() < .65:
+        b = np.zeros_like(a)
+        fill_slots(b, slots, ox, oy, m, r)
+        rs = np.random.RandomState(r.randint(0, 10 ** 6))
+        g, q = max(4, m // 28), r.uniform(.6, 2.6)
+        dx, dy = [cv2.resize(rs.randn(g, g).astype(np.float32), (m, m), interpolation=cv2.INTER_CUBIC) * q for _ in range(2)]
+        gx, gy = np.meshgrid(np.arange(m, dtype=np.float32), np.arange(m, dtype=np.float32))
+        b = cv2.remap(b, gx + dx, gy + dy, cv2.INTER_LINEAR)
+        a = np.maximum(a, b) if r.random() < .5 else b
     kind = r.random()
     if kind < .4:      # 연필
         ink, al = np.float32([r.randint(40, 120)] * 3), r.uniform(.4, .95)
@@ -367,6 +431,9 @@ def compose(P, A, r, n):
     else:              # 빨강 등
         ink, al = np.float32(r.choice([(210, 30, 40), (220, 60, 90), (20, 130, 70), (150, 40, 160), (230, 110, 20)])), r.uniform(.7, 1)
     rs = np.random.RandomState(r.randint(0, 2 ** 31 - 1))
+    if r.random() < .12:    # 뒷면이 비침
+        q = r.randint(0, H - m)
+        p = np.minimum(p, 255 - (255 - P[q:q + m, W - m:][:, ::-1].astype(np.float32)) * r.uniform(.05, .25))
     k = a.astype(np.float32) / 255 * al
     if kind < .4:
         k *= np.clip(1 - cv2.GaussianBlur(np.abs(rs.randn(m, m)).astype(np.float32), (0, 0), .7) * r.uniform(0, .7), .25, 1)
@@ -382,6 +449,13 @@ def compose(P, A, r, n):
         im = cv2.GaussianBlur(im, (0, 0), r.uniform(.35, 1.25))
     if r.random() < .5:
         im = (im - 255) * r.uniform(.65, 1.6) + 255
+    if r.random() < .14:    # 흑백 복사처럼 딱딱하게
+        t = r.uniform(120, 200)
+        im = 255 / (1 + np.exp(-(im - t) / r.uniform(6, 25)))
+    if r.random() < .12:    # 티끌
+        q = rs.rand(n, n) < r.uniform(.0003, .004)
+        q = cv2.dilate(q.astype(np.uint8), np.ones((r.randint(1, 2), r.randint(1, 3)), np.uint8)) > 0
+        im[q] = r.randint(0, 170)
     im = im + rs.randn(n, n, 1) * r.uniform(0, 7) + rs.randn(n, n, 3) * r.uniform(0, 3)
     im = im.clip(0, 255).astype(np.uint8)
     if r.random() < .6:
@@ -453,10 +527,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--print-fonts"); ap.add_argument("--hand-fonts"); ap.add_argument("--out", default="out")
     ap.add_argument("--minutes", type=float, default=90); ap.add_argument("--pool", type=int, default=420); ap.add_argument("--real")
+    ap.add_argument("--init", help="이어서 배울 때: 지난 net.pt"); ap.add_argument("--lr", type=float, default=2.5e-3)
     o = ap.parse_args()
     cv2.setNumThreads(0)   # 여러 갈래로 돈 뒤 fork하면 DataLoader 작업자가 영영 멈춘다(run 1이 3시간 멈춤)
     os.makedirs(o.out, exist_ok=True)
     pf, hf = fonts_in(o.print_fonts, HAND_NAMES), fonts_in(o.hand_fonts)
+    _G.update(pf=pf, hf=hf)
     print("인쇄 글꼴", len(pf), "손글씨 글꼴", len(hf), flush=True)
     t0, nc = time.time(), os.cpu_count() or 2
     with ProcessPoolExecutor(nc, initializer=_init, initargs=(pf, hf)) as ex:
@@ -475,7 +551,7 @@ def main():
 
     import torch
     from torch.utils.data import DataLoader, Dataset
-    N, B = 320, 10
+    N, B = 320, 8
     end = time.time() + o.minutes * 60
 
     class DS(Dataset):
@@ -485,9 +561,13 @@ def main():
             im, mk = compose(q.choice(Ps), q.choice(As), q, N)
             return torch.from_numpy(im.transpose(2, 0, 1).copy()), torch.from_numpy(mk[None].astype(np.float32))
     torch.set_num_threads(max(1, nc - 1))
-    net = build_net()
+    torch.set_flush_denormal(True)
+    net = build_net2()
+    if o.init:
+        net.load_state_dict(torch.load(o.init))
+    net = net.to(memory_format=torch.channels_last)
     print("가중치", sum(p.numel() for p in net.parameters()), flush=True)
-    opt = torch.optim.AdamW(net.parameters(), 3e-3, weight_decay=1e-4)
+    opt = torch.optim.AdamW(net.parameters(), o.lr, weight_decay=1e-4)
     dl = DataLoader(DS(), B, num_workers=2, shuffle=False, timeout=180, worker_init_fn=lambda _: cv2.setNumThreads(1))
     t1, log = time.time(), []
     ema = {k: v.detach().clone() for k, v in net.state_dict().items()}
@@ -496,7 +576,8 @@ def main():
         if frac >= 1:
             break
         for g in opt.param_groups:
-            g["lr"] = 3e-3 * min(1, (it + 1) / 200) * (.5 + .5 * math.cos(math.pi * frac)) + 1e-5
+            g["lr"] = o.lr * min(1, (it + 1) / 200) * (.5 + .5 * math.cos(math.pi * frac)) + 1e-5
+        x = x.to(memory_format=torch.channels_last)
         p = net(x).clamp(1e-5, 1 - 1e-5)
         bce = -(3 * y * p.log() + (1 - y) * (1 - p).log())
         # 어려운 자리에 더 무게
@@ -507,9 +588,11 @@ def main():
         for k, v in net.state_dict().items():
             ema[k] = v.clone() if not v.is_floating_point() else ema[k].mul_(.998).add_(v, alpha=.002)
         log.append(float(loss.detach()))
-        if it % 200 == 0:
-            print(f"{it} {time.time() - t1:.0f}s loss {np.mean(log[-200:]):.4f}", flush=True)
-    net.load_state_dict(ema); net.eval()
+        if it % 500 == 0 or it == 20:
+            print(f"{it} {time.time() - t1:.0f}s loss {np.mean(log[-500:]):.4f}", flush=True)
+    print(f"끝 {it}걸음 loss {np.mean(log[-500:]):.4f}", flush=True)
+    net.load_state_dict(ema); net = net.to(memory_format=torch.contiguous_format).eval()
+    torch.save(net.state_dict(), os.path.join(o.out, "net.pt"))
     onnx_p = os.path.join(o.out, "hand.onnx")
     kw = dict(input_names=["x"], output_names=["y"], opset_version=17, dynamic_axes={"x": {2: "h", 3: "w"}, "y": {2: "h", 3: "w"}})
     try:

@@ -1,1 +1,1 @@
---minutes 100 --pool 480
+--minutes 125 --pool 640
