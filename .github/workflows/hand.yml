@@ -1,0 +1,43 @@
+name: hand-model
+# 손글씨 찾기 모델 학습(ci/hand). hand-train 가지에 올릴 때만 돈다. 결과(hand.onnx, 점수, 합성 보기)는 ci-hand 가지로
+on:
+  push:
+    branches: [hand-train]
+permissions:
+  contents: write
+concurrency:
+  group: hand
+  cancel-in-progress: true
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<3" pillow opencv-python-headless fonttools onnx onnxruntime
+      - name: Fonts
+        run: |
+          mkdir -p ci-out
+          bash ci/fetch_fonts.sh > ci-out/fonts.txt 2>&1 || true
+          bash ci/hand/fetch_hand_fonts.sh fonts-hand app/src/main/assets/fonts 2>&1 | tee ci-out/hand-fonts.txt
+      - name: Real pages for scoring only
+        run: |
+          curl -fsSL --retry 3 -o val.zip https://huggingface.co/datasets/Inoob/HandwritingSegmentationDataset/resolve/main/val.zip
+          unzip -q val.zip -d real; ls real
+      - name: Train
+        run: |
+          cd ci/hand
+          set -o pipefail
+          python train_hand.py --print-fonts ../../app/src/main/assets/fonts --hand-fonts ../../fonts-hand --real ../../real \
+            --out ../../ci-out $(cat args.txt) 2>&1 | tee ../../ci-out/train.txt
+      - name: Push results
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/push_results.sh ci-hand ci-out
