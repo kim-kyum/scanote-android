@@ -30,7 +30,14 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o val.zip https://huggingface.co/datasets/Inoob/HandwritingSegmentationDataset/resolve/main/val.zip
           unzip -q val.zip -d real; ls real
+      - name: Smoke (1 minute, whole path)
+        timeout-minutes: 12
+        run: |
+          cd ci/hand
+          python train_hand.py --print-fonts ../../app/src/main/assets/fonts --hand-fonts ../../fonts-hand --real ../../real \
+            --out /tmp/smoke --minutes 1 --pool 16
       - name: Train
+        timeout-minutes: 140
         run: |
           cd ci/hand
           set -o pipefail

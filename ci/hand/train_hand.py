@@ -426,6 +426,7 @@ def main():
     ap.add_argument("--print-fonts"); ap.add_argument("--hand-fonts"); ap.add_argument("--out", default="out")
     ap.add_argument("--minutes", type=float, default=90); ap.add_argument("--pool", type=int, default=420); ap.add_argument("--real")
     o = ap.parse_args()
+    cv2.setNumThreads(0)   # 여러 갈래로 돈 뒤 fork하면 DataLoader 작업자가 영영 멈춘다(run 1이 3시간 멈춤)
     os.makedirs(o.out, exist_ok=True)
     pf, hf = fonts_in(o.print_fonts, HAND_NAMES), fonts_in(o.hand_fonts)
     print("인쇄 글꼴", len(pf), "손글씨 글꼴", len(hf), flush=True)
@@ -459,7 +460,7 @@ def main():
     net = build_net()
     print("가중치", sum(p.numel() for p in net.parameters()), flush=True)
     opt = torch.optim.AdamW(net.parameters(), 3e-3, weight_decay=1e-4)
-    dl = DataLoader(DS(), B, num_workers=2, shuffle=False, worker_init_fn=lambda _: cv2.setNumThreads(1))
+    dl = DataLoader(DS(), B, num_workers=2, shuffle=False, timeout=180, worker_init_fn=lambda _: cv2.setNumThreads(1))
     t1, log = time.time(), []
     ema = {k: v.detach().clone() for k, v in net.state_dict().items()}
     for it, (x, y) in enumerate(dl):
