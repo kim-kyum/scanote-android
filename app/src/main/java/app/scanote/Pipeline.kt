@@ -219,7 +219,7 @@ object Engine {
             // 변환하다 앱이 두 번 멈춘 쪽은 다시 돌리지 않는다(열 때마다 다시 멈추는 일을 막는다)
             if (p.tries >= 2) {
                 p.status = Page.STATUS_FAILED
-                p.message = "변환 중 앱이 멈춰 중단했어요 — 쪽 메뉴의 '다시 변환'으로 다시 시도할 수 있어요"
+                p.message = "변환 중 앱이 멈춰 중단했어요. 쪽 메뉴의 '다시 변환'으로 다시 시도할 수 있어요"
                 p.tries = 0
                 Store.save(d)
                 continue
@@ -268,7 +268,7 @@ object Engine {
                     notify(doc, page)
                 }, { w, h ->
                     page.widthPx = w; page.heightPx = h; page.scanReady = true
-                    page.message = "스캔 준비됨 — 재구성 중(그동안 스캔 보기에서 필기할 수 있어요)"
+                    page.message = "스캔이 준비됐어요. 재구성하는 동안 스캔에 필기할 수 있어요"
                     Store.save(doc)
                     notify(doc, page)
                 }, noRectify = page.kind == Page.KIND_PDF || page.flat)
@@ -283,10 +283,10 @@ object Engine {
                     page.spread = st.optDouble("spread", 0.0).takeIf { !it.isNaN() } ?: 0.0
                     page.status = Page.STATUS_DONE
                     if (page.kind == Page.KIND_PDF) page.bg = Page.BG_VECTOR   // 재구성한 PDF 쪽은 재구성 보기로
-                    page.message = "완료 — 글자 ${page.textLines}줄 (${"%.0f".format(page.seconds)}초)"
+                    page.message = "다 됐어요. 글자 ${page.textLines}줄 (${"%.0f".format(page.seconds)}초)"
                     val linePx = st.optInt("median_text_px", 0)
                     if (st.optBoolean("low_resolution") && linePx > 0)
-                        page.message += " · 글자가 작게 찍혀(줄 높이 ${linePx}px) 잘 못 읽었어요. 원본 화질 사진을 쓰거나 더 가까이서 찍어 주세요(메신저로 받은 사진은 줄어 있어요)"
+                        page.message += ". 글자가 작게 찍혀(줄 높이 ${linePx}px) 잘 못 읽었어요. 원본 화질 사진을 쓰거나 더 가까이서 찍어 주세요(메신저로 받은 사진은 줄어 있어요)"
                 } else {
                     page.status = Page.STATUS_FAILED
                     page.message = "변환 실패: " + r.optString("error")

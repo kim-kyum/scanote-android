@@ -58,6 +58,11 @@
             android:hardwareAccelerated="true" />
 
         <activity
+            android:name=".SettingsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:exported="false" />
+
+        <activity
             android:name=".ScanCameraActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"

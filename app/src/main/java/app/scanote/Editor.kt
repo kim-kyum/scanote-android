@@ -279,7 +279,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val p0 = ps[0]
         val e = EditText(a).apply {
             setText(peOrig)
-            background = Ui.PolyBox(Color.WHITE, 0f, 0x991A1A1A.toInt(), Ui.dp(a, 1.4f), facets = false)
+            background = Ui.FoldBox(Color.WHITE, 0f, 0, 0x991A1A1A.toInt(), Ui.dp(a, 1.4f))
             setTextColor(try { Color.parseColor(p0.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK })
             includeFontPadding = false
             setPadding(0, 0, 0, 0)
@@ -718,7 +718,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         bar.removeAllViews()
         if (pe != null) {   // 문단 고치는 중: 완료·취소만
             bar.visibility = View.VISIBLE
-            bar.addView(Ui.text(a, "문단 고치기 — 엔터는 새 문단", 14f, Ui.ON).apply { setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 10), 0) })
+            bar.addView(Ui.text(a, "엔터를 치면 새 문단", 14f, Ui.ON).apply { setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 10), 0) })
             bar.addView(Ui.chip(a, "완료", true) { finishPara(true) }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
             bar.addView(Ui.chip(a, "취소", false) { finishPara(false) }, Ui.lp())
             return
@@ -840,7 +840,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val s = sel ?: return
         val lines = members(s).filter { it.optString("kind") == "text" }
             .sortedWith(compareBy({ Math.round(it.optDouble("baseline") / maxOf(8.0, it.optDouble("size") * 0.6)) }, { arr4(it, "bbox")!![0] }))
-        if (lines.isEmpty()) { Ui.toast(a, "이 묶음에는 글자로 바꾼 줄이 없어요 — '읽지 못한 줄을 글자로'를 먼저 쓰세요"); return }
+        if (lines.isEmpty()) { Ui.toast(a, "이 묶음에는 글자로 바꾼 줄이 없어요. '읽지 못한 줄을 글자로'를 먼저 쓰세요"); return }
         val old = lines.joinToString("\n") { it.optString("text") }
         val e = EditText(a).apply {
             setText(old)

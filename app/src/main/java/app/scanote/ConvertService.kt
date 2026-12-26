@@ -63,7 +63,7 @@ class ConvertService : Service() {
             val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, CH) else @Suppress("DEPRECATION") Notification.Builder(ctx)
             return b.setSmallIcon(R.drawable.ic_document_scanner)
                 .setContentTitle("Scanote 변환 중")
-                .setContentText(if (left > 0) "${left}쪽 남음 — 다른 앱을 써도 계속돼요" else "마무리하는 중")
+                .setContentText(if (left > 0) "${left}쪽 남았어요. 다른 앱을 써도 계속돼요" else "마무리하는 중")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open)

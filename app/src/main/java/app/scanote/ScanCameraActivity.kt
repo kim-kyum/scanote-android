@@ -66,8 +66,8 @@ class ScanCameraActivity : ComponentActivity() {
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         overlay = QuadOverlay(this)
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-        hint = Ui.text(this, "종이를 화면에 맞춰 주세요", 17f, CAM_INK, bold = true).apply {
-            background = Ui.round(0xCC1C1C1C.toInt(), Ui.dp(context, 18f), CAM_INK, Ui.dpi(context, 1))
+        hint = Ui.text(this, "종이를 화면에 맞춰 주세요", 16f, CAM_INK, bold = true).apply {
+            background = Ui.round(0xD9161616.toInt(), Ui.dp(context, 20f))
             setPadding(Ui.dpi(context, 16), Ui.dpi(context, 8), Ui.dpi(context, 16), Ui.dpi(context, 8))
         }
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dpi(this@ScanCameraActivity, 24) })
@@ -75,7 +75,7 @@ class ScanCameraActivity : ComponentActivity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xCC1C1C1C.toInt())
+            setBackgroundColor(0xD9161616.toInt())
             setPadding(Ui.dpi(context, 16), Ui.dpi(context, 12), Ui.dpi(context, 16), Ui.dpi(context, 20))
         }
         // 자동 찍기 켜고 끄기: 눈에 띄는 단추(켜면 베이지로 칠함). 설정 창의 '카메라 자동 찍기'와 같은 값
@@ -89,12 +89,13 @@ class ScanCameraActivity : ComponentActivity() {
             addView(autoBtn, LinearLayout.LayoutParams(-2, -2))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val shutter = View(this).apply {
-            // 셔터: 베이지 팔각형(로우폴리 면) + 짙은 테두리(아이콘과 같은 느낌)
-            background = Ui.PolyBox(CAM_INK, 999f, 0xFF1C1C1C.toInt(), Ui.dp(context, 3.5f))
+            // 셔터: 로고 종이처럼 귀퉁이가 접힌 밝은 종이
+            background = Ui.FoldBox(CAM_INK, Ui.dp(context, 20f), 0xFF8D877B.toInt())
+            Ui.press(this)
             contentDescription = "찍기"
             setOnClickListener { shoot() }
         }
-        bottom.addView(shutter, LinearLayout.LayoutParams(Ui.dpi(this, 72), Ui.dpi(this, 72)))
+        bottom.addView(shutter, LinearLayout.LayoutParams(Ui.dpi(this, 64), Ui.dpi(this, 72)))
         countView = Ui.text(this, "", 15f, CAM_INK, bold = true).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(Ui.dpi(context, 12), Ui.dpi(context, 10), Ui.dpi(context, 12), Ui.dpi(context, 10))
@@ -114,12 +115,12 @@ class ScanCameraActivity : ComponentActivity() {
     }
 
     private fun showAuto() {
-        autoBtn.text = if (auto) "자동 찍기: 켬" else "자동 찍기: 끔"
+        autoBtn.text = if (auto) "자동으로 찍기" else "직접 찍기"
         autoBtn.setTextColor(if (auto) 0xFF1C1C1C.toInt() else CAM_INK)
-        autoBtn.background = Ui.round(if (auto) CAM_INK else 0x00000000, Ui.dp(this, 18f), CAM_INK, Ui.dpi(this, 2))
+        autoBtn.background = Ui.round(if (auto) CAM_INK else 0x33E8DDC7, Ui.dp(this, 18f))
     }
 
-    private fun updateCount() { countView.text = if (shots.isEmpty()) "닫기" else "완료 (${shots.size}장) ✓" }
+    private fun updateCount() { countView.text = if (shots.isEmpty()) "닫기" else "${shots.size}장 끝내기" }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -359,8 +360,8 @@ class ScanCameraActivity : ComponentActivity() {
         }) / 2 / max(1f, overlay.width.toFloat() * overlay.height)
         hint.text = when {
             busy -> "찍는 중…"
-            edge -> "종이가 화면 밖으로 나갔어요 — 조금 멀리"
-            area < 0.22 -> "종이가 작게 보여요 — 더 가까이 대면 글자가 선명해져요"
+            edge -> "종이가 화면 밖으로 나갔어요. 조금 멀리서 찍어 주세요"
+            area < 0.22 -> "종이가 작게 보여요. 더 가까이 대면 글자가 선명해져요"
             steady && auto -> "찍어요!"
             auto -> "가만히 들고 있어요…"
             else -> "아래 단추로 찍으세요"
@@ -377,7 +378,7 @@ class ScanCameraActivity : ComponentActivity() {
         lastShotQuad = overlay.quad?.copyOf()
         recent.clear()
         updateCount()
-        hint.text = "${shots.size}장 찍음 — 다음 장을 놓으세요"
+        hint.text = "${shots.size}장 찍음. 다음 장을 놓으세요"
     }
 
     private fun shoot() {
@@ -494,8 +495,14 @@ class ScanCameraActivity : ComponentActivity() {
             val col = if (steady) CAM_INK else 0xFFA79F90.toInt()   // 찾는 중엔 흐린 베이지, 멈추면 밝은 베이지 펜
             fill.color = (col and 0x00FFFFFF) or 0x33000000
             c.drawPath(p, fill)
-            line.color = col; line.strokeWidth = if (steady) 8f else 4f
+            // 그물처럼: 가는 선에 꼭짓점마다 점. 종이가 멈추면 선이 굵어지고 점이 은은하게 번진다
+            val u = Ui.dp(context, 1f)
+            line.color = col; line.strokeWidth = (if (steady) 2.4f else 1.3f) * u
             c.drawPath(p, line)
+            for (i in 0 until 4) {
+                if (steady) { fill.color = (col and 0x00FFFFFF) or 0x44000000; c.drawCircle(q[2 * i], q[2 * i + 1], 11 * u, fill) }
+                fill.color = col; c.drawCircle(q[2 * i], q[2 * i + 1], (if (steady) 5f else 3.5f) * u, fill)
+            }
         }
     }
 

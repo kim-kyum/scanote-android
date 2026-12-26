@@ -215,7 +215,7 @@ class PageView(ctx: Context) : View(ctx) {
 
     private val paperPaint = Paint().apply { color = Color.WHITE }
     private val coverPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE }   // ALPHA_8 그림을 종이색으로
-    private val shadowPaint = Paint().apply { color = 0x33000000 }
+    private val shadowPaint = Paint().apply { color = 0x22000000 }
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = 0xFF3B82F6.toInt(); strokeWidth = 2f
@@ -397,7 +397,8 @@ class PageView(ctx: Context) : View(ctx) {
 
     fun fit() {
         if (width == 0 || height == 0) return
-        val s = min(width / viewW, height / viewH) * 0.98f
+        val e = Ui.dp(context, 12f)     // 쪽 둘레로 바탕이 조금 보이게
+        val s = min((width - 2 * e) / viewW, (height - 2 * e) / viewH).coerceAtLeast(0.01f)
         m.reset()
         m.postScale(s, s)
         m.postTranslate((width - viewW * s) / 2, max(0f, (height - viewH * s) / 2))
@@ -984,7 +985,7 @@ class PageView(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(0xFFD9CEB8.toInt())   // 쪽 둘레: 책상 같은 진한 베이지(Ui 색과 맞춤)
+        // 쪽 둘레는 비워 둔다(뒤에 깔린 바탕 그물이 보인다)
         val page = RectF(0f, 0f, viewW, viewH)
         val vr = RectF(page)
         m.mapRect(vr)

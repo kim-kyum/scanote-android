@@ -71,7 +71,7 @@ object Saver {
         var all = false
         val descBox = Ui.col(ctx).apply { setPadding(0, Ui.dpi(ctx, 6), 0, 0) }
         val descViews = KINDS.filter { it.first in DESC }.associate { (k, _, label) ->
-            k to Ui.text(ctx, "$label — ${DESC[k]}", 12f, Ui.DIM).apply { setPadding(0, Ui.dpi(ctx, 3), 0, Ui.dpi(ctx, 3)) }
+            k to Ui.text(ctx, "$label: ${DESC[k]}", 12f, Ui.DIM).apply { setPadding(0, Ui.dpi(ctx, 3), 0, Ui.dpi(ctx, 3)) }
         }
         descViews.values.forEach { descBox.addView(it) }
         fun names(): List<String> {
@@ -80,10 +80,7 @@ object Saver {
             return plan(doc, pages, kinds, base).map { it.second }
         }
         fun refresh() {
-            for ((k, v) in descViews) {   // 고른 종류의 설명은 진하게
-                v.setTextColor(if (k in kinds) Ui.ON else Ui.DIM)
-                v.alpha = if (k in kinds) 1f else 0.75f
-            }
+            for ((k, v) in descViews) v.visibility = if (k in kinds) android.view.View.VISIBLE else android.view.View.GONE   // 고른 종류의 설명만
             val n = names()
             preview.text = if (n.isEmpty()) "저장할 것을 골라 주세요" else
                 n.take(4).joinToString("\n") + if (n.size > 4) "\n… 모두 ${n.size}개" else ""
@@ -331,7 +328,7 @@ object Saver {
                 errs += "${it.name}: ${e.message}"
             }
         }
-        val msg = "${ok}개를 저장했어요 — $WHERE" + if (errs.isNotEmpty()) "\n실패: " + errs.joinToString("; ") else ""
+        val msg = "${ok}개를 저장했어요. $WHERE" + if (errs.isNotEmpty()) "\n실패: " + errs.joinToString("; ") else ""
         Ui.toast(a, msg)
     }
 
