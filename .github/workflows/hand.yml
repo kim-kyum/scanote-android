@@ -21,22 +21,38 @@ jobs:
         run: |
           pip install -q torch --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<3" pillow opencv-python-headless fonttools onnx onnxruntime
+      - name: Bench
+        if: contains(github.event.head_commit.message, '[bench]')
+        run: |
+          mkdir -p ci-out; cd ci/hand; nproc
+          (python bench.py 2; python bench.py 4) 2>&1 | tee ../../ci-out/bench.txt
+      - uses: actions/cache@v4
+        if: ${{ !contains(github.event.head_commit.message, '[bench]') }}
+        with:
+          path: |
+            app/src/main/assets/fonts
+            fonts-hand
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/hand/fetch_hand_fonts.sh') }}
       - name: Fonts
+        if: ${{ !contains(github.event.head_commit.message, '[bench]') }}
         run: |
           mkdir -p ci-out
-          bash ci/fetch_fonts.sh > ci-out/fonts.txt 2>&1 || true
+          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > ci-out/fonts.txt 2>&1 || true
           bash ci/hand/fetch_hand_fonts.sh fonts-hand app/src/main/assets/fonts 2>&1 | tee ci-out/hand-fonts.txt
       - name: Real pages for scoring only
+        if: ${{ !contains(github.event.head_commit.message, '[bench]') }}
         run: |
           curl -fsSL --retry 3 -o val.zip https://huggingface.co/datasets/Inoob/HandwritingSegmentationDataset/resolve/main/val.zip
           unzip -q val.zip -d real; ls real
       - name: Smoke (1 minute, whole path)
+        if: ${{ !contains(github.event.head_commit.message, '[bench]') }}
         timeout-minutes: 12
         run: |
           cd ci/hand
           python train_hand.py --print-fonts ../../app/src/main/assets/fonts --hand-fonts ../../fonts-hand --real ../../real \
             --out /tmp/smoke --minutes 1 --pool 16
       - name: Train
+        if: ${{ !contains(github.event.head_commit.message, '[bench]') }}
         timeout-minutes: 140
         run: |
           cd ci/hand

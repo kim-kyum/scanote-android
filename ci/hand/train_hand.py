@@ -421,6 +421,34 @@ def build_net():
     return Net()
 
 
+def build_net2(c=(24, 48, 80, 112)):
+    """반 배율에서 보통 합성곱(CPU에서 학습이 빠르다): 2×2 화소를 묶어 넣고(PixelUnshuffle) 끝에서 다시 편다"""
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    def cb(i, o, s=1, d=1):
+        return nn.Sequential(nn.Conv2d(i, o, 3, s, d, d, bias=False), nn.BatchNorm2d(o), nn.ReLU(True))
+
+    class Net(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.down, self.up = nn.PixelUnshuffle(2), nn.PixelShuffle(2)
+            self.a0 = nn.Sequential(cb(12, c[0]), cb(c[0], c[0]))
+            self.a1 = nn.Sequential(cb(c[0], c[1], 2), cb(c[1], c[1]))
+            self.a2 = nn.Sequential(cb(c[1], c[2], 2), cb(c[2], c[2]), cb(c[2], c[2], d=2))
+            self.a3 = nn.Sequential(cb(c[2], c[3], 2), cb(c[3], c[3], d=2), cb(c[3], c[3], d=4), cb(c[3], c[3], d=2))
+            self.b2 = cb(c[3] + c[2], c[2]); self.b1 = cb(c[2] + c[1], c[1]); self.b0 = cb(c[1] + c[0], c[0])
+            self.out = nn.Conv2d(c[0], 4, 1)
+
+        def forward(self, x):
+            x0 = self.a0(self.down(x * 2 - 1)); x1 = self.a1(x0); x2 = self.a2(x1); y = self.a3(x2)
+            up = lambda t: F.interpolate(t, scale_factor=2, mode="nearest")
+            y = self.b2(torch.cat([up(y), x2], 1)); y = self.b1(torch.cat([up(y), x1], 1)); y = self.b0(torch.cat([up(y), x0], 1))
+            return torch.sigmoid(self.up(self.out(y)))
+    return Net()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--print-fonts"); ap.add_argument("--hand-fonts"); ap.add_argument("--out", default="out")
