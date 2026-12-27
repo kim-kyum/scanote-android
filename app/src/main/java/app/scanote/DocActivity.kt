@@ -78,6 +78,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private lateinit var saveIcon: View
     private lateinit var savePrimary: View
     private lateinit var moreBtn: View
+    private lateinit var lockBtn: android.widget.ImageButton
     private val toolButtons = LinkedHashMap<Int, View>()   // 넣은 순서 = 늘어놓는 순서
     private val main = Handler(Looper.getMainLooper())
     private val thumbPool = Executors.newSingleThreadExecutor()
@@ -168,14 +169,17 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         for ((t, res, label) in listOf(Triple(PageView.TOOL_SELECT, R.drawable.ic_arrow_selector_tool, "고르기·고치기(글자·도형)"),
                 Triple(PageView.TOOL_PEN, R.drawable.ic_stylus, "펜"), Triple(PageView.TOOL_HL, R.drawable.ic_ink_highlighter, "형광펜"),
                 Triple(PageView.TOOL_ERASER, R.drawable.ic_ink_eraser, "지우개"), Triple(PageView.TOOL_LASSO, R.drawable.ic_lasso_select, "올가미(필기 고르기)"))) {
-            val b = Ui.icon(ctx, res, label) { setTool(t) }
+            // 켜져 있는 펜·형광펜·지우개를 한 번 더 누르면 그 상자(즐겨찾기·종류·색)가 열린다
+            val b = Ui.icon(ctx, res, label) { v ->
+                if (pageView.tool == t && t in listOf(PageView.TOOL_PEN, PageView.TOOL_HL, PageView.TOOL_ERASER)) pickPen(v) else setTool(t)
+            }
             toolButtons[t] = b
         }
         // 지금 펜 색·굵기를 보여 주는 동그라미 단추(누르면 색·굵기 고르기)
         colorBtn = LinearLayout(ctx).apply {
             gravity = Gravity.CENTER
-            contentDescription = "펜 색·굵기"
-            if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = "펜 색·굵기"
+            contentDescription = "펜 종류·색·굵기"
+            if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = "펜 종류·색·굵기"
             setOnClickListener { pickPen(it) }
         }
         colorDot = View(ctx)
@@ -189,6 +193,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         saveIcon = Ui.icon(ctx, R.drawable.ic_download, "저장하기(원본·스캔·재구성·PDF)", onClick = save)
         for (b in toolButtons.values + undoBtn + redoBtn) Ui.ink(b)
         savePrimary = Ui.primary(ctx, R.drawable.ic_download, "저장", save)
+        lockBtn = Ui.icon(ctx, R.drawable.ic_lock_open, "화면 고정(확대·이동 막기)") { setLocked(!pageView.locked, tell = true) }
         moreBtn = Ui.icon(ctx, R.drawable.ic_more_vert, "더 보기") { moreMenu() }
         topBox = Ui.col(ctx)
         root.addView(topBox, Ui.lp(-1, -2))
@@ -218,9 +223,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         // 선택 막대(올가미로 필기를 고른 뒤): 같은 모양으로 떠 있다
         selBar = Ui.row(ctx).apply {
             Ui.floating(this)
-            setPadding(Ui.dpi(ctx, 14), Ui.dpi(ctx, 4), Ui.dpi(ctx, 6), Ui.dpi(ctx, 4))
+            setPadding(Ui.dpi(ctx, 4), Ui.dpi(ctx, 4), Ui.dpi(ctx, 6), Ui.dpi(ctx, 4))
         }
         selLabel = Ui.text(ctx, "", 14f, bold = true).apply { setPadding(0, 0, Ui.dpi(ctx, 10), 0) }
+        // 닫기는 맨 앞: 좁은 화면에서 막대가 옆으로 밀려도 늘 보인다
+        selBar.addView(Ui.icon(ctx, R.drawable.ic_close, "고르기 해제", 40) { pageView.clearSelection() })
         selBar.addView(selLabel)
         for ((res, label, act) in listOf<Triple<Int, String, (View) -> Unit>>(
             Triple(R.drawable.ic_content_copy, "복제") { _ -> pageView.duplicateSelection() },
@@ -231,7 +238,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             Triple(R.drawable.ic_delete, "지우기") { _ -> pageView.deleteSelection() })) {
             selBar.addView(Ui.labeled(ctx, res, label, danger = res == R.drawable.ic_delete) { act(it); updateUndo() })
         }
-        selBar.addView(Ui.icon(ctx, R.drawable.ic_close, "고르기 해제", 40) { pageView.clearSelection() })
         selWrap = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
@@ -487,7 +493,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val nar = narrow()
         val big = roomy()
         val sz = if (nar) 40 else 44
-        val all = listOf(backBtn, titleBox, modeMenuBtn, modeSeg, colorBtn, undoBtn, redoBtn, toolGroup, saveIcon, savePrimary, moreBtn) +
+        val all = listOf(backBtn, titleBox, modeMenuBtn, modeSeg, colorBtn, undoBtn, redoBtn, toolGroup, saveIcon, savePrimary, moreBtn, lockBtn) +
             toolButtons.values
         for (v in all) (v.parent as? ViewGroup)?.removeView(v)
         topBox.removeAllViews()
@@ -508,7 +514,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             val r1 = row()
             put(r1, backBtn)
             r1.addView(titleBox, Ui.lp(0, -2, 1f))
-            put(r1, modeMenuBtn)
+            put(r1, modeMenuBtn); put(r1, lockBtn)
             put(r1, saveIcon); put(r1, moreBtn)
             topBox.addView(r1, Ui.lp(-1, -2))
             toolSlot.addView(toolGroup, FrameLayout.LayoutParams(-1, -2).apply {
@@ -523,6 +529,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             gap(r, if (big) 16 else 6)
             r.addView(toolGroup, Ui.lp())
             spring(r)
+            put(r, lockBtn)
             if (big) r.addView(savePrimary, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)).apply {
                 marginStart = Ui.dpi(ctx, 6); marginEnd = Ui.dpi(ctx, 4)
             }) else put(r, saveIcon)
@@ -847,7 +854,18 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private val shownThumb = HashMap<String, String>()
 
     /** 미리보기: 변환이 끝난 쪽은 page.pdf(편집 반영)를 작게 그리고, 아니면 찍은 사진 */
-    private fun thumb(p: Page): Bitmap? = try {
+    private fun thumb(p: Page): Bitmap? = Ink.onto(paperThumb(p), p.ink(doc), p.widthPx, p.heightPx)
+
+    /** 쪽의 필기가 바뀌었다 → 띠의 그림만 다시 */
+    private fun refreshThumb(p: Page) {
+        val cell = (0 until strip.childCount).map { strip.getChildAt(it) }.firstOrNull { it.tag == p.id } as? FrameLayout ?: return
+        if (!thumbPool.isShutdown) thumbPool.execute {
+            val b = thumb(p)
+            runOnUiThread { (cell.getChildAt(0) as ImageView).setImageBitmap(b) }
+        }
+    }
+
+    private fun paperThumb(p: Page): Bitmap? = try {
         if (p.done && p.pdf(doc).exists()) {
             android.os.ParcelFileDescriptor.open(p.pdf(doc), android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                 android.graphics.pdf.PdfRenderer(fd).use { r ->
@@ -875,16 +893,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     // ───────────── 필기 도구 ─────────────
-
-    private val colors = listOf(
-        "검정" to Color.BLACK, "남색" to 0xFF1B2A6B.toInt(), "파랑" to 0xFF1A4FD6.toInt(), "하늘" to 0xFF1C9CD8.toInt(),
-        "빨강" to 0xFFD62828.toInt(), "분홍" to 0xFFE64980.toInt(), "주황" to 0xFFE8590C.toInt(), "갈색" to 0xFF8B5A2B.toInt(),
-        "초록" to 0xFF2B8A3E.toInt(), "청록" to 0xFF0C8599.toInt(), "보라" to 0xFF7048E8.toInt(), "회색" to 0xFF868E96.toInt(),
-    )
-    private val hlColors = listOf(
-        "노랑" to 0xFFFFD400.toInt(), "연두" to 0xFF8CE99A.toInt(), "하늘" to 0xFF74C0FC.toInt(), "분홍" to 0xFFFFA8D8.toInt(),
-        "주황" to 0xFFFFC078.toInt(), "보라" to 0xFFD0BFFF.toInt(),
-    )
 
     private fun setTool(t: Int) {
         if (t == PageView.TOOL_SELECT) {
@@ -915,74 +923,62 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
     }
 
-    /** 펜(또는 형광펜)의 색과 굵기를 그림으로 고르는 작은 창 */
-    private fun pickPen(anchor: View) {
-        if (pageView.tool == PageView.TOOL_ERASER) { pickEraser(anchor); return }
-        val hl = pageView.tool == PageView.TOOL_HL
-        val list = if (hl) hlColors else colors
-        val cur = if (hl) pageView.hlColor else pageView.penColor
-        val box = Ui.col(this).apply { setPadding(Ui.dpi(context, 6), Ui.dpi(context, 4), Ui.dpi(context, 6), Ui.dpi(context, 4)) }
-        var pw: android.widget.PopupWindow? = null
-        // 색: 여섯 개씩 두 줄
-        for (chunk in list.chunked(6)) {
-            val row = Ui.row(this)
-            for ((_, c) in chunk) row.addView(Ui.swatch(this, c, c == cur) {
-                if (hl) pageView.hlColor = c else pageView.penColor = c
-                updateColorButton(); pw?.dismiss()
-            })
-            box.addView(row)
+    /** 지금 쥔 펜(형광펜 도구면 형광펜) */
+    private fun curPen() = if (pageView.tool == PageView.TOOL_HL) Pen(Stroke.TOOL_HL, pageView.hlColor, pageView.hlWidth)
+        else Pen(pageView.penType, pageView.penColor, pageView.penWidth)
+
+    private fun usePen(p: Pen) {
+        if (p.type == Stroke.TOOL_HL) {
+            pageView.hlColor = p.color; pageView.hlWidth = p.width
+            if (pageView.tool != PageView.TOOL_HL) setTool(PageView.TOOL_HL)
+        } else {
+            pageView.penType = p.type; pageView.penColor = p.color; pageView.penWidth = p.width
+            if (pageView.tool != PageView.TOOL_PEN) setTool(PageView.TOOL_PEN)
         }
-        val row2 = Ui.row(this).apply { setPadding(0, Ui.dpi(context, 6), 0, 0) }
-        val ws = if (hl) listOf(14f, 20f, 28f, 38f, 52f) else listOf(1.5f, 2.2f, 3f, 4.5f, 7f, 11f)
-        val curW = if (hl) pageView.hlWidth else pageView.penWidth
-        for (w in ws) row2.addView(Ui.widthDot(this, if (hl) w / 4f else w, cur or 0xFF000000.toInt(), w == curW) {
-            if (hl) pageView.hlWidth = w else pageView.penWidth = w
-            pw?.dismiss()
-        })
-        box.addView(row2)
-        // 굵기를 마음대로: 끌어서 정한다
-        val lab = Ui.text(this, "", 12f, Ui.DIM)
-        val maxW = if (hl) 80f else 20f
-        val minW = if (hl) 8f else 0.8f
-        fun show(w: Float) { lab.text = "굵기 ${"%.1f".format(w)}" }
-        show(curW)
-        val bar = android.widget.SeekBar(this).apply {
-            max = 100
-            progress = (((curW - minW) / (maxW - minW)) * 100).toInt().coerceIn(0, 100)
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: android.widget.SeekBar?, v: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val w = minW + (maxW - minW) * v / 100f
-                    if (hl) pageView.hlWidth = w else pageView.penWidth = w
-                    show(w)
-                }
-                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
-            })
-        }
-        box.addView(lab)
-        box.addView(bar, LinearLayout.LayoutParams(Ui.dpi(this, 260), -2))
-        pw = Ui.popup(anchor, box)
+        PenStore.saveWidth(this, p.type, p.width)
+        updateColorButton()
     }
 
-    /** 지우개: 닿은 획 통째로 / 닿은 부분만 */
+    /** 펜 상자: 즐겨찾기·종류·굵기·색. 지우개를 쥐고 있으면 지우개 종류 */
+    private fun pickPen(anchor: View) {
+        if (pageView.tool == PageView.TOOL_ERASER) pickEraser(anchor) else PenBox.show(this, anchor, ::curPen, ::usePen)
+    }
+
+    /** 지우개: 닿은 획 통째로 / 닿은 부분만 / 둘러싼 범위 */
     private fun pickEraser(anchor: View) {
-        val row = Ui.row(this).apply { setPadding(Ui.dpi(context, 8), Ui.dpi(context, 6), Ui.dpi(context, 8), Ui.dpi(context, 6)) }
+        val row = Ui.row(this).apply { setPadding(Ui.dpi(context, 4), Ui.dpi(context, 4), 0, Ui.dpi(context, 4)) }
         var pw: android.widget.PopupWindow? = null
-        row.addView(Ui.chip(this, "획 통째로", !pageView.partialErase) { pageView.partialErase = false; pw?.dismiss() },
-            Ui.lp().apply { marginEnd = Ui.dpi(this@DocActivity, 6) })
-        row.addView(Ui.chip(this, "닿은 부분만", pageView.partialErase) { pageView.partialErase = true; pw?.dismiss() })
+        val now = if (pageView.areaErase) 2 else if (pageView.partialErase) 1 else 0
+        for ((k, label) in listOf("획 통째로", "닿은 부분만", "범위로").withIndex())
+            row.addView(Ui.chip(this, label, k == now) {
+                pageView.areaErase = k == 2; if (k != 2) pageView.partialErase = k == 1
+                if (k == 2) Ui.toast(this, "지울 곳을 둥글게 둘러싸세요")
+                pw?.dismiss()
+            }, Ui.lp().apply { marginEnd = Ui.dpi(this@DocActivity, 6) })
         pw = Ui.popup(anchor, row)
     }
 
     /** 올가미로 고른 필기의 색 */
     private fun pickColorFor(anchor: View) {
-        val row = Ui.row(this)
+        val box = android.widget.FrameLayout(this)
         var pw: android.widget.PopupWindow? = null
-        for ((_, c) in colors + hlColors) row.addView(Ui.swatch(this, c, false) {
-            pageView.recolorSelection(c); updateUndo(); pw?.dismiss()
-        })
-        pw = Ui.popup(anchor, android.widget.HorizontalScrollView(this).apply { addView(row) })
+        fun build() {
+            box.removeAllViews()
+            box.addView(PenBox.palette(this, false, null, { build(); pw?.let { if (it.isShowing) Ui.fitPopup(it, anchor) } }) { c ->
+                pageView.recolorSelection(c); updateUndo(); pw?.dismiss()
+            })
+        }
+        build()
+        pw = Ui.popup(anchor, box)
+    }
+
+    /** 화면 고정: 확대·축소·이동을 막는다 */
+    private fun setLocked(on: Boolean, tell: Boolean = false) {
+        pageView.locked = on
+        lockBtn.setImageResource(if (on) R.drawable.ic_lock else R.drawable.ic_lock_open)
+        lockBtn.contentDescription = if (on) "화면 고정 풀기" else "화면 고정(확대·이동 막기)"
+        Ui.setActive(lockBtn, on)
+        if (tell) Ui.toast(this, if (on) "화면을 고정했어요. 다시 누르면 풀려요" else "화면 고정을 풀었어요")
     }
 
     private fun undo() {
@@ -1005,6 +1001,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             .putInt("penColor", pageView.penColor).putFloat("penWidth", pageView.penWidth)
             .putInt("hlColor", pageView.hlColor).putFloat("hlWidth", pageView.hlWidth)
             .putBoolean("finger", pageView.fingerDraws).putInt("tool", pageView.tool)
+            .putString("penType", pageView.penType).putBoolean("areaErase", pageView.areaErase).putBoolean("locked", pageView.locked)
             .putBoolean("partialErase", pageView.partialErase).apply()
     }
 
@@ -1016,6 +1013,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         pageView.hlWidth = pr.getFloat("hlWidth", 28f)
         pageView.fingerDraws = pr.getBoolean("finger", false)
         pageView.partialErase = pr.getBoolean("partialErase", false)
+        pageView.penType = pr.getString("penType", null)?.takeIf { t -> PenStore.TYPES.any { it.first == t } } ?: Stroke.TOOL_PEN
+        pageView.areaErase = pr.getBoolean("areaErase", false)
+        setLocked(pr.getBoolean("locked", false))
         setTool(pr.getInt("tool", PageView.TOOL_PEN).let { if (it == PageView.TOOL_SELECT) PageView.TOOL_PEN else it })
     }
 
@@ -1034,6 +1034,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private val saveInk = Runnable { saveInkNow() }
+    private var thumbPage: Page? = null
+    private val thumbLater = Runnable { thumbPage?.let { refreshThumb(it) } }
 
     private fun saveInkNow() {
         main.removeCallbacks(saveInk)
@@ -1042,6 +1044,10 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val f = p.ink(doc)
         if (pageView.strokes.isEmpty() && !f.exists()) return
         try { Ink.save(f, pageView.strokes) } catch (e: Exception) { Ui.toast(this, "필기 저장 실패: $e") }
+        // 띠의 작은 그림은 쓰기가 잠깐 멈춘 뒤에
+        thumbPage = p
+        main.removeCallbacks(thumbLater)
+        main.postDelayed(thumbLater, 1500)
     }
 
     private fun updateUndo() {

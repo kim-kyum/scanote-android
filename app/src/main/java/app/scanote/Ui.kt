@@ -209,20 +209,48 @@ object Ui {
         (t.getChildAt(1) as? TextView)?.setTextColor(if (on) ON_ACCENT else ON)
     }
 
-    /** 단추 아래에 작은 창(색 고르기·굵기 고르기 등)을 띄운다. */
+    /**
+     * 단추 아래에 작은 창(색 고르기·굵기 고르기 등)을 띄운다. 화면 밖으로 나가지 않게 자리와 크기를 맞추고,
+     * 다 들어가지 않으면 안에서 위아래로 밀어 본다. 내용이 바뀌면 [fitPopup]을 다시 부른다.
+     */
     fun popup(anchor: View, content: View): PopupWindow {
         val ctx = anchor.context
         val box = LinearLayout(ctx).apply {
             background = round(SURFACE, dp(ctx, 24f), if (NIGHT) LINE else 0, if (NIGHT) dpi(ctx, 1) else 0)
             val p = dpi(ctx, 10)
             setPadding(p, p, p, p)
-            addView(content)
+            addView(android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(content) })
         }
-        return PopupWindow(box, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+        return PopupWindow(box, 1, 1, true).apply {
             elevation = dp(ctx, 8f)
             isOutsideTouchable = true
-            showAsDropDown(anchor, 0, dpi(ctx, 4))
+            val (x, y) = fitPopup(this, anchor)
+            showAtLocation(anchor, Gravity.NO_GRAVITY, x, y)
         }
+    }
+
+    /** 작은 창의 크기를 내용에 맞추고 놓을 자리(창 좌표)를 돌려준다. 이미 떠 있으면 그 자리로 옮긴다. */
+    fun fitPopup(pw: PopupWindow, anchor: View): Pair<Int, Int> {
+        val ctx = anchor.context
+        val root = anchor.rootView
+        val r = android.graphics.Rect(); root.getWindowVisibleDisplayFrame(r)
+        val off = IntArray(2); root.getLocationOnScreen(off)
+        r.offset(-off[0], -off[1])
+        val at = IntArray(2); anchor.getLocationInWindow(at)
+        val edge = dpi(ctx, 8); val gap = dpi(ctx, 4)
+        val maxW = r.width() - 2 * edge
+        val below = r.bottom - edge - (at[1] + anchor.height + gap)
+        val above = at[1] - gap - (r.top + edge)
+        val v = pw.contentView
+        v.measure(View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val w = v.measuredWidth.coerceAtMost(maxW)
+        val down = v.measuredHeight <= below || below >= above
+        val h = v.measuredHeight.coerceAtMost(if (down) below else above)
+        val x = (at[0] + anchor.width / 2 - w / 2).coerceIn(r.left + edge, maxOf(r.left + edge, r.right - edge - w))
+        val y = if (down) at[1] + anchor.height + gap else at[1] - gap - h
+        pw.width = w; pw.height = h
+        if (pw.isShowing) pw.update(x, y, w, h)
+        return x to y
     }
 
     /** 색 동그라미 */

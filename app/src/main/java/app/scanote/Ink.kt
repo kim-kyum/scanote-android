@@ -23,14 +23,16 @@ import kotlin.math.sqrt
 class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatArray, val alpha: Float = 1f) {
     val n get() = pts.size / 3
     val bounds: RectF by lazy {
-        val r = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
-        for (i in 0 until n) r.union(pts[3 * i], pts[3 * i + 1])
+        // 첫 점에서 시작한다. 뒤집힌 네모에서 시작하면 RectF.union(x, y)이 한쪽으로만 그은 획(아래→위, 오른쪽→왼쪽)의
+        // 반대쪽 끝을 못 채워서, 그런 획은 지우개·올가미에 안 걸렸다
+        val r = if (n > 0) RectF(pts[0], pts[1], pts[0], pts[1]) else RectF()
+        for (i in 1 until n) r.union(pts[3 * i], pts[3 * i + 1])
         r.inset(-width, -width)
         r
     }
 
-    /** 화면에 그릴 모양(쪽 좌표). 펜은 필압에 따라 굵기가 변하는 윤곽, 형광펜은 같은 굵기의 선. */
-    val path: Path by lazy { if (tool == TOOL_HL) Ink.polyline(pts) else Ink.outline(pts, width) }
+    /** 화면에 그릴 모양(쪽 좌표). 형광펜·볼펜·점선은 같은 굵기의 선, 나머지는 굵기가 변하는 윤곽. */
+    val path: Path by lazy { if (Ink.uniform(tool)) Ink.polyline(pts) else Ink.outline(pts, Ink.widths(tool, pts, width)) }
 
     fun moved(dx: Float, dy: Float): Stroke {
         val q = pts.copyOf()
@@ -56,8 +58,13 @@ class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatA
         .put("pts", JSONArray().apply { pts.forEach { put(Math.round(it * 100) / 100.0) } })
 
     companion object {
-        const val TOOL_PEN = "pen"
+        const val TOOL_PEN = "pen"        // 만년필: 필압에 따라 굵기가 변한다(처음부터 있던 펜)
         const val TOOL_HL = "hl"
+        const val TOOL_BALL = "ball"      // 볼펜: 늘 같은 굵기
+        const val TOOL_PENCIL = "pencil"  // 연필: 옅고 거친 결
+        const val TOOL_BRUSH = "brush"    // 붓: 필압에 크게 변하고 끝이 뾰족하다
+        const val TOOL_CALLI = "calli"    // 납작펜: 긋는 방향에 따라 굵기가 변한다
+        const val TOOL_DASH = "dash"      // 점선
 
         fun fromJson(o: JSONObject): Stroke {
             val a = o.getJSONArray("pts")
@@ -89,6 +96,20 @@ object Ink {
         tmp.renameTo(f)
     }
 
+    /** 작은 미리보기 그림에 필기를 얹는다. pw×ph = 쪽 크기(필기 좌표) */
+    fun onto(b: android.graphics.Bitmap?, f: File, pw: Int, ph: Int): android.graphics.Bitmap? {
+        if (pw <= 0 || ph <= 0 || !f.exists()) return b
+        val s = load(f)
+        if (s.isEmpty()) return b
+        // 빈 노트는 그림 파일이 없다 → 흰 종이에
+        val out = if (b == null) android.graphics.Bitmap.createBitmap(320, (320L * ph / pw).toInt().coerceIn(1, 1600), android.graphics.Bitmap.Config.ARGB_8888).also { it.eraseColor(-1) }
+            else if (b.isMutable) b else b.copy(android.graphics.Bitmap.Config.ARGB_8888, true) ?: return b
+        val c = Canvas(out)
+        c.scale(out.width / pw.toFloat(), out.height / ph.toFloat())
+        for (q in s) draw(c, q)
+        return out
+    }
+
     fun polyline(pts: FloatArray): Path {
         val p = Path()
         val n = pts.size / 3
@@ -99,57 +120,139 @@ object Ink {
         return p
     }
 
-    /** 굵기가 변하는 선의 윤곽(양옆 가장자리 + 둥근 끝). */
-    fun outline(pts: FloatArray, w: Float): Path {
-        val path = Path()
+    /** 굵기가 변하지 않는 펜(선으로 그린다) */
+    fun uniform(tool: String) = tool == Stroke.TOOL_HL || tool == Stroke.TOOL_BALL || tool == Stroke.TOOL_DASH
+
+    /** 점마다의 굵기. 파이썬 svg2pdf.stroke_widths와 같은 식(PDF에서도 같은 모양). */
+    fun widths(tool: String, pts: FloatArray, w: Float): FloatArray {
         val n = pts.size / 3
-        if (n == 0) return path
-        if (n == 1) {
-            path.addCircle(pts[0], pts[1], penWidth(w, pts[2]) / 2, Path.Direction.CW)
-            return path
-        }
-        val lx = FloatArray(n)
-        val ly = FloatArray(n)
-        val rx = FloatArray(n)
-        val ry = FloatArray(n)
-        for (i in 0 until n) {
-            val a = max(0, i - 1)
-            val b = min(n - 1, i + 1)
-            var dx = pts[3 * b] - pts[3 * a]
-            var dy = pts[3 * b + 1] - pts[3 * a + 1]
-            val len = hypot(dx, dy)
-            if (len < 1e-4f) {
-                dx = 1f; dy = 0f
-            } else {
-                dx /= len; dy /= len
+        val out = FloatArray(n)
+        when (tool) {
+            Stroke.TOOL_PENCIL -> for (i in 0 until n) out[i] = w * (0.65f + 0.35f * pts[3 * i + 2].coerceIn(0f, 1f))
+            Stroke.TOOL_BRUSH -> {
+                // 시작과 끝은 붓끝처럼 가늘게
+                val d = FloatArray(n)
+                for (i in 1 until n) d[i] = d[i - 1] + hypot(pts[3 * i] - pts[3 * i - 3], pts[3 * i + 1] - pts[3 * i - 2])
+                val len = if (n > 0) d[n - 1] else 0f
+                val head = min(1.5f * w, 0.3f * len) + 1e-3f
+                val tail = min(3f * w, 0.4f * len) + 1e-3f
+                for (i in 0 until n) {
+                    val p = pts[3 * i + 2].coerceIn(0f, 1f)
+                    val a = min(1f, 0.35f + 0.65f * d[i] / head)
+                    val b = min(1f, 0.12f + 0.88f * (len - d[i]) / tail)
+                    out[i] = w * (0.15f + 1.15f * p) * a * b
+                }
+                if (n == 1) out[0] = w * 0.6f
             }
-            val h = penWidth(w, pts[3 * i + 2]) / 2
-            lx[i] = pts[3 * i] - dy * h; ly[i] = pts[3 * i + 1] + dx * h
-            rx[i] = pts[3 * i] + dy * h; ry[i] = pts[3 * i + 1] - dx * h
+            Stroke.TOOL_CALLI -> {
+                val raw = FloatArray(n)
+                for (i in 0 until n) {
+                    val a = max(0, i - 1); val b = min(n - 1, i + 1)
+                    val dx = pts[3 * b] - pts[3 * a]; val dy = pts[3 * b + 1] - pts[3 * a + 1]
+                    val l = hypot(dx, dy)
+                    // 45도로 든 납작한 펜촉: ╲ 방향은 굵고 ╱ 방향은 가늘다
+                    raw[i] = if (l < 1e-4f) 0.6f else abs(dx + dy) / l * 0.70711f
+                }
+                for (i in 0 until n) {
+                    var t = 0f; var c = 0
+                    for (k in max(0, i - 2)..min(n - 1, i + 2)) { t += raw[k]; c++ }
+                    out[i] = w * (0.18f + 0.82f * t / c)
+                }
+            }
+            Stroke.TOOL_PEN -> for (i in 0 until n) out[i] = penWidth(w, pts[3 * i + 2])
+            else -> out.fill(w)
         }
-        path.moveTo(lx[0], ly[0])
-        for (i in 1 until n) path.lineTo(lx[i], ly[i])
-        for (i in n - 1 downTo 0) path.lineTo(rx[i], ry[i])
-        path.close()
-        // 둥근 끝과 꺾이는 곳의 틈을 메운다
-        path.addCircle(pts[0], pts[1], penWidth(w, pts[2]) / 2, Path.Direction.CW)
-        path.addCircle(pts[3 * n - 3], pts[3 * n - 2], penWidth(w, pts[3 * n - 1]) / 2, Path.Direction.CW)
+        return out
+    }
+
+    /**
+     * 굵기가 변하는 선의 윤곽. 토막마다 네모를 만들고 모두 같은 방향으로 돌린다.
+     * (1050까지는 양옆 가장자리를 한 바퀴 이은 모양에 둥근 끝을 더했는데, 도는 방향이 서로 반대라
+     *  겹친 자리가 지워져 획의 양 끝에 하얀 반달이 생겼다)
+     */
+    fun outline(pts0: FloatArray, w0: FloatArray): Path {
+        val path = Path()
+        // 너무 촘촘한 점은 솎는다(그리는 속도)
+        val keep = IntArray(w0.size)
+        var n = 0
+        for (i in w0.indices) {
+            if (n > 0 && i < w0.size - 1) {
+                val k = keep[n - 1]
+                if (hypot(pts0[3 * i] - pts0[3 * k], pts0[3 * i + 1] - pts0[3 * k + 1]) < max(0.35f, 0.12f * w0[i])) continue
+            }
+            keep[n++] = i
+        }
+        if (n == 0) return path
+        fun x(i: Int) = pts0[3 * keep[i]]
+        fun y(i: Int) = pts0[3 * keep[i] + 1]
+        fun h(i: Int) = w0[keep[i]] / 2
+        path.addCircle(x(0), y(0), h(0), Path.Direction.CW)
+        if (n == 1) return path
+        val m = n - 1
+        val ux = FloatArray(m); val uy = FloatArray(m)     // 토막의 방향
+        for (i in 0 until m) {
+            val dx = x(i + 1) - x(i); val dy = y(i + 1) - y(i); val l = hypot(dx, dy)
+            if (l < 1e-4f) { ux[i] = if (i > 0) ux[i - 1] else 1f; uy[i] = if (i > 0) uy[i - 1] else 0f }
+            else { ux[i] = dx / l; uy[i] = dy / l }
+        }
+        for (i in 0 until m) {
+            // 완만하게 도는 곳은 이웃 토막과 모서리를 함께 쓰고, 꺾이는 곳은 동그라미로 잇는다
+            var ax = ux[i]; var ay = uy[i]; var bx = ax; var by = ay
+            if (i > 0 && ux[i] * ux[i - 1] + uy[i] * uy[i - 1] > 0.9f) { ax += ux[i - 1]; ay += uy[i - 1]; val l = hypot(ax, ay); ax /= l; ay /= l }
+            if (i < m - 1) {
+                if (ux[i] * ux[i + 1] + uy[i] * uy[i + 1] > 0.9f) { bx += ux[i + 1]; by += uy[i + 1]; val l = hypot(bx, by); bx /= l; by /= l }
+                else path.addCircle(x(i + 1), y(i + 1), h(i + 1), Path.Direction.CW)
+            }
+            val ha = h(i); val hb = h(i + 1)
+            quad(path, x(i) + ay * ha, y(i) - ax * ha, x(i + 1) + by * hb, y(i + 1) - bx * hb,
+                x(i + 1) - by * hb, y(i + 1) + bx * hb, x(i) - ay * ha, y(i) + ax * ha)
+        }
+        path.addCircle(x(m), y(m), h(m), Path.Direction.CW)
         return path
+    }
+
+    /** 네모 하나를 늘 시계 방향(화면에서)으로 더한다 */
+    private fun quad(p: Path, x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+        val area = x0 * y1 - x1 * y0 + x1 * y2 - x2 * y1 + x2 * y3 - x3 * y2 + x3 * y0 - x0 * y3
+        p.moveTo(x0, y0)
+        if (area >= 0) { p.lineTo(x1, y1); p.lineTo(x2, y2); p.lineTo(x3, y3) }
+        else { p.lineTo(x3, y3); p.lineTo(x2, y2); p.lineTo(x1, y1) }
+        p.close()
     }
 
     private val fill by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
     private val line by lazy {
         Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     }
+    /** 연필: 종이 결처럼 알갱이마다 진하기가 다른 무늬 */
+    private val grain by lazy {
+        val r = java.util.Random(5)
+        val px = IntArray(96 * 96) { (90 + r.nextInt(150)) shl 24 }
+        val b = android.graphics.Bitmap.createBitmap(px, 96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
+        }
+    }
+    private var grainColor = 0
 
     /** 캔버스는 이미 쪽 좌표로 맞춰져 있어야 한다. */
+    @Synchronized   // 붓(Paint)을 화면과 미리보기 일꾼이 같이 쓴다
     fun draw(c: Canvas, s: Stroke, highlight: Boolean = false) {
-        if (s.tool == Stroke.TOOL_HL) {
+        if (uniform(s.tool)) {
             line.color = s.color
             line.alpha = (s.alpha * 255).toInt().coerceIn(0, 255)
             line.strokeWidth = s.width
+            // 점선: 굵기의 2.2배를 긋고 2.4배를 비운다(둥근 끝이 앞뒤로 반씩 나온다)
+            line.pathEffect = if (s.tool == Stroke.TOOL_DASH) android.graphics.DashPathEffect(floatArrayOf(s.width * 2.2f, s.width * 2.4f), 0f) else null
             c.drawPath(s.path, line)  // (곱하기 혼합은 하드웨어 가속 화면에서 어둡게 나와 쓰지 않는다)
             line.alpha = 255
+            line.pathEffect = null
+        } else if (s.tool == Stroke.TOOL_PENCIL) {
+            if (grain.colorFilter == null || grainColor != s.color) {
+                grainColor = s.color
+                grain.colorFilter = android.graphics.PorterDuffColorFilter(s.color or 0xFF000000.toInt(), android.graphics.PorterDuff.Mode.SRC_IN)
+            }
+            c.drawPath(s.path, grain)
         } else {
             fill.color = s.color
             c.drawPath(s.path, fill)
@@ -167,7 +270,7 @@ object Ink {
     fun hits(s: Stroke, x: Float, y: Float, r: Float): Boolean {
         if (!s.bounds.let { x >= it.left - r && x <= it.right + r && y >= it.top - r && y <= it.bottom + r }) return false
         val n = s.n
-        val half = if (s.tool == Stroke.TOOL_HL) s.width / 2 else s.width / 2
+        val half = s.width / 2
         if (n == 1) return hypot(s.pts[0] - x, s.pts[1] - y) <= r + half
         for (i in 1 until n) {
             if (segDist(x, y, s.pts[3 * i - 3], s.pts[3 * i - 2], s.pts[3 * i], s.pts[3 * i + 1]) <= r + half) return true
@@ -198,16 +301,65 @@ object Ink {
         return c
     }
 
-    /** 올가미 안에 점의 절반 이상이 들어간 획 */
+    /**
+     * 올가미로 고른 획: 길이의 1/5만 안에 들어와도 고른다(1050까지는 절반).
+     * 그런 획이 없으면 조금이라도 걸친 획을 고른다.
+     */
     fun lassoSelect(strokes: List<Stroke>, poly: FloatArray): Set<Int> {
         if (poly.size < 6) return emptySet()
         val out = mutableSetOf<Int>()
-        for ((k, s) in strokes.withIndex()) {
-            var inn = 0
-            for (i in 0 until s.n) if (inside(poly, s.pts[3 * i], s.pts[3 * i + 1])) inn++
-            if (inn * 2 >= s.n && inn > 0) out.add(k)
+        val touch = mutableSetOf<Int>()
+        for ((k, s0) in strokes.withIndex()) {
+            val f = insideShare(s0, poly)
+            if (f >= 0.2f) out.add(k) else if (f > 0f) touch.add(k)
+        }
+        return if (out.isEmpty()) touch else out
+    }
+
+    /** 획의 길이 가운데 poly 안에 든 몫(0~1) */
+    fun insideShare(s: Stroke, poly: FloatArray): Float {
+        val q = densify(s.pts, max(3f, s.width))
+        val n = q.size / 3
+        var inn = 0
+        for (i in 0 until n) if (inside(poly, q[3 * i], q[3 * i + 1])) inn++
+        return if (n == 0) 0f else inn.toFloat() / n
+    }
+
+    /** 점 사이가 step보다 멀면 사이를 채운다(곧은 선은 점이 둘뿐이라 가운데를 고르거나 지울 수 없었다) */
+    fun densify(pts: FloatArray, step: Float): FloatArray {
+        val n = pts.size / 3
+        var total = min(n, 1)
+        val cnt = IntArray(n)
+        for (i in 1 until n) {
+            cnt[i] = max(1, kotlin.math.ceil(hypot(pts[3 * i] - pts[3 * i - 3], pts[3 * i + 1] - pts[3 * i - 2]) / step).toInt()).coerceAtMost(2000)
+            total += cnt[i]
+        }
+        if (total == n) return pts
+        val out = FloatArray(3 * total)
+        for (k in 0 until 3) out[k] = pts[k]
+        var o = 1
+        for (i in 1 until n) for (j in 1..cnt[i]) {
+            val t = j.toFloat() / cnt[i]
+            for (k in 0 until 3) out[3 * o + k] = pts[3 * i - 3 + k] + t * (pts[3 * i + k] - pts[3 * i - 3 + k])
+            o++
         }
         return out
+    }
+
+    /** 획에서 gone(x, y)인 자리를 빼고 남은 조각들. 빠진 곳이 없으면 null */
+    fun cut(s: Stroke, step: Float, gone: (Float, Float) -> Boolean): List<Stroke>? {
+        val q = densify(s.pts, step)
+        val n = q.size / 3
+        val out = mutableListOf<Stroke>()
+        var start = -1
+        var any = false
+        fun flush(end: Int) {
+            if (start >= 0 && end - start >= 2) out += Stroke(s.tool, s.color, s.width, q.copyOfRange(3 * start, 3 * end), s.alpha)
+            start = -1
+        }
+        for (i in 0 until n) if (gone(q[3 * i], q[3 * i + 1])) { any = true; flush(i) } else if (start < 0) start = i
+        flush(n)
+        return if (any) out else null
     }
 
     // ───────────── 도형 보정 ─────────────

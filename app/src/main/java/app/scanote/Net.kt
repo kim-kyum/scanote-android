@@ -10,7 +10,8 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * 화면 바탕의 그물: 물결치는 종이 한 장을 비스듬히 내려다본 것처럼 얇은 선과 점을 잇는다(가까울수록 굵고 진하게).
+ * 화면 바탕의 그물: 물결치는 얇은 천을 바로 위에서 본 것처럼 선과 점을 잇는다(솟은 곳이 조금 굵고 진하다).
+ * 1051부터 화면 전체에 고르게 깔린다(전에는 비스듬히 내려다봐서 위는 비고 아래만 빽빽하고 진했다).
  * 글자가 있는 자리([quiet]에 넣은 것들의 위아래 띠)에서는 옅어진다. 움직이지 않으므로 한 번 그려 두고 겹친다.
  */
 class NetView(ctx: Context, private val seed: Int) : View(ctx) {
@@ -31,24 +32,28 @@ class NetView(ctx: Context, private val seed: Int) : View(ctx) {
         if (w <= 0 || h <= 0) return
         val den = resources.displayMetrics.density
         val wd = w / den; val hd = h / den
-        val nx = (wd / 40f).toInt().coerceIn(6, 30); val ny = (hd / 58f).toInt().coerceIn(5, 18)
+        // 한 칸 50dp 안팎의 고른 격자를 흔들고, 물결의 기울기만큼 밀어 입체로 보이게 한다. 화면 밖까지 한 칸 넘치게
+        val nx = (wd / 50f).toInt().coerceIn(6, 34) + 2; val ny = (hd / 50f).toInt().coerceIn(6, 34) + 2
         val n = (nx + 1) * (ny + 1)
         val rnd = java.util.Random(seed.toLong())
-        fun jit() = (rnd.nextFloat() - 0.5f) * 0.66f
+        fun jit() = (rnd.nextFloat() - 0.5f) * 0.62f
         px = FloatArray(n); py = FloatArray(n); pz = FloatArray(n)
-        val sa = sin(0.907f); val ca = cos(0.907f)     // 52도 내려다봄
-        val amp = 58f; val far = 900f
+        val cx = wd / (nx - 2); val cy = hd / (ny - 2)
+        // 물결 셋의 합: 마루가 비스듬히 여러 번 지나가 위아래·좌우 어디나 진하기가 비슷하다
+        val wave = arrayOf(floatArrayOf(.0135f, .0105f, seed * 1.3f, 1f), floatArrayOf(-.0092f, .0158f, seed * .7f, .8f),
+            floatArrayOf(.0215f, -.0068f, seed * 2.1f, .55f))
         for (i in 0..nx) for (j in 0..ny) {
-            val gx = i + jit(); val gy = j + jit()
-            val u = gx * 9f / nx; val v = gy * 13f / ny
-            val hgt = amp * (sin(u * .75f + v * .42f + seed) + .7f * sin(v * .8f - u * .35f)) + (rnd.nextFloat() - 0.5f) * 26f
-            val x = (gx / nx - .5f) * wd * 1.75f; val y = gy / ny * hd * 1.7f
-            val z = y * ca + hgt * sa; val k = far / (far + z)
+            val x = (i - 1 + jit()) * cx; val y = (j - 1 + jit()) * cy
+            var z = 0f; var gx = 0f; var gy = 0f
+            for ((a, b, f, w0) in wave) {
+                val t = a * x + b * y + f
+                z += w0 * sin(t); gx += w0 * cos(t) * a; gy += w0 * cos(t) * b
+            }
             val a = i * (ny + 1) + j
-            px[a] = (wd / 2 + x * k) * den; py[a] = (hd - (y * sa - hgt * ca) * k) * den; pz[a] = -z + hgt * 1.2f
+            px[a] = (x + gx * 620f) * den; py[a] = (y + gy * 620f) * den; pz[a] = z
         }
         val lo = pz.min(); val hi = pz.max()
-        for (a in pz.indices) pz[a] = (pz[a] - lo) / (hi - lo + 1e-6f)      // 1 = 가까움
+        for (a in pz.indices) pz[a] = (pz[a] - lo) / (hi - lo + 1e-6f)      // 1 = 솟은 곳
         val s = ArrayList<Int>(); val t = ArrayList<Int>()
         fun edge(a: Int, b: Int) { s += a; t += b }
         for (i in 0..nx) for (j in 0..ny) {
@@ -74,19 +79,19 @@ class NetView(ctx: Context, private val seed: Int) : View(ctx) {
             }
             return v
         }
-        val max = if (Ui.NIGHT) 0.34f else 0.26f
+        val max = if (Ui.NIGHT) 0.22f else 0.15f
         line.color = Ui.ON; dot.color = Ui.ON
         for (k in ea.indices) {
             val a = ea[k]; val b = eb[k]; val m = (pz[a] + pz[b]) / 2
-            val al = (0.03f + (max - 0.03f) * m) * fade((py[a] + py[b]) / 2)
+            val al = (0.05f + (max - 0.05f) * m) * fade((py[a] + py[b]) / 2)
             if (al < 0.012f) continue
-            line.alpha = (al * 255).toInt(); line.strokeWidth = (0.35f + 0.45f * m) * den
+            line.alpha = (al * 255).toInt(); line.strokeWidth = (0.45f + 0.3f * m) * den
             c.drawLine(px[a], py[a], px[b], py[b], line)
         }
         for (a in px.indices) {
-            val al = (0.04f + (max * 1.35f - 0.04f) * pz[a]) * fade(py[a])
+            val al = (0.08f + (max * 1.5f - 0.08f) * pz[a]) * fade(py[a])
             if (al < 0.02f) continue
-            val r = (0.7f + 1.5f * pz[a]) * den
+            val r = (0.9f + 1.0f * pz[a]) * den
             if (Ui.NIGHT && a % 3 == 0) {     // 어두울 때는 점 몇 개가 은은하게 번진다
                 dot.alpha = (al * 26).toInt(); c.drawCircle(px[a], py[a], r * 4.5f, dot)
                 dot.alpha = (al * 46).toInt(); c.drawCircle(px[a], py[a], r * 2.6f, dot)

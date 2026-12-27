@@ -270,3 +270,8 @@ zip:https://rubjo.github.io/victor-mono/VictorMonoAll.zip!TTF/VictorMono-Italic.
 ofl/comicneue/ComicNeue-Regular.ttf | =
 ofl/comicneue/ComicNeue-Bold.ttf | =
 ofl/comicneue/ComicNeue-Italic.ttf | =
+# 1051: Windows에 들어 있던 한양 바탕·궁서·굴림·돋움(2024년 OFL로 공개). 함초롬바탕·함초롬돋움은 ci/make_hcr_fonts.py로 PC에서 넣는다
+gh:googlefonts/batang/main/fonts/ttf/unhinted/batang-Regular.ttf |  |  | ks
+gh:googlefonts/batang/main/fonts/ttf/unhinted/gungsuh-Regular.ttf |  |  | ks
+gh:googlefonts/gulim/main/fonts/ttf/unhinted/gulim-Regular.ttf |  |  | ks
+gh:googlefonts/gulim/main/fonts/ttf/unhinted/dotum-Regular.ttf |  |  | ks

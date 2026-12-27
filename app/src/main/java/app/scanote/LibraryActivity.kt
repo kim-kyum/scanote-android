@@ -37,6 +37,7 @@ class LibraryActivity : Activity(), Engine.Listener {
     private lateinit var updBtn: android.widget.Button
     private val adapter = DocAdapter()
     private val thumbs = HashMap<String, Bitmap?>()
+    private val thumbInk = HashMap<String, Long>()
     private val thumbPool = Executors.newSingleThreadExecutor()
     private var byName = false
 
@@ -433,13 +434,18 @@ class LibraryActivity : Activity(), Engine.Listener {
             setOnClickListener { if (selected.isNotEmpty()) toggle(d) else openDoc(d.id) }
             setOnLongClickListener { toggle(d); true }
             tag = d.id
-            if (thumbs.containsKey(d.id)) { paper.bmp = thumbs[d.id]; return }
+            val first = d.pages.firstOrNull()
+            // 첫 쪽에 필기를 더하거나 지웠으면 그림을 다시 만든다
+            val inkAt = first?.ink(d)?.lastModified() ?: 0L
+            if (thumbs.containsKey(d.id) && thumbInk[d.id] == inkAt) { paper.bmp = thumbs[d.id]; return }
             paper.bmp = null
-            val first = d.pages.firstOrNull() ?: return
+            if (first == null) return
+            thumbInk[d.id] = inkAt
             thumbs[d.id] = null
             thumbPool.execute {
                 val f = listOf(first.preview(d), first.src(d)).firstOrNull { it.exists() }
-                val b = f?.let { decodeSmall(it, 320) }
+                val small = f?.let { decodeSmall(it, 320) }
+                val b = if (f == first.src(d)) small else Ink.onto(small, first.ink(d), first.widthPx, first.heightPx)
                 runOnUiThread {
                     thumbs[d.id] = b
                     if (tag == d.id) paper.bmp = b

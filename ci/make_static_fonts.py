@@ -112,6 +112,8 @@ LICENSE_FILES = {
     "url:https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound": ["local:ci/licenses/naver-OFL.txt"],
     "url:https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareNeo": ["local:ci/licenses/naver-OFL.txt"],
     "url:https://hangeul.pstatic.net/hangeul_static/webfont/NanumHuman": ["local:ci/licenses/naver-OFL.txt"],
+    "gh:googlefonts/batang/main": ["gh:googlefonts/batang/main/OFL.txt"],
+    "gh:googlefonts/gulim/main": ["gh:googlefonts/gulim/main/OFL.txt"],
     "gh:wanteddev/wanted-sans/main": ["gh:wanteddev/wanted-sans/main/OFL.txt"],
     # 1027: 많이 쓰는 한글 글꼴·코딩 글꼴(모두 원본 그대로)
     "zip:" + NANUM_BARUN_GOTHIC: ["local:ci/licenses/naver-OFL.txt"],

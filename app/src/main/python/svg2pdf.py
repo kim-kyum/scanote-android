@@ -752,9 +752,14 @@ class _Converter:
             w = float(st.get("w", 3.0))
             o.append("q 1 J 1 j")
             o.append("%s %s %s RG %s %s %s rg" % (tuple(_f(v) for v in col) * 2))
-            if st.get("t") == "hl":
-                g = self.gs(1.0, float(st.get("a", 0.35)), "Multiply")
-                o.append(f"/{g} gs {_f(w)} w")
+            tool = st.get("t") or "pen"
+            if tool in ("hl", "ball", "dash"):  # 늘 같은 굵기
+                if tool == "hl":
+                    g = self.gs(1.0, float(st.get("a", 0.35)), "Multiply")
+                    o.append(f"/{g} gs")
+                elif tool == "dash":
+                    o.append(f"[{_f(2.2 * w)} {_f(2.4 * w)}] 0 d")
+                o.append(f"{_f(w)} w")
                 o.append(f"{_f(pts[0])} {_f(pts[1])} m")
                 if n == 1:
                     o.append(f"{_f(pts[0] + 0.01)} {_f(pts[1])} l")
@@ -762,15 +767,22 @@ class _Converter:
                     o.append(f"{_f(pts[3 * i])} {_f(pts[3 * i + 1])} l")
                 o.append("S Q")
                 continue
+            ws = stroke_widths(tool, pts, w)
+            if tool in ("pencil", "brush", "calli"):
+                # 토막마다 그으면 옅은 연필은 겹친 끝이 진해지고, 붓은 굵기가 계단처럼 보인다 → 한 번에 채우는 윤곽으로
+                if tool == "pencil":
+                    o.append(f"/{self.gs(0.65, 0.65, None)} gs")
+                o.append(_ribbon_ops(pts, ws) + " f Q")
+                continue
             if n == 1:
-                r = pen_width(w, pts[2]) / 2
+                r = ws[0] / 2
                 o.append(_ellipse_ops(pts[0], pts[1], r, r) + " f Q")
                 continue
             last = None
             for i in range(1, n):
                 x0, y0, p0 = pts[3 * i - 3:3 * i]
                 x1, y1, p1 = pts[3 * i:3 * i + 3]
-                lw = pen_width(w, (p0 + p1) / 2)
+                lw = (ws[i - 1] + ws[i]) / 2
                 if last is None or abs(lw - last) > 0.05:
                     o.append(f"{_f(lw)} w")
                     last = lw
@@ -806,6 +818,57 @@ def pen_width(w, p):
     """펜 굵기: 필압 p(0~1)에 따라 기본 굵기 w의 30%~100%. 앱(Kotlin)의 InkView와 같은 식."""
     p = min(1.0, max(0.0, float(p)))
     return w * (0.3 + 0.7 * p)
+
+
+def stroke_widths(tool, pts, w):
+    """점마다의 굵기. 앱(Kotlin) Ink.widths와 같은 식."""
+    n = len(pts) // 3
+    P = [min(1.0, max(0.0, float(pts[3 * i + 2]))) for i in range(n)]
+    if tool == "pencil":
+        return [w * (0.65 + 0.35 * p) for p in P]
+    if tool == "brush":
+        if n == 1:
+            return [w * 0.6]
+        d = [0.0] * n
+        for i in range(1, n):
+            d[i] = d[i - 1] + math.hypot(pts[3 * i] - pts[3 * i - 3], pts[3 * i + 1] - pts[3 * i - 2])
+        ln = d[-1]
+        head, tail = min(1.5 * w, 0.3 * ln) + 1e-3, min(3.0 * w, 0.4 * ln) + 1e-3
+        return [w * (0.15 + 1.15 * P[i]) * min(1.0, 0.35 + 0.65 * d[i] / head) * min(1.0, 0.12 + 0.88 * (ln - d[i]) / tail)
+                for i in range(n)]
+    if tool == "calli":
+        raw = []
+        for i in range(n):
+            a, b = max(0, i - 1), min(n - 1, i + 1)
+            dx, dy = pts[3 * b] - pts[3 * a], pts[3 * b + 1] - pts[3 * a + 1]
+            ln = math.hypot(dx, dy)
+            raw.append(0.6 if ln < 1e-4 else abs(dx + dy) / ln * 0.70711)
+        out = []
+        for i in range(n):
+            q = raw[max(0, i - 2):i + 3]
+            out.append(w * (0.18 + 0.82 * sum(q) / len(q)))
+        return out
+    return [pen_width(w, p) for p in P]
+
+
+def _ribbon_ops(pts, ws):
+    """굵기가 변하는 선의 윤곽(토막 네모 + 이음 동그라미)을 모두 같은 방향으로 돌려 한 길로."""
+    n = len(ws)
+    out = []
+    for i in range(n):
+        x, y, r = pts[3 * i], pts[3 * i + 1], ws[i] / 2
+        m = 10
+        out.append(" ".join(f"{_f(x + r * math.cos(2 * math.pi * k / m))} {_f(y + r * math.sin(2 * math.pi * k / m))} {'l' if k else 'm'}"
+                            for k in range(m)) + " h")
+        if i:
+            x0, y0, r0 = pts[3 * i - 3], pts[3 * i - 2], ws[i - 1] / 2
+            ln = math.hypot(x - x0, y - y0)
+            if ln < 1e-4:
+                continue
+            nx, ny = -(y - y0) / ln, (x - x0) / ln
+            q = [(x0 - nx * r0, y0 - ny * r0), (x - nx * r, y - ny * r), (x + nx * r, y + ny * r), (x0 + nx * r0, y0 + ny * r0)]
+            out.append(" ".join(f"{_f(a)} {_f(b)} {'l' if k else 'm'}" for k, (a, b) in enumerate(q)) + " h")
+    return " ".join(out)
 
 
 def svg_to_pdf(svg_path, pdf_path, faces, title=None, ink=None):

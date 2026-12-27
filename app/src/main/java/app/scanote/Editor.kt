@@ -179,7 +179,10 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             // 한 칸 둘레까지(글자 가장자리의 흐린 픽셀도 함께 옮기도록)
             for (dy in -1..1) for (dx in -1..1) {
                 val qx = xx + dx - bx0; val qy = yy + dy - by0
-                if (qx in 0 until w && qy in 0 until h) px[qy * stride + qx] = 0xFF.toByte()
+                if (qx !in 0 until w || qy !in 0 until h) continue
+                // 둘레가 다른 요소(글자 등)의 자리면 건드리지 않는다: 글자 뒤의 작은 조각을 끌 때 글자까지 떠서 옮겨졌다(1051)
+                val o = m[(yy + dy) * idW + xx + dx].toInt() and 0xFFFF
+                if (o == 0 || o in want) px[qy * stride + qx] = 0xFF.toByte()
             }
         }
         bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(px))
@@ -922,24 +925,24 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             }.setNegativeButton("취소", null).show()
     }
 
-    private val colors = listOf(Color.BLACK, 0xFF495057.toInt(), 0xFF868E96.toInt(), 0xFF1A4FD6.toInt(), 0xFFD62828.toInt(),
-        0xFF2B8A3E.toInt(), 0xFF7048E8.toInt(), 0xFFE8590C.toInt(), Color.WHITE)
-
     private fun pickColor(anchor: View) {
         val s = sel ?: return
         val rep = if (isGroupSel()) members(s).firstOrNull { it.optString("kind") == "text" } ?: members(s).firstOrNull() ?: s else s
         val cur = try { Color.parseColor(rep.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK }
-        // 다섯 개씩 줄을 바꿔 좁은 화면에서도 잘리지 않게
-        val row = Ui.col(a)
+        // 펜과 같은 팔레트(+로 색을 만들 수 있다)
+        val row = android.widget.FrameLayout(a)
         var pw: android.widget.PopupWindow? = null
-        val cs = (listOf(cur) + colors).distinct()
-        for ((i, c) in cs.withIndex()) (if (i % 5 == 0) Ui.row(a).also { row.addView(it) } else row.getChildAt(row.childCount - 1) as LinearLayout).addView(Ui.swatch(a, c, c == cur) {
-            pw?.dismiss()
-            // 테두리째 고른 때도 글자 색만 바꾼다(상자 선 색은 상자를 따로 골라 바꾼다)
-            act("color", only = { m -> s.optString("kind") != "frame" || m.optString("kind") != "shape" }) {
-                it.put("color", String.format("#%06X", c and 0xFFFFFF))
-            }
-        })
+        fun build() {
+            row.removeAllViews()
+            row.addView(PenBox.palette(a, false, cur, { build(); pw?.let { if (it.isShowing) Ui.fitPopup(it, anchor) } }) { c ->
+                pw?.dismiss()
+                // 테두리째 고른 때도 글자 색만 바꾼다(상자 선 색은 상자를 따로 골라 바꾼다)
+                act("color", only = { m -> s.optString("kind") != "frame" || m.optString("kind") != "shape" }) {
+                    it.put("color", String.format("#%06X", c and 0xFFFFFF))
+                }
+            })
+        }
+        build()
         pw = Ui.popup(anchor, row)
     }
 

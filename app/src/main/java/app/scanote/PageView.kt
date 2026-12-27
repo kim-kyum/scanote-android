@@ -17,7 +17,6 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.GestureDetector
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
 import java.io.File
 import java.util.concurrent.Executors
@@ -28,7 +27,9 @@ import kotlin.math.min
 
 /**
  * 한 쪽을 보여 주고 그 위에 필기하는 화면.
- *  - 두 손가락: 확대·축소·이동, 한 손가락: 이동, 손가락 두 번 톡: 맞춤 ↔ 2배
+ *  - 두 손가락: 확대·축소·이동, 한 손가락: 이동(확대했을 때만), 손가락 두 번 톡: 맞춤 ↔ 2배
+ *    모두 조금 움직여서는 시작하지 않는다. 펜을 쓰는 중과 직후에는 한 손가락 이동을 막고 두 손가락도 크게 움직여야 한다.
+ *  - 고정(locked): 확대와 이동을 아예 막는다
  *  - 펜(스타일러스): 필기. 펜이 닿아 있는 동안 손(손바닥) 터치는 무시한다.
  *  - S펜 옆 버튼을 누른 채 쓰거나 펜 뒤쪽(지우개 끝)으로 문지르면 지우개
  *  - 펜을 그은 끝에서 잠깐 멈추면 반듯한 도형으로 바뀐다
@@ -197,6 +198,11 @@ class PageView(ctx: Context) : View(ctx) {
     var hlWidth = 28f
     var fingerDraws = false
     var inkEnabled = true
+    /** 펜 종류(Stroke.TOOL_PEN·BALL·PENCIL·BRUSH·CALLI·DASH) */
+    var penType = Stroke.TOOL_PEN
+    /** 화면 고정: 확대·축소·이동을 막는다(필기·고르기는 된다) */
+    var locked = false
+        set(v) { field = v; panOn = false; zoomOn = false }
 
     private var cur: FloatArray? = null
     private var curN = 0
@@ -206,6 +212,7 @@ class PageView(ctx: Context) : View(ctx) {
     private var eraseBefore: List<Stroke>? = null
     private var lasso: FloatArray? = null
     private var lassoN = 0
+    private var lassoErase = false     // 지금 그리는 올가미가 범위 지우개인가
     private var selection: Set<Int> = emptySet()
     private var moving = false
     private var moveFrom = FloatArray(2)
@@ -221,6 +228,7 @@ class PageView(ctx: Context) : View(ctx) {
         style = Paint.Style.STROKE; color = 0xFF3B82F6.toInt(); strokeWidth = 2f
         pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f, 8f), 0f)
     }
+    private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = 0xFF3B82F6.toInt(); strokeWidth = 2f
     }
@@ -411,7 +419,7 @@ class PageView(ctx: Context) : View(ctx) {
         // 고르기 막대 같은 것이 위에 나타나 화면 높이만 조금 바뀐 때는 확대 상태를 그대로 둔다
         // (전에는 늘 '맞춤'으로 돌아가서, 글자를 누를 때마다 쪽 전체 보기로 튀었다)
         val wasFit = ow == 0 || oh == 0 || !fitted ||
-            abs(scale() - min(ow / viewW, oh / viewH) * 0.98f) < 0.02f * scale()
+            abs(scale() - min((ow - Ui.dp(context, 24f)) / viewW, (oh - Ui.dp(context, 24f)) / viewH)) < 0.02f * scale()
         if (wasFit) { fit(); return }
         // 화면 가운데에 있던 쪽의 점이 계속 가운데에 오도록 옮긴다
         m.postTranslate((w - ow) / 2f, (h - oh) / 2f)
@@ -475,22 +483,14 @@ class PageView(ctx: Context) : View(ctx) {
         }
     }
 
-    private val scaleDet = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScale(d: ScaleGestureDetector): Boolean {
-            val s = scale()
-            val f = (s * d.scaleFactor).coerceIn(fitScale() * 0.5f, fitScale() * 12f) / s
-            m.postScale(f, f, d.focusX, d.focusY)
-            afterMove()
-            return true
-        }
-    })
-
     private fun fitScale() = if (width == 0) 1f else min(width / viewW, height / viewH)
 
     private val gestureDet = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDoubleTap(e: MotionEvent): Boolean {
             // 고르기 도구에서는 톡톡 눌러 고르는 일이 잦다: 두 번 톡으로 쪽 전체 보기로 바뀌지 않게(두 번 톡은 selectTouch가 직접 잡는다)
-            if (tool == TOOL_SELECT) return false
+            if (tool == TOOL_SELECT || locked) return false
+            // 필기 도구로 쓰는 동안에는 손바닥이 두 번 닿아도 확대되지 않게
+            if (inkTool() && System.currentTimeMillis() - lastStylus < 3000) return false
             if (scale() > fitScale() * 1.3f) fit() else {
                 m.postScale(2.2f, 2.2f, e.x, e.y); afterMove()
             }
@@ -501,6 +501,19 @@ class PageView(ctx: Context) : View(ctx) {
     private var panX = 0f
     private var panY = 0f
     private var panPointers = 0
+    // 손짓이 '정말 시작됐는지': 기준점(손가락 수가 바뀔 때마다 새로)에서 충분히 움직여야 켜진다
+    private var baseX = 0f
+    private var baseY = 0f
+    private var baseSpan = 0f
+    private var lastSpan = 0f
+    private var panOn = false
+    private var zoomOn = false
+    private var wasMulti = false      // 두 손가락을 쓴 뒤 한 손가락만 남은 것은 이동으로 보지 않는다
+    private var palm = false          // 넓게 닿은 것(손바닥)
+    private var ignoreSeq = false     // 펜을 쓰는 중에 닿은 손: 뗄 때까지 무시
+    private var stylusSeen = false    // 이 화면에서 펜을 쓴 적이 있다
+
+    private fun inkTool() = tool != TOOL_SELECT && mode != Mode.PHOTO
 
     // ───────────── 터치 ─────────────
 
@@ -525,9 +538,17 @@ class PageView(ctx: Context) : View(ctx) {
         val draws = inkEnabled && mode != Mode.PHOTO && (stylus || (fingerDraws && e.pointerCount == 1 && panPointers == 0))
         if (stylus) {
             lastStylus = System.currentTimeMillis()
+            stylusSeen = true
             stylusDown = e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL
-        } else if (stylusDown || System.currentTimeMillis() - lastStylus < 400) {
-            return true  // 펜을 쓰는 중의 손바닥
+            ignoreSeq = false
+        } else {
+            // 펜을 쓰는 중의 손바닥: 이때 닿은 손은 뗄 때까지 모두 무시한다
+            // (전에는 0.4초 뒤부터 다시 받아, 가만히 둔 손바닥이 쪽을 끌고 갔다). 두 손가락을 새로 대면 다시 받는다
+            val busy = stylusDown || System.currentTimeMillis() - lastStylus < 400
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) ignoreSeq = busy
+            else if (busy) ignoreSeq = true
+            else if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) ignoreSeq = false
+            if (ignoreSeq) { panPointers = 0; panOn = false; zoomOn = false; return true }
         }
         if (tool == TOOL_SELECT && mode != Mode.PHOTO) return selectTouch(e, stylus)
         if (draws && (cur != null || erasing || lasso != null || moving || e.actionMasked == MotionEvent.ACTION_DOWN)) {
@@ -640,41 +661,77 @@ class PageView(ctx: Context) : View(ctx) {
     }
 
     private fun gesture(e: MotionEvent): Boolean {
-        scaleDet.onTouchEvent(e)
         gestureDet.onTouchEvent(e)
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
-                val skip = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
-                var sx = 0f; var sy = 0f; var c = 0
-                for (i in 0 until e.pointerCount) if (i != skip) { sx += e.getX(i); sy += e.getY(i); c++ }
-                panX = sx / max(1, c); panY = sy / max(1, c); panPointers = c
-            }
-            MotionEvent.ACTION_MOVE -> {
-                var sx = 0f; var sy = 0f
-                for (i in 0 until e.pointerCount) { sx += e.getX(i); sy += e.getY(i) }
-                sx /= e.pointerCount; sy /= e.pointerCount
-                if (!scaleDet.isInProgress || e.pointerCount > 1) {
-                    m.postTranslate(sx - panX, sy - panY)
-                    clampPan()
-                    afterMove()
-                }
-                panX = sx; panY = sy
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> panPointers = 0
+        val act = e.actionMasked
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            panPointers = 0
+            // 맞춤 크기에 거의 맞게 놓았으면 딱 맞춘다
+            if (zoomOn || wasMulti && panOn) { val r = scale() / fitScale(); if (r in 0.9f..1.06f) fit() }
+            panOn = false; zoomOn = false
+            return true
         }
+        val skip = if (act == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+        var sx = 0f; var sy = 0f; var c = 0
+        for (i in 0 until e.pointerCount) if (i != skip) { sx += e.getX(i); sy += e.getY(i); c++ }
+        sx /= max(1, c); sy /= max(1, c)
+        var span = 0f
+        for (i in 0 until e.pointerCount) if (i != skip) span += hypot(e.getX(i) - sx, e.getY(i) - sy)
+        span = 2 * span / max(1, c)
+        if (act != MotionEvent.ACTION_MOVE) {
+            if (act == MotionEvent.ACTION_DOWN) { wasMulti = false; palm = e.touchMajor > Ui.dp(context, 42f) }
+            if (c > 1) wasMulti = true
+            baseX = sx; baseY = sy; baseSpan = span; panOn = false; zoomOn = false; panPointers = c
+            return true
+        }
+        if (locked) return true
+        val writing = inkTool() && System.currentTimeMillis() - lastStylus < 1500
+        var moved = false
+        if (c > 1) {
+            if (zoomOn) {
+                val s = scale()
+                val f = (s * span / max(1f, lastSpan)).coerceIn(fitScale() * 0.6f, fitScale() * 12f) / s
+                m.postScale(f, f, sx, sy)
+                lastSpan = span
+                moved = true
+            } else {
+                // 두 손가락 사이가 15% 넘게(쓰는 중이면 40%) 변해야 확대·축소가 시작된다
+                val r = span / max(1f, baseSpan)
+                if (max(r, 1 / max(r, 0.01f)) > (if (writing) 1.4f else 1.15f) && abs(span - baseSpan) > Ui.dp(context, if (writing) 60f else 26f)) {
+                    zoomOn = true; lastSpan = span
+                    if (!panOn) { panOn = true; panX = sx; panY = sy }
+                }
+            }
+            if (!panOn && hypot(sx - baseX, sy - baseY) > Ui.dp(context, if (writing) 44f else 14f)) { panOn = true; panX = sx; panY = sy }
+        } else if (!panOn && !wasMulti && !palm && !writing && !wholePageShown()) {
+            // 한 손가락: 쪽이 화면보다 클 때만. 펜을 쓰던 화면이면 더 크게 끌어야 움직인다
+            if (hypot(sx - baseX, sy - baseY) > Ui.dp(context, if (inkTool() && stylusSeen) 32f else 14f)) { panOn = true; panX = sx; panY = sy }
+        }
+        if (panOn) {
+            m.postTranslate(sx - panX, sy - panY)
+            panX = sx; panY = sy
+            moved = true
+        }
+        if (moved) { clampPan(); afterMove() }
         return true
     }
 
+    /** 쪽 전체가 화면에 다 보이는가(그러면 한 손가락으로 옮길 일이 없다) */
+    private fun wholePageShown(): Boolean {
+        val r = RectF(0f, 0f, viewW, viewH)
+        m.mapRect(r)
+        return r.width() <= width + 1 && r.height() <= height + 1
+    }
+
+    /** 쪽이 화면 밖으로 밀려나지 않게: 화면보다 작은 쪽은 가운데, 큰 쪽은 가장자리가 화면의 12%까지만 들어온다 */
     private fun clampPan() {
         val r = RectF(0f, 0f, viewW, viewH)
         m.mapRect(r)
-        var dx = 0f; var dy = 0f
-        val mx = width * 0.5f; val my = height * 0.5f
-        if (r.right < mx) dx = mx - r.right
-        if (r.left > width - mx) dx = width - mx - r.left
-        if (r.bottom < my) dy = my - r.bottom
-        if (r.top > height - my) dy = height - my - r.top
-        m.postTranslate(dx, dy)
+        fun d(lo: Float, hi: Float, size: Float): Float {
+            if (hi - lo <= size) return (size - (lo + hi)) / 2
+            val k = size * 0.12f
+            return if (lo > k) k - lo else if (hi < size - k) size - k - hi else 0f
+        }
+        m.postTranslate(d(r.left, r.right, width.toFloat()), d(r.top, r.bottom, height.toFloat()))
     }
 
     private fun toPage(x: Float, y: Float): FloatArray {
@@ -695,7 +752,11 @@ class PageView(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 when (effTool) {
-                    TOOL_ERASER -> {
+                    TOOL_ERASER -> if (areaErase && !(stylus && tool != TOOL_ERASER)) {
+                        lassoErase = true
+                        lasso = FloatArray(512); lassoN = 0
+                        addLasso(toPage(e.x, e.y))
+                    } else {
                         erasing = true
                         eraseBefore = strokes.toList()
                         eraseAt(e.x, e.y)
@@ -707,6 +768,7 @@ class PageView(ctx: Context) : View(ctx) {
                             moving = true; moveFrom = p; moveD = floatArrayOf(0f, 0f)
                         } else {
                             clearSelection()
+                            lassoErase = false
                             lasso = FloatArray(512); lassoN = 0
                             addLasso(p)
                         }
@@ -768,8 +830,11 @@ class PageView(ctx: Context) : View(ctx) {
                     lasso != null -> {
                         val poly = lasso!!.copyOf(lassoN * 2)
                         lasso = null
-                        selection = Ink.lassoSelect(strokes, poly)
-                        callback?.onSelectionChanged(selection.size)
+                        if (lassoErase) eraseArea(poly)
+                        else {
+                            selection = if (smallLasso(poly)) tapSelect(poly) else Ink.lassoSelect(strokes, poly)
+                            callback?.onSelectionChanged(selection.size)
+                        }
                     }
                     cur != null -> commitStroke()
                 }
@@ -804,7 +869,7 @@ class PageView(ctx: Context) : View(ctx) {
         val a = cur ?: return null
         if (curN == 0) return null
         return if (curTool == TOOL_HL) Stroke(Stroke.TOOL_HL, hlColor, hlWidth, a.copyOf(curN * 3), 0.4f)
-        else Stroke(Stroke.TOOL_PEN, penColor, penWidth, a.copyOf(curN * 3))
+        else Stroke(penType, penColor, penWidth, a.copyOf(curN * 3))
     }
 
     private fun trySnap() {
@@ -832,6 +897,40 @@ class PageView(ctx: Context) : View(ctx) {
             erasing = false; eraseBefore = null
         }
         lasso = null; moving = false
+        invalidate()
+    }
+
+    /** 올가미를 그리지 않고 톡 눌렀나 */
+    private fun smallLasso(poly: FloatArray): Boolean {
+        val r = RectF(poly[0], poly[1], poly[0], poly[1])
+        for (i in 0 until poly.size / 2) r.union(poly[2 * i], poly[2 * i + 1])
+        return max(r.width(), r.height()) * scale() < Ui.dp(context, 10f)
+    }
+
+    /** 톡 누른 자리에서 가장 가까운(12dp 안) 획 하나를 고른다 */
+    private fun tapSelect(poly: FloatArray): Set<Int> {
+        val r = Ui.dp(context, 12f) / scale()
+        for (q in listOf(r / 3, r)) for (i in strokes.indices.reversed()) if (Ink.hits(strokes[i], poly[0], poly[1], q)) return setOf(i)
+        return emptySet()
+    }
+
+    /** 범위 지우개: 둘러싼 안쪽의 필기를 지운다(걸친 획은 안쪽만 잘라 낸다. 거의 다 들어왔으면 통째로) */
+    private fun eraseArea(poly: FloatArray) {
+        if (poly.size < 6 || smallLasso(poly)) return
+        val b = RectF(poly[0], poly[1], poly[0], poly[1])
+        for (i in 0 until poly.size / 2) b.union(poly[2 * i], poly[2 * i + 1])
+        val next = mutableListOf<Stroke>()
+        var changed = false
+        for (s in strokes) {
+            if (!RectF.intersects(b, s.bounds)) { next += s; continue }
+            if (Ink.insideShare(s, poly) >= 0.9f) { changed = true; continue }
+            val parts = Ink.cut(s, max(1.5f, s.width / 2)) { x, y -> Ink.inside(poly, x, y) }
+            if (parts == null) next += s else { next += parts; changed = true }
+        }
+        if (!changed) return
+        val before = strokes.toList()
+        strokes = next
+        pushUndo(before)
         invalidate()
     }
 
@@ -1018,18 +1117,25 @@ class PageView(ctx: Context) : View(ctx) {
                 val p = Path()
                 p.moveTo(it[0], it[1])
                 for (k in 1 until lassoN) p.lineTo(it[2 * k], it[2 * k + 1])
-                lassoPaint.strokeWidth = 2f / scale()
+                // 점선 간격도 화면 크기에 맞춘다. 범위 지우개는 붉은 선 + 옅은 칠
+                val k = 1 / scale()
+                lassoPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(Ui.dp(context, 6f) * k, Ui.dp(context, 4f) * k), 0f)
+                lassoPaint.color = if (lassoErase) 0xFFC0392B.toInt() else 0xFF3B82F6.toInt()
+                lassoPaint.strokeWidth = Ui.dp(context, 1.5f) * k
+                lassoFill.color = if (lassoErase) 0x22C0392B else 0x183B82F6
+                c.drawPath(p, lassoFill)
                 c.drawPath(p, lassoPaint)
             }
         }
         selectionBounds()?.let {
             val r = RectF(it)
             if (moving) r.offset(moveD[0], moveD[1])
-            selPaint.strokeWidth = 2f / scale()
+            selPaint.strokeWidth = Ui.dp(context, 1.5f) / scale()
+            c.drawRect(r, markFill)
             c.drawRect(r, selPaint)
         }
         eraserAt?.let {
-            if (tool == TOOL_ERASER || erasing) {
+            if (erasing || tool == TOOL_ERASER && !areaErase) {
                 eraserPaint.strokeWidth = 1.5f / scale()
                 c.drawCircle(it[0], it[1], ERASER_PX / scale(), eraserPaint)
             }
@@ -1078,22 +1184,13 @@ class PageView(ctx: Context) : View(ctx) {
     /** true: 지우개가 닿은 부분만 지운다(획을 나눔). false: 닿은 획을 통째로 지운다 */
     var partialErase = false
 
+    /** true: 둘러싼 범위 안의 필기를 지운다(범위 지우개). 켜져 있으면 partialErase보다 먼저 */
+    var areaErase = false
+
     /** 획에서 (x, y) 반지름 r 안의 점을 빼고 남은 조각들 */
     private fun splitStroke(s: Stroke, x: Float, y: Float, r: Float): List<Stroke> {
-        val out = mutableListOf<Stroke>()
-        val n = s.n
-        var start = -1
         val rr = r + s.width / 2
-        fun flush(end: Int) {
-            if (start >= 0 && end > start) out += Stroke(s.tool, s.color, s.width, s.pts.copyOfRange(3 * start, 3 * end), s.alpha)
-            start = -1
-        }
-        for (i in 0 until n) {
-            val inside = hypot(s.pts[3 * i] - x, s.pts[3 * i + 1] - y) <= rr
-            if (inside) flush(i) else if (start < 0) start = i
-        }
-        flush(n)
-        return out
+        return Ink.cut(s, max(1f, rr / 3)) { px, py -> hypot(px - x, py - y) <= rr } ?: listOf(s)
     }
 
     fun copySelection(): Int {
