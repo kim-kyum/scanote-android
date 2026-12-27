@@ -10,6 +10,7 @@ cp models-src/mfd.onnx "$D"/ 2>/dev/null
 cp models-src/q/mfr_encoder.onnx models-src/q/mfr_decoder.onnx "$D"/ 2>/dev/null
 cp models-src/*.json "$D"/ 2>/dev/null
 cp models-src/ko_rec.onnx models-src/ko_rec_dict.txt "$D"/ 2>/dev/null   # 둘째 읽기(한국어 PP-OCRv5)
+cp ci/hand/hand.onnx "$D"/   # 손글씨 찾기(우리가 합성 시험지로 학습한 것, hand-train 가지)
 ls -la "$D"
 du -sh "$D"
 exit 0
