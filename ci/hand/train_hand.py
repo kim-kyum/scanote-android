@@ -530,6 +530,8 @@ def compose(P, A, r, n):
     im = p * (1 - k[..., None]) + np.minimum(ink, p) * k[..., None]
     im = cv2.resize(im, (n, n), interpolation=cv2.INTER_AREA if z < 1 else cv2.INTER_LINEAR)
     mk = cv2.resize(a, (n, n), interpolation=cv2.INTER_AREA if z < 1 else cv2.INTER_LINEAR) > 85
+    # 손글씨가 지나간 인쇄 글자는 인쇄로 친다: 지운 뒤에도 문제 글자가 읽혀야 한다
+    mk &= cv2.resize((p @ np.float32([.3, .59, .11]) < 140).astype(np.float32), (n, n), interpolation=cv2.INTER_AREA if z < 1 else cv2.INTER_LINEAR) < .5
     # 종이 색·그늘·흐림·잡음·대비·JPEG
     im = im * np.float32([r.uniform(.86, 1) for _ in range(3)] if r.random() < .4 else [1, 1, 1])
     if r.random() < .5:
