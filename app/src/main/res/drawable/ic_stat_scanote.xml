@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 상태 표시줄 알림 아이콘: 시계·배터리만큼 또렷하게 보이도록 투명한 곳 없이 굵은 획만, 24dp 칸을 거의 다 채운다.
+     (문서 스캐너 아이콘은 획이 2dp라 상태 표시줄 크기로 줄면 흐릿했다) 종이 위의 연필: 앱 로고와 같은 내용 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 속이 찬 종이: 글 두 줄과 연필 둘레를 비운다 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4.5,1.5 H16.5 A2.5,2.5 0 0 1 19,4 V8.2 L9.2,18 L8.2,22.5 H4.5 A2.5,2.5 0 0 1 2,20 V4 A2.5,2.5 0 0 1 4.5,1.5 Z M5.5,6 V8.2 H15.5 V6 Z M5.5,11 V13.2 H11.5 V11 Z" />
+    <!-- 연필 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11,18.8 L19.6,10.2 A1.6,1.6 0 0 1 21.9,10.2 L22.8,11.1 A1.6,1.6 0 0 1 22.8,13.4 L14.2,22 L10.2,22.8 Z" />
+</vector>

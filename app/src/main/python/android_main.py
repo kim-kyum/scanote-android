@@ -130,6 +130,14 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
             except Exception as e:
                 bridge.log(f"    ! 수식 인식을 준비하지 못함({type(e).__name__}: {e})")
         S.LINE_READER = None
+        S.HAND_RUNNER = None
+        try:
+            import hand
+            import math_ocr
+            if bridge is not None and hand.available(model_dir):
+                S.HAND_RUNNER = math_ocr.DeviceRunner(bridge, os.path.join(cache_dir, "ort_hand"))
+        except Exception:
+            pass
         try:   # 둘째 읽기(한국어 PP-OCRv5): 모델이 들어 있을 때만
             import math_ocr
             import ppocr
@@ -323,6 +331,23 @@ def find_outline_nv21(data, w, h):
         w, h = int(w), int(h)
         a = np.frombuffer(bytes(data), np.uint8)
         img = cv2.cvtColor(a[:w * h * 3 // 2].reshape(h * 3 // 2, w), cv2.COLOR_YUV2BGR_NV21)
+        sx = np.array([w, h], np.float64)
+
+        def fmt(p):
+            return ",".join(f"{v:.5f}" for v in (np.clip(np.asarray(p, np.float64) / sx, 0, 1)).ravel().tolist())
+        # 종이 색으로 먼저(제목 띠·옆 공책·스프링에 속지 않는다). 작게 잡혔으면 색 있는 종이 안의 흰 상자가 아닌지 예전 방법과 견준다
+        r = None
+        try:
+            import paper
+            r = paper.find(img, side=320, fine=0, n=OUTLINE_N)
+            if r is not None and r["area"] < 0.15:
+                q = S.find_page_quad(img, side=max(w, h), refine=False)
+                if q is not None and paper.outside_uniform(img, r["poly"], [np.linspace(q[i], q[(i + 1) % 4], 9) for i in range(4)]):
+                    r = None
+        except Exception:
+            r = None
+        if r is not None:
+            return fmt(r["quad"]) + "|" + fmt(np.concatenate(r["edges"]))
         q = S.find_page_quad(img, side=max(w, h), refine=False)
         if q is None:
             return ""
@@ -338,10 +363,6 @@ def find_outline_nv21(data, w, h):
         # 찾은 꼭짓점이 사각형에서 너무 멀면(엉뚱한 곳을 경계로 잡음) 사각형 그대로
         if np.max(np.linalg.norm(corners - q, axis=1)) > 0.12 * max(w, h):
             corners, edges = q, [np.linspace(q[i], q[(i + 1) % 4], OUTLINE_N + 1) for i in range(4)]
-        sx = np.array([w, h], np.float64)
-
-        def fmt(p):
-            return ",".join(f"{v:.5f}" for v in (np.clip(np.asarray(p, np.float64) / sx, 0, 1)).ravel().tolist())
         return fmt(corners) + "|" + fmt(np.concatenate(edges))
     except BaseException:
         return ""

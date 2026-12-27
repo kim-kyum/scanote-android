@@ -506,6 +506,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         BitmapFactory.decodeFile(f.absolutePath, o)
         var s = 1
         while (maxOf(o.outWidth, o.outHeight) / s > target * 2) s *= 2
-        return BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s })
+        // 찍은 사진은 돌리는 방향을 EXIF에만 적어 둔다(1052: 변환을 기다리는 동안 작은 그림이 90도 누워 보였다)
+        return BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s })?.let { PageView.rotateByExif(f, it) }
     }
 }

@@ -343,21 +343,6 @@ class PageView(ctx: Context) : View(ctx) {
         return BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s })
     }
 
-    private fun rotateByExif(f: File, b: Bitmap): Bitmap {
-        val deg = try {
-            when (ExifInterface(f.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-        } catch (e: Exception) { 0f }
-        if (deg == 0f) return b
-        val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(deg) }, true)
-        if (r !== b) b.recycle()
-        return r
-    }
-
     private var rendererFile: File? = null
     private var tileIndex = 0
 
@@ -1215,6 +1200,23 @@ class PageView(ctx: Context) : View(ctx) {
     }
 
     companion object {
+        /** 사진 파일에 적힌 방향(EXIF)대로 돌린 그림 */
+        fun rotateByExif(f: File, b: Bitmap): Bitmap {
+            if (!f.name.endsWith(".jpg", true) && !f.name.endsWith(".jpeg", true)) return b
+            val deg = try {
+                when (ExifInterface(f.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } catch (e: Exception) { 0f }
+            if (deg == 0f) return b
+            val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(deg) }, true)
+            if (r !== b) b.recycle()
+            return r
+        }
+
         /** 쪽·묶음을 넘어 붙일 수 있게 앱 안에서 하나 */
         var clipboard: List<Stroke> = emptyList()
         const val TOOL_PEN = 0
