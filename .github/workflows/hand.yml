@@ -57,12 +57,11 @@ jobs:
         run: |
           cd ci/hand
           set -o pipefail
-          # args.txt에 --init init.pt가 있으면 지난 결과(ci-hand 가지)에서 이어서 배운다
-          git fetch -q --depth 1 origin ci-hand && git show FETCH_HEAD:net.pt > init.pt
+          # args.txt에 --init init.pt가 있으면 지난 학습의 net.pt(이 가지의 ci/hand/init.pt)에서 이어서 배운다
           python train_hand.py --print-fonts ../../app/src/main/assets/fonts --hand-fonts ../../fonts-hand --real ../../real \
             --out ../../ci-out $(cat args.txt) 2>&1 | tee ../../ci-out/train.txt
       - name: Push results
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash ci/push_results.sh ci-hand ci-out
