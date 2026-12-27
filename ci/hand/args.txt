@@ -1,1 +1,1 @@
---minutes 125 --pool 640
+--minutes 130 --pool 800 --init init.pt --lr 0.0015

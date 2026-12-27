@@ -25,6 +25,12 @@ KO = ("다음 그림은 물체의 운동을 나타낸 것이다 이에 대한 �
 EN = ("the of and to in is that for it was on are as with his they be at one have this from which according passage following answer blank "
       "underlined best sentence author purpose because however students experiment energy light system change during between figure value").split()
 ZH = "的一是不了在人有我他这个们中来上大为和国地到以说时要就出会可也你对生能而子那得于着下自之年过发后作里用道行所然家种事成方多经么去法学如都同现当没动面起看定天分还进好小部其些主样理心她本前开但因只从想实"
+def _table(enc, r0, r1):
+    return "".join(bytes((a, b)).decode(enc, "ignore") for a in range(r0, r1) for b in range(0xA1, 0xFF))
+
+
+KO_ALL, ZH_ALL = _table("euc_kr", 0xB0, 0xC9), _table("gb2312", 0xB0, 0xD8)   # 한글 2350자, 한자 3755자: 낱말 몇 개만 배우면 처음 보는 인쇄 글자를 손글씨로 안다
+CELL = "①②③④⑤⑥⑦⑧⑨⑩㉠㉡㉢+-−×÷=<>≤≥∞→○●△□◎※▲"
 SYM = "0123456789+-=×÷()<>/.,xyabcnmkπθ√∫∑²³"
 
 
@@ -70,13 +76,13 @@ def words(r, path, n):
     kinds = [k for k, probe in (("ko", "가학편"), ("en", "aQz"), ("zh", "的学中")) if covers(path, probe)]
     if not kinds:
         return None
-    k = r.choice(kinds)
+    k = "ko" if "ko" in kinds and r.random() < .5 else r.choice(kinds)
     if k == "ko":
-        out = [r.choice(KO) if r.random() < .9 else "".join(r.choice("①②③④⑤ㄱㄴㄷ()0123456789") for _ in range(r.randint(1, 3))) for _ in range(n)]
+        out = [r.choice(KO) if r.random() < .4 else "".join(r.choice(KO_ALL) for _ in range(r.randint(1, 5))) + r.choice(("", "", "", ".", ",")) if r.random() < .85 else "".join(r.choice("①②③④⑤ㄱㄴㄷ()0123456789") for _ in range(r.randint(1, 3))) for _ in range(n)]
     elif k == "en":
-        out = [r.choice(EN) if r.random() < .85 else "".join(r.choice("0123456789ABCDE().") for _ in range(r.randint(1, 4))) for _ in range(n)]
+        out = [r.choice(EN) if r.random() < .5 else "".join(r.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(r.randint(1, 9))) if r.random() < .7 else "".join(r.choice("0123456789ABCDE().") for _ in range(r.randint(1, 4))) for _ in range(n)]
     else:
-        out = ["".join(r.choice(ZH) for _ in range(r.randint(2, 6))) for _ in range(n)]
+        out = ["".join(r.choice(ZH if r.random() < .2 else ZH_ALL) for _ in range(r.randint(2, 6))) for _ in range(n)]
     return ["".join(c for c in w if covers(path, c)) or "1" for w in out]
 
 
@@ -89,13 +95,81 @@ def curve_pts(r, x0, y0, x1, y1):
     return np.stack([x0 + (t + 1) / 2 * (x1 - x0), y1 - v * (y1 - y0)], 1)
 
 
+def by_lang(pf):
+    g = dict(ko=[], zh=[], en=[])
+    for p in pf:
+        g["ko" if covers(p, "가학편") else "zh" if covers(p, "的学中") else "en"].append(p)
+    return g
+
+
+def expr(r, n):
+    return "".join(r.choice("abcdfghkmnpqrstuvxyzABCFIPQRSTVαβγδθλμπρσφωΔΣ0123456789") + (r.choice("+-−=<>×·,") if r.random() < .5 else "") for _ in range(n))
+
+
+def math_line(d, r, xx, y, xmax, path, it, size, col):
+    """기울임 글자·첨자·lim·분수·큰 괄호가 섞인 수식 한 줄"""
+    ok = lambda p, t: "".join(c for c in t if covers(p, c)) or "x"
+    f, small = {}, max(7, int(size * r.uniform(.55, .75)))
+    put = lambda x, y_, t, q, a="lm", p=None: (d.text((x, y_), t, font=font(p or it, q), fill=col, anchor=a), d.textlength(t, font=font(p or it, q)))[1]
+    while xx < xmax - size * 3:
+        k = r.random()
+        if k < .3:
+            xx += put(xx, y, ok(it, expr(r, r.randint(1, 3))), size)
+            if r.random() < .6:      # 위·아래 첨자
+                xx += put(xx, y + size * r.choice((-.38, .32)), ok(it, expr(r, r.randint(1, 2))), small)
+        elif k < .42:                # lim, ∑ 밑에 작은 글
+            t, u = r.choice(("lim", "max", "log", "Σ")), ok(path, r.choice("xknhtab") + r.choice("→=") + r.choice("0123ab∞+-"))
+            w1 = put(xx, y, ok(path, t), size, p=path)
+            put(xx + w1 / 2, y + size * .85, u, small, "mm", path)
+            xx += w1 + size * .3
+        elif k < .7:                 # 분수
+            a, b = ok(it, expr(r, r.randint(1, 5))), ok(it, expr(r, r.randint(1, 5)))
+            q = r.choice((size, small))
+            w_ = max(d.textlength(a, font=font(it, q)), d.textlength(b, font=font(it, q))) + 4
+            put(xx + w_ / 2, y - q * .68, a, q, "mm"); put(xx + w_ / 2, y + q * .75, b, q, "mm")
+            d.line([xx, y, xx + w_, y], fill=col, width=1)
+            xx += w_ + size * .25
+        elif k < .8:
+            xx += put(xx, y, r.choice("()[]{}|"), int(size * r.uniform(1.4, 2.2)), p=path)
+        else:
+            xx += put(xx, y, ok(path, r.choice(CELL)), size, p=path) + size * .3
+
+
+def grain(im, r, box):
+    """자글자글한 그림: 스캔한 옛 삽화처럼 점으로 채운 도형·흙·구름, 거칠게 이진화된 선"""
+    x0, y0, w_, h_ = [int(v) for v in box]
+    if w_ < 20 or h_ < 20:
+        return
+    rs = np.random.RandomState(r.randint(0, 10 ** 6))
+    m = np.zeros((h_, w_), np.uint8)
+    for _ in range(r.randint(1, 4)):
+        n = r.randint(3, 8)
+        cv2.fillPoly(m, [np.int32([(r.random() * w_, r.random() * h_) for _ in range(n)])], 255) if r.random() < .6 else \
+            cv2.rectangle(m, (int(r.random() * w_ * .5), int(r.random() * h_ * .5)), (int(w_ * r.uniform(.5, 1)), int(h_ * r.uniform(.5, 1))), 255, -1)
+    nz = cv2.GaussianBlur(rs.randn(h_, w_).astype(np.float32), (0, 0), r.uniform(.5, 1.6))
+    v = np.where((m > 0) & (nz > np.quantile(nz, r.uniform(.3, .85))), r.randint(0, 130), 255).astype(np.uint8)
+    e = cv2.morphologyEx(m, cv2.MORPH_GRADIENT, np.ones((r.randint(2, 4),) * 2, np.uint8)) > 0
+    if r.random() < .7:
+        v[e] = r.randint(0, 60)
+    for _ in range(r.randint(0, 5)):     # 치수선·화살표
+        a, b = (int(r.random() * w_), int(r.random() * h_)), int(r.random() * w_)
+        cv2.arrowedLine(v, a, (b, a[1]) if r.random() < .6 else (a[0], int(r.random() * h_)), r.randint(0, 60), r.randint(1, 4), tipLength=.15)
+    base = np.asarray(im.crop((x0, y0, x0 + w_, y0 + h_))).copy()
+    im.paste(Image.fromarray(np.minimum(base, v[..., None])), (x0, y0))
+
+
 def printed(seed, pf):
     """(인쇄 쪽 그림, 답 쓰는 자리 [(가운데 x, 가운데 y, 글자 크기, 폭)])"""
     r = random.Random(seed)
     slots = []
     im = Image.new("RGB", (W, H), (255, 255, 255))
     d = ImageDraw.Draw(im)
-    body = [p for p in r.sample(pf, min(8, len(pf)))]
+    if "lang" not in _G:
+        _G["lang"] = by_lang(pf)
+        _G["ital"] = [p for p in pf if "italic" in os.path.basename(p).lower()] or pf
+    L, main_ = _G["lang"], r.choices(("ko", "en", "zh"), (6, 2, 2))[0]
+    body = [r.choice(L[main_] or pf) for _ in range(5)] + [r.choice(L["en"] or pf), r.choice(pf)]
+    it = r.choice(_G["ital"])
     cols = r.choice((1, 1, 2, 2, 3))
     m, gap = r.randint(20, 80), r.randint(16, 50)
     cw = (W - 2 * m - gap * (cols - 1)) / cols
@@ -104,7 +178,7 @@ def printed(seed, pf):
     for c in range(cols):
         x0, y = m + c * (cw + gap), r.randint(10, 90)
         while y < H - 40:
-            k = r.random()
+            k = r.random() if r.random() < .8 else r.uniform(.62, .9)      # 표·그림·수식을 더 자주
             col = (dark,) * 3 if r.random() < .85 else r.choice([(200, 30, 30), (20, 60, 170), (0, 120, 80), (110, 110, 110), (150, 60, 0)])
             path = r.choice(body)
             size = max(9, int(size0 * r.choice((1, 1, 1, 1, .85, 1.3, 1.8))))
@@ -145,7 +219,7 @@ def printed(seed, pf):
                     d.line([x0 + w_ * j / nc, y, x0 + w_ * j / nc, y + nr * rh], fill=col, width=lw)
                 for i in range(nr):
                     for j in range(nc):
-                        ws = words(r, path, 1)
+                        ws = words(r, path, 1) if r.random() < .6 else [r.choice([c for c in CELL if covers(path, c)] or ["1"])]
                         if ws and r.random() < .75 and d.textlength(ws[0], font=f) < w_ / nc - 4:
                             d.text((x0 + w_ * (j + .5) / nc, y + rh * (i + .5)), ws[0], font=f, fill=col, anchor="mm")
                         else:
@@ -160,17 +234,30 @@ def printed(seed, pf):
                     d.line([ox, y + h_, ox + w_, y + h_], fill=col, width=lw)
                     d.line([ox + w_ * r.choice((0, .5)), y, ox + w_ * r.choice((0, .5)), y + h_], fill=col, width=lw)
                     if r.random() < .5:
-                        st = r.randint(12, 30)
+                        st, g_, dash = r.randint(6, 30), (r.randint(60, 200),) * 3, r.choice((0, 0, 3, 5))
+                        seg = lambda a, b: [(t, min(t + dash, b)) for t in range(int(a), int(b), dash * 2)] if dash else [(a, b)]
                         for q in range(0, int(w_), st):
-                            d.line([ox + q, y, ox + q, y + h_], fill=(190,) * 3)
+                            for t0_, t1_ in seg(y, y + h_):
+                                d.line([ox + q, t0_, ox + q, t1_], fill=g_)
                         for q in range(0, int(h_), st):
-                            d.line([ox, y + q, ox + w_, y + q], fill=(190,) * 3)
+                            for t0_, t1_ in seg(ox, ox + w_):
+                                d.line([t0_, y + q, t1_, y + q], fill=g_)
+                    if r.random() < .4:      # 꺾은선 + 점
+                        n_ = r.randint(3, 8)
+                        q_ = [(ox + w_ * i / n_, y + h_ * r.random()) for i in range(n_ + 1)]
+                        d.line(q_, fill=col, width=lw)
+                        for a_, b_ in q_:
+                            d.ellipse([a_ - 3, b_ - 3, a_ + 3, b_ + 3], fill=col)
+                            if r.random() < .5:
+                                d.text((a_, b_ - size), str(r.randint(0, 99)), font=f, fill=col)
                     d.line([tuple(p) for p in curve_pts(r, ox, y, ox + w_, y + h_)], fill=col, width=lw, joint="curve")
                 elif g < .7:
                     pts = [(ox + r.random() * w_, y + r.random() * h_) for _ in range(r.randint(3, 6))]
                     d.polygon(pts, outline=col, fill=None if r.random() < .7 else tuple(r.randint(120, 240) for _ in range(3)), width=lw)
                     for p in pts:
                         d.text(p, r.choice("ABCDPQxy"), font=f, fill=col)
+                elif g < .76:
+                    grain(im, r, (ox, y, w_, h_))
                 elif g < .8:      # 삽화: 매끈한 닫힌 곡선을 겹친 그림(인쇄된 만화·기호)
                     cx, cy, R = ox + w_ / 2, y + h_ / 2, min(w_, h_) / 2
                     for q in range(r.randint(2, 7)):
@@ -187,6 +274,9 @@ def printed(seed, pf):
                     t = cv2.resize(n.astype(np.float32), (int(w_), int(h_)), interpolation=cv2.INTER_CUBIC).clip(0, 255).astype(np.uint8)
                     im.paste(Image.fromarray(t), (int(ox), int(y)))
                 y += h_ + 16
+            elif k < .9 and r.random() < .75:
+                math_line(d, r, x0, y + size * 1.5, x0 + cw * r.uniform(.3, 1), path, it, size, col)
+                y += size * 3.4
             elif k < .9:     # 수식 꼴
                 xx = x0
                 for _ in range(r.randint(2, 7)):
