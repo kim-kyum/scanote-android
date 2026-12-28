@@ -110,6 +110,12 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         o = _options(opts)
         rect = not bool(o.get("no_rectify"))  # 불러온 PDF 쪽: 이미 반듯하다
         S.CACHE_DIR = cache_dir
+        try:   # 사전은 용지를 펴는 동안 옆에서 미리 읽어 둔다
+            import threading
+            import korean_lm
+            threading.Thread(target=korean_lm.lexicon, daemon=True).start()
+        except Exception:
+            pass
         dbg = os.path.join(out_dir, "debug") if o.get("debug") else None
         if dbg:
             os.makedirs(dbg, exist_ok=True)
@@ -168,9 +174,20 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         except Exception:
             pass
         # 2단계: 재구성
+        prof = None
+        if os.path.exists(os.path.join(cache_dir, "profile.on")):   # 개발용: 어디서 시간이 드는지(adb로 이 파일을 만들었을 때만)
+            import cProfile
+            prof = cProfile.Profile()
+            prof.enable()
         stats = S.process(image_path, os.path.join(out_dir, "result.svg"),
                           font_dirs=[str(d) for d in font_dirs], max_side=2400, do_rectify=rect, prepared=prepared,
                           debug_dir=dbg)
+        if prof is not None:
+            import pstats
+            prof.disable()
+            with open(os.path.join(out_dir, "profile.txt"), "w", encoding="utf-8") as fp:
+                for key in ("tottime", "cumulative"):
+                    pstats.Stats(prof, stream=fp).strip_dirs().sort_stats(key).print_stats(60)
         stats["ocr_calls"] = ocr.n
         return json.dumps(dict(ok=True, stats=stats), ensure_ascii=False, default=str)
     except BaseException as e:  # process()는 입력이 잘못되면 SystemExit를 던진다

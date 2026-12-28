@@ -32,10 +32,12 @@ import base64
 import json
 import math
 import os
+import pickle
 import re
 import platform
 import sys
 import time
+import zlib
 from collections import defaultdict, OrderedDict
 from xml.sax.saxutils import escape, quoteattr
 
@@ -1330,15 +1332,18 @@ def straighten_lines(flat, u):
             if w < 0.05 * W or h > 0.12 * w + 3 * maxw:
                 continue
             m = (cc[y:y + h, x:x + w] == i) * th[y:y + h, x:x + w]
-            S, B = np.zeros_like(m), np.zeros(m.shape, np.int8)
-            S[:, 0] = m[:, 0]
-            for c in range(1, w):
-                p = S[:, c - 1]
-                q = np.stack([np.r_[-1e9, p[:-1]] - 6, p, np.r_[p[1:], -1e9] - 6])
-                a = q.argmax(0)
-                S[:, c] = q[a, np.arange(h)] + m[:, c]
-                B[:, c] = a - 1
-            r = int(S[:, -1].argmax())
+            p, mT, BT = m[:, 0].copy(), np.ascontiguousarray(m.T), np.zeros((w, h), np.int8)
+            up, dn = np.full(h, -1e9, m.dtype), np.full(h, -1e9, m.dtype)
+            for c in range(1, w):   # 칸마다 위·그대로·아래에서 온 것 가운데 가장 좋은 길(같으면 위 → 그대로 → 아래)
+                up[1:] = p[:-1] - 6
+                dn[:-1] = p[1:] - 6
+                b_ = np.maximum(up, p)
+                a = np.where(up >= p, -1, 0)
+                a[dn > b_] = 1
+                p = np.maximum(b_, dn) + mT[c]
+                BT[c] = a
+            B = BT.T
+            r = int(p.argmax())
             path = np.empty(w)
             for c in range(w - 1, -1, -1):
                 path[c] = r
@@ -1905,14 +1910,22 @@ def segment(flat, u):
     def neighbors(ry, rx, r=7):
         """(ry, rx) 픽셀마다 r x r 안에 있는 라벨 k와 그 라벨의 그 자리 평균색을 차례로 내준다."""
         for k in range(1, len(pal) + 1):
-            mk = (labels == k).astype(np.float32)
-            if not mk.any():
+            on_ = (labels == k).astype(np.uint8)
+            bx, by, bw, bh = cv2.boundingRect(on_)
+            if not bw:
                 continue
-            cnt = cv2.boxFilter(mk, -1, (r, r), normalize=False)[ry, rx]
-            idx = np.nonzero(cnt > 0.5)[0]
-            if len(idx):
-                col = cv2.boxFilter(local * mk[..., None], -1, (r, r), normalize=False)[ry[idx], rx[idx]]
-                yield k, idx, col / cnt[idx, None]
+            # 그 색이 있는 네모(와 둘레 r)만 본다: 색 면은 대개 쪽의 일부뿐인데 쪽 전체를 색마다 훑느라 오래 걸렸다(1054)
+            X0, Y0, X1, Y1 = max(0, bx - r), max(0, by - r), min(W, bx + bw + r), min(H, by + bh + r)
+            q = np.nonzero((ry >= Y0) & (ry < Y1) & (rx >= X0) & (rx < X1))[0]
+            if not len(q):
+                continue
+            mk = on_[Y0:Y1, X0:X1].astype(np.float32)
+            yy, xx = ry[q] - Y0, rx[q] - X0
+            cnt = cv2.boxFilter(mk, -1, (r, r), normalize=False, borderType=cv2.BORDER_CONSTANT)[yy, xx]
+            s = np.nonzero(cnt > 0.5)[0]
+            if len(s):
+                col = cv2.boxFilter(local[Y0:Y1, X0:X1] * mk[..., None], -1, (r, r), normalize=False, borderType=cv2.BORDER_CONSTANT)[yy[s], xx[s]]
+                yield k, q[s], col / cnt[s, None]
 
     # (c) 면 가장자리의 번짐: '이웃 면의 색과 종이색을 섞은 색'으로 설명되는 픽셀은 섞인 비율 50%를 기준으로 면/종이에 붙인다.
     #     그렇게 설명되지 않는 픽셀(노란 면 옆의 검은 외곽선 등)만 다음 단계의 '획' 후보로 남는다.
@@ -2211,13 +2224,111 @@ def label_components(labels, n_labels, min_area):
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. 글꼴 목록
 # ─────────────────────────────────────────────────────────────────────────────
+# 글꼴 파일에서 읽어 낸 것(어떤 글자가 들었나, 글자마다의 폭)은 파일이 그대로면 늘 같다. 변환할 때마다 글꼴 목록을 새로 만들면서
+# 이것까지 버려 쪽마다 5초쯤을 다시 읽는 데 썼다(1054) → 앱이 떠 있는 동안 (파일, 번호)마다 하나를 같이 쓴다
+_CMAPS, _ADVS = {}, {}
+
+
+class _GlyphTable:
+    """글꼴에 든 글자 번호들과 글자마다의 폭. fontTools는 글자 이름까지 만들어 글꼴마다 50ms쯤, 글자 폭을 크게 그려 재는 것은
+    글자마다 1ms쯤(기기) 걸린다 → 글꼴 파일의 표(cmap 형식 4·12, hmtx)만 바로 읽는다. 모르는 꼴이면 ValueError(→ 옛 방식으로)."""
+    __slots__ = ("code", "gid", "width", "upm")
+
+    def __init__(self, path, index):
+        import struct
+        with open(path, "rb") as fh:
+            head, base = fh.read(12), 0
+            if head[:4] == b"ttcf":
+                if index >= struct.unpack(">I", head[8:12])[0]:
+                    raise ValueError("글꼴 번호")
+                fh.seek(12 + 4 * index)
+                base = struct.unpack(">I", fh.read(4))[0]
+                fh.seek(base)
+                head = fh.read(12)
+            fh.seek(base + 12)
+            recs = fh.read(16 * struct.unpack(">H", head[4:6])[0])
+            at = {recs[k:k + 4]: struct.unpack(">II", recs[k + 8:k + 16]) for k in range(0, len(recs), 16)}
+
+            def table(tag):
+                if tag not in at:
+                    raise ValueError(tag)
+                fh.seek(at[tag][0])
+                return fh.read(at[tag][1])
+            t, hm = table(b"cmap"), table(b"hmtx")
+            self.upm = float(struct.unpack(">H", table(b"head")[18:20])[0])
+            nh = struct.unpack(">H", table(b"hhea")[34:36])[0]
+        self.width = np.frombuffer(hm, ">u2", 2 * nh)[::2].astype(np.uint16)
+        subs = {}
+        for k in range(struct.unpack(">H", t[2:4])[0]):
+            p, e, o = struct.unpack(">HHI", t[4 + 8 * k:12 + 8 * k])
+            subs.setdefault((p, e), o)
+        o = next((subs[k] for k in ((3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1), (0, 0)) if k in subs), None)   # fontTools와 같은 차례
+        fmt = struct.unpack(">H", t[o:o + 2])[0] if o is not None else -1
+        if fmt == 12:
+            n = struct.unpack(">I", t[o + 12:o + 16])[0]
+            start, end, g0 = np.frombuffer(t, ">u4", 3 * n, o + 16).reshape(-1, 3).astype(np.int64).T
+        elif fmt == 4:
+            n = struct.unpack(">H", t[o + 6:o + 8])[0] // 2
+            end = np.frombuffer(t, ">u2", n, o + 14).astype(np.int64)
+            start, delta, roff = (np.frombuffer(t, ">u2", n, o + 16 + 2 * n * j).astype(np.int64) for j in (1, 2, 3))
+        else:
+            raise ValueError("cmap")
+        ln = np.maximum(end - start + 1, 0)   # 구간이 수천 개인 한글 글꼴이 많아 한꺼번에 편다
+        i = np.repeat(np.arange(n), ln)
+        j = np.arange(len(i)) - np.repeat(np.cumsum(ln) - ln, ln)
+        c = start[i] + j
+        if fmt == 12:
+            g = g0[i] + j
+        else:
+            words = np.frombuffer(t, ">u2", (len(t) - o) // 2, o).astype(np.int64)
+            k = (16 + 6 * n) // 2 + i + roff[i] // 2 + j
+            g = np.where(k < len(words), words[np.minimum(k, len(words) - 1)], 0)
+            g = np.where(roff[i] == 0, (c + delta[i]) & 0xFFFF, np.where(g != 0, (g + delta[i]) & 0xFFFF, 0))
+        ok = (g != 0) & ((c != 0xFFFF) | (fmt == 12))
+        q = np.argsort(c[ok], kind="stable")
+        self.code, self.gid = c[ok][q].astype(np.uint32), g[ok][q].astype(np.uint32)
+
+    def find(self, ch):
+        o = ord(ch)
+        k = int(self.code.searchsorted(np.uint32(o)))
+        return k if k < len(self.code) and self.code[k] == o else -1
+
+    def __contains__(self, o):
+        return self.find(chr(o)) >= 0
+
+    def adv(self, ch):
+        k = self.find(ch)
+        return float(self.width[min(int(self.gid[k]), len(self.width) - 1)]) / self.upm if k >= 0 else None
+
+
+def _glyph_table(path, index):
+    t = _CMAPS.get((path, index))
+    if t is None:
+        try:
+            t = _GlyphTable(path, index)
+        except Exception:
+            from fontTools.ttLib import TTFont
+            try:
+                tt = TTFont(path, fontNumber=index, lazy=True)
+                try:
+                    t = set(tt.getBestCmap())
+                finally:
+                    tt.close()
+            except Exception:
+                t = set()
+        _CMAPS[(path, index)] = t
+    return t
+
+
 class Face:
     def __init__(self, d):
         self.__dict__.update(d)
-        self._cache, self._cmap, self._adv, self._gs = {}, None, {}, None
+        self._cache, self._cmap, self._gs = {}, None, None
+        self._adv = _ADVS.setdefault((self.path, self.index, tuple(self.var or ())), {})
 
     def __getstate__(self):  # 편집용 저장(pickle): 글꼴 파일에서 다시 열 수 있는 것만
-        d = {k: v for k, v in self.__dict__.items() if k not in ("_cache", "_cmap", "_gs")}
+        d = {k: v for k, v in self.__dict__.items() if k not in ("_cache", "_cmap", "_gs", "_has")}
+        d["_adv"] = dict(self._adv)
         return d
 
     def __setstate__(self, d):
@@ -2229,7 +2340,11 @@ class Face:
         """글자 하나의 폭(em 단위, 반올림 없는 값). 아주 크게 놓고 재서 픽셀 반올림 오차를 없앤다."""
         a = self._adv.get(ch)
         if a is None:
-            a = self._var_adv(ch) if self.var else None
+            if self.var:
+                a = self._var_adv(ch)
+            else:   # 글꼴 파일에 적힌 폭(크게 그려 재면 1000분의 1로 반올림되고 훨씬 느리다)
+                t = _glyph_table(self.path, self.index)
+                a = t.adv(ch) if isinstance(t, _GlyphTable) else None
             if a is None:
                 a = self.pil(1000.0).getlength(ch) / 1000.0
             self._adv[ch] = a
@@ -2257,16 +2372,11 @@ class Face:
     def supports(self, ch):
         """이 글꼴에 그 글자가 들어 있는가."""
         if self._cmap is None:
-            from fontTools.ttLib import TTFont
-            try:
-                tt = TTFont(self.path, fontNumber=self.index, lazy=True)
-                try:
-                    self._cmap = set(tt.getBestCmap())
-                finally:
-                    tt.close()
-            except Exception:
-                self._cmap = set()
-        return ord(ch) in self._cmap
+            self._cmap, self._has = _glyph_table(self.path, self.index), {}
+        r = self._has.get(ch)
+        if r is None:
+            r = self._has[ch] = ord(ch) in self._cmap
+        return r
 
     def pil(self, size=REF):
         key = round(float(size), 2)
@@ -2366,10 +2476,13 @@ def _scan_face(tt, path, i):
     return out
 
 
+_FONT_KEYS = {}
+
+
 def load_fonts(dirs, cache_path=None):
     """글꼴 폴더를 훑어 후보 목록을 만든다(글꼴 파일별 결과는 캐시)."""
     # 이름의 v2: 한글 확인 방법을 바꿔서 예전 색인은 버리고 새로 훑는다
-    cache_path = cache_path or os.path.join(CACHE_DIR or os.path.join(os.path.expanduser("~"), ".cache", "scan2svg"), "fonts_v2.json")
+    cache_path = cache_path or os.path.join(CACHE_DIR or os.path.join(os.path.expanduser("~"), ".cache", "scan2svg"), "fonts_v3.json")
     try:
         with open(cache_path, encoding="utf-8") as fh:
             cache = json.load(fh)
@@ -2384,13 +2497,20 @@ def load_fonts(dirs, cache_path=None):
                 if not fn.lower().endswith((".ttf", ".otf", ".ttc", ".otc")):
                     continue
                 p = os.path.join(root, fn)
-                key = f"{p}|{os.path.getmtime(p):.0f}|{os.path.getsize(p)}"
+                # 파일의 날짜는 앱을 업데이트할 때마다 바뀌어 글꼴 326개를 다시 훑게 된다 → 크기와 머리(표마다의 검사값이 든 곳)로 알아본다
+                with open(p, "rb") as fh:
+                    key = f"{p}|{zlib.crc32(fh.read(1024)):08x}|{os.path.getsize(p)}"
                 if key not in cache:
                     try:
                         cache[key] = _scan_font_file(p)
                     except Exception as e:  # 깨진 글꼴은 건너뜀
                         cache[key] = []
                     dirty = True
+                if _FONT_KEYS.get(p, key) != key:   # 글꼴 파일이 바뀌었다(앱 업데이트) → 기억해 둔 것을 버린다
+                    for m_ in (_CMAPS, _ADVS):
+                        for k_ in [k_ for k_ in list(m_) if k_[0] == p]:
+                            m_.pop(k_, None)
+                _FONT_KEYS[p] = key
                 faces += cache[key]
     if dirty:
         try:
@@ -2399,6 +2519,7 @@ def load_fonts(dirs, cache_path=None):
                 json.dump(cache, fh, ensure_ascii=False)
         except Exception:
             pass
+    _GLYPH_ROOM[0] = 48 << 20   # 그려 둔 글자는 글꼴 객체에 달려 있어 목록을 새로 만들면 함께 사라진다
     seen, out = set(), []
     for f in faces:
         k = (f["family"], f["style"], f["weight"], f["italic"])
@@ -2796,6 +2917,30 @@ def _ocr_stack(softs, lang, target):
     return out
 
 
+_GLYPH_ROOM = [48 << 20]   # 그려 둔 글자가 쓸 수 있는 메모리(넘으면 더 모으지 않고 그때그때 그린다)
+
+
+def _glyph(f, ch):
+    """글자 하나를 원점에 그린 그림 (uint8 배열, 원점에서 왼쪽 위까지의 x, y). 잉크가 없으면 None."""
+    keep = f.__dict__.setdefault("_glyphs", {})
+    if ch in keep:
+        return keep[ch]
+    try:   # ImageDraw.text가 안에서 하는 일만 바로(도화지를 만들고 찍는 시간을 줄인다)
+        mask, off = f.getmask2(ch, "L", anchor="ls")
+        g = (np.array(Image.Image()._new(mask)), int(off[0]), int(off[1])) if mask.size[0] and mask.size[1] else None
+    except Exception:
+        p = int(1.6 * f.px) + 4
+        im = Image.new("L", (int(2 * p + f.px * max(1.0, f.face.adv(ch))) + 4, 2 * p + 4), 0)
+        ImageDraw.Draw(im).text((p, p), ch, font=f, fill=255, anchor="ls")
+        bb = im.getbbox()
+        g = (np.array(im.crop(bb)), bb[0] - p, bb[1] - p) if bb else None
+    size = g[0].nbytes + 200 if g else 100
+    if _GLYPH_ROOM[0] >= size:
+        _GLYPH_ROOM[0] -= size
+        keep[ch] = g
+    return g
+
+
 def render_ref(face, text, lang=None, size=REF):
     """기준 크기로 한 줄을 그린다. (잉크 배열 0..1, 배열 원점의 '글자 원점(왼쪽·기준선)' 기준 좌표)"""
     f = face.pil(size)
@@ -2803,13 +2948,33 @@ def render_ref(face, text, lang=None, size=REF):
     if r - l < 2 or b - t < 2:
         return None
     m = 3
-    im = Image.new("L", (int(r - l) + 2 * m, int(b - t) + 2 * m), 0)
-    t_draw(ImageDraw.Draw(im), (m - l, m - t), text, f, 255, lang)
-    arr = np.asarray(im, np.float32) / 255.0
-    ys, xs = np.nonzero(arr > 0.2)
+    w_, h_ = int(r - l) + 2 * m, int(b - t) + 2 * m
+    if RAQM:
+        im = Image.new("L", (w_, h_), 0)
+        t_draw(ImageDraw.Draw(im), (m - l, m - t), text, f, 255, lang)
+        im = np.asarray(im)
+    else:
+        # 글자마다 한 번만 그려 두고 옮겨 찍는다: 글꼴을 고를 때 같은 글자를 같은 글꼴로 수없이 다시 그렸다(1054).
+        # 자리는 앱(옛 Pillow)의 t_draw처럼 정수로 반올림한다
+        im = np.zeros((h_, w_), np.uint8)
+        x, oy = m - l, int(round(m - t))
+        for ch in text:
+            if not ch.isspace():
+                g = _glyph(f, ch)
+                if g is not None:
+                    a, dx, dy = g
+                    X, Y = int(round(x)) + dx, oy + dy
+                    X0, Y0, X1, Y1 = max(0, X), max(0, Y), min(w_, X + a.shape[1]), min(h_, Y + a.shape[0])
+                    if X1 > X0 and Y1 > Y0:
+                        s_ = im[Y0:Y1, X0:X1]
+                        np.maximum(s_, a[Y0 - Y:Y1 - Y, X0 - X:X1 - X], out=s_)
+            x += f.px * f.face.adv(ch)
+    on = im > 51
+    ys, xs = np.flatnonzero(on.any(axis=1)), np.flatnonzero(on.any(axis=0))
     if len(ys) == 0:
         return None
-    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    arr = im.astype(np.float32) / 255.0
+    x0, x1, y0, y1 = xs[0], xs[-1] + 1, ys[0], ys[-1] + 1
     return arr[y0:y1, x0:x1], (l - m + x0, t - m + y0)
 
 
@@ -3530,12 +3695,31 @@ def _build_tree(idx, X, leaf=8, k=6):
     return {"rep": rep, "kids": [_build_tree(c, X) for c in kids]}
 
 
+def _faces_key(faces):
+    """글꼴 목록의 지문: 목록·차례·파일이 모두 그대로일 때만 같다."""
+    import hashlib
+    h = hashlib.sha1(b"tree1")
+    for fc in faces:
+        h.update(repr((_FONT_KEYS.get(fc.path, fc.path), fc.index, fc.var, fc.style, fc.scripts)).encode("utf-8"))
+    return h.hexdigest()
+
+
 def font_tree(faces, kind):
     """kind('hangul'/'latin')에 맞는 글꼴들의 나무(한 번 만들어 두고 다시 쓴다)."""
-    key = (kind, len(faces), id(faces[0]) if faces else 0)
-    t = _TREE_CACHE.get(key)
-    if t is not None:
-        return t
+    key = (kind, _faces_key(faces))
+    if key in _TREE_CACHE:
+        return _TREE_CACHE[key]
+    # 나무는 글꼴 목록이 그대로면 늘 같다 → 파일로도 남겨 앱을 새로 켠 뒤에도 다시 만들지 않는다(1054)
+    path = os.path.join(CACHE_DIR, f"font_tree_{kind}.pkl") if CACHE_DIR else None
+    if path:
+        try:
+            with open(path, "rb") as fh:
+                k_, t = pickle.load(fh)
+            if k_ == key:
+                _TREE_CACHE[key] = t
+                return t
+        except Exception:
+            pass
     pool = [i for i, fc in enumerate(faces) if kind in fc.scripts]
     sigs = {i: _face_sig(faces[i], kind) for i in pool}
     pool = [i for i in pool if sigs[i] is not None]
@@ -3548,6 +3732,13 @@ def font_tree(faces, kind):
     t = _build_tree(pool, X)
     t["X"], t["pool"] = X, np.asarray(pool)
     _TREE_CACHE[key] = t
+    if path:
+        try:
+            with open(path + ".tmp", "wb") as fh:
+                pickle.dump((key, t), fh, pickle.HIGHEST_PROTOCOL)
+            os.replace(path + ".tmp", path)
+        except Exception:
+            pass
     return t
 
 
@@ -3853,6 +4044,26 @@ def match_fonts(fits, faces, stats, blur=None):
                 if r:
                     table[i][fc] = dict(score=r[0], face=fc)
 
+    known = defaultdict(list)   # 문자 체계 → [(앞 묶음에서 찾은 글꼴들, 그 점수)]
+
+    def kin_of(i):
+        """이 쪽에서 이미 찾은 글꼴과 그 가족의 다른 굵기들"""
+        fcs = [fc for t_, _ in known[script[i]] for fc in t_]
+        fam = {(fc.family, fc.italic) for fc in fcs}
+        return list(dict.fromkeys(fcs + [fc for fc in cand[i] if (fc.family, fc.italic) in fam]))
+
+    def from_known(L):
+        """크기나 색만 다른 묶음은 대개 앞 묶음과 같은 글꼴이다. 이미 찾은 글꼴이 앞에서만큼 잘 맞으면 처음부터 다시 찾지 않는다(1054)."""
+        if not known[script[L[0]]]:
+            return None
+        base = max(m for _, m in known[script[L[0]]])
+        pool = kin_of(L[0])
+        for i in L:
+            fine(i, pool)
+        mean = {fc: float(np.mean([_adj(table[i][fc]["score"], fc, need[i]) if fc in table[i] else 0.0 for i in L])) for fc in pool}
+        top = sorted(pool, key=lambda fc: -mean[fc])[:5]
+        return (top, mean[top[0]]) if top and mean[top[0]] >= max(0.86, base - 0.02) else None
+
     def page_scan(cl, nsample=4):
         """같은 묶음(본문)이 5줄 이상이면 대표 줄 몇 개를 **모든** 글꼴과 견줘 그 묶음의 글꼴 후보를 정한다(1051).
         나무로 가지를 치면 맞는 글꼴이 든 가지를 통째로 놓칠 수 있고(기기에서 함초롬바탕이 후보에도 못 들었다),
@@ -3872,17 +4083,23 @@ def match_fonts(fits, faces, stats, blur=None):
             if len(W_) >= 12:
                 break
         L = L[:nsample]
-        for i, f in W_ or [(i, fits[i]) for i in L]:
-            sc = {fc: _adj(f.coarse(fc), fc, need[i]) for fc in cand[i]}
+        got = from_known(L)
+        if got is not None:
+            return got
+        for q_, (i, f) in enumerate(W_ or [(i, fits[i]) for i in L]):
+            if q_ == 4 and len(pool_) > 90:   # 네 낱말만으로도 뚜렷이 처지는 글꼴은 나머지 낱말에서 견주지 않는다(1054)
+                pool_ = set(sorted(pool_, key=lambda fc: -tot[fc])[:80])
+            sc = {fc: _adj(f.coarse(fc), fc, need[i]) for fc in cand[i] if fc in pool_}
             n_coarse += len(sc)
             low = min(sc.values(), default=0.0)
             for fc in pool_:
                 tot[fc] += sc.get(fc, low)   # 이 줄의 글자가 없는 글꼴은 꼴찌 점수로
-        top = sorted(tot, key=lambda fc: -tot[fc])[:12]
+        top = sorted(pool_, key=lambda fc: -tot[fc])[:12]
         for i in L:
             fine(i, top)
         mean = {fc: float(np.mean([_adj(table[i][fc]["score"], fc, need[i]) if fc in table[i] else 0.0 for i in L])) for fc in top}
         top.sort(key=lambda fc: -mean[fc])
+        known[script[L[0]]].append((top[:3], mean[top[0]]))
         return top[:5], mean[top[0]]
 
     # 0) 스캔 흐림: 면 가장자리에서 잰 값이 있으면 그것을 쓰고, 없으면(글자뿐인 문서) 가장 긴 줄 몇 개에
@@ -3906,7 +4123,8 @@ def match_fonts(fits, faces, stats, blur=None):
         short = []
         pg = page_scan(cl)
         for i in reps if pg is None else ():
-            for fc in full_scan(i):
+            got = from_known([i]) if len(fits[i].text) >= 4 else None
+            for fc in full_scan(i) if got is None else got[0]:
                 if fc not in short:
                     short.append(fc)
         if pg is not None:
@@ -3929,7 +4147,8 @@ def match_fonts(fits, faces, stats, blur=None):
                     fine(i, short)
                     best = max((r["score"] for r in table[i].values()), default=-1)
             if best < thr and i not in full_scanned:  # 묶음 후보로 설명이 안 되는 줄만 전체 비교
-                fine(i, full_scan(i))
+                if len(fits[i].text) < 4 or from_known([i]) is None:
+                    fine(i, full_scan(i))
             if table[i]:  # 가장 잘 맞은 글꼴 가족의 다른 굵기들도 확인(굵기는 저해상도 비교로 가리기 어렵다)
                 top = max(table[i].items(), key=lambda kv: kv[1]["score"])[0]
                 fine(i, [fc for fc in cand[i] if fc.family == top.family and fc.italic == top.italic])
@@ -4091,7 +4310,49 @@ def splice(f, variants):
     return changed
 
 
-def second_read(fits, stats):
+class _PreRead:
+    """둘째 엔진의 줄 읽기를 글꼴을 고르는 동안 옆에서 미리 해 둔다(1054). 읽기는 줄 그림만 보므로 글꼴 결과를 기다릴 까닭이 없다.
+    엔진은 한 번에 한 줄만 읽는다: 옆일이 먼저 읽고, 본일은 필요한 줄의 결과를 기다린다."""
+    def __init__(self, fits):
+        import threading
+        self.got, self.cv, self.stop, self.err = {}, threading.Condition(), False, None
+        self.todo = [f for f in fits if f.text or len(f.ids) >= 2]
+        self.ids = {id(f) for f in self.todo}
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+
+    def _run(self):
+        try:
+            for f in self.todo:
+                if self.stop:
+                    break
+                v = LINE_READER.read(getattr(f, "ocr_img", f.soft))
+                with self.cv:
+                    self.got[id(f)] = v
+                    self.cv.notify_all()
+        except Exception as e:
+            self.err = e
+        with self.cv:
+            self.stop = True
+            self.cv.notify_all()
+
+    def read(self, f):
+        if id(f) in self.ids:
+            with self.cv:
+                while id(f) not in self.got and not self.stop:
+                    self.cv.wait(1.0)
+                if id(f) in self.got:
+                    return self.got[id(f)]
+            if self.err is not None:
+                raise self.err
+        return LINE_READER.read(getattr(f, "ocr_img", f.soft))
+
+    def close(self):
+        self.stop = True
+        self.th.join(20)
+
+
+def second_read(fits, stats, pre=None):
     """둘째 엔진(한국어 PP-OCRv5)으로 줄을 다시 읽어, 첫 읽기(ML Kit)와 다른 글자만 골라 고친다.
     둘은 잘하는 것이 다르다: 둘째는 글자(옳/옮, 량/랑, 렴/렵)를, 첫째는 띄어쓰기·동그라미 숫자·끝 마침표를 더 잘 읽는다.
     그래서 줄을 통째로 바꾸지 않고, 다른 자리만 바꿔 같은 글꼴로 그려 봐서 원본과 겹침이 나빠지지 않을 때만 받아들인다.
@@ -4125,12 +4386,15 @@ def second_read(fits, stats):
             stats["second_cut"] = True
             break
         try:
-            v = LINE_READER.read(getattr(f, "ocr_img", f.soft))
+            v = pre.read(f) if pre is not None else LINE_READER.read(getattr(f, "ocr_img", f.soft))
         except Exception as e:
             log(f"    ! 둘째 읽기 실패({type(e).__name__}: {str(e)[:80]})")
             break
         n += 1
         if v["conf"] >= 60 and v["words"]:
+            # 둘째 엔진은 °를 모른다: 숫자 뒤의 'C는 도(°C)다(실험 보고서 표의 20 'C, 1054)
+            w_ = v["words"]
+            v["words"] = [re.sub(r"^['’`]C", "°C", w) if k and w_[k - 1][-1:].isdigit() else re.sub(r"(?<=\d)['’`]C", "°C", w) for k, w in enumerate(w_)]
             f.second = v
             if f.text and f.result:
                 n_fix += _merge_second(f, v, L, doc[:3])
@@ -4319,6 +4583,16 @@ def rescue(fits, faces, lang, stats, good=0.93):
     hmax = 2.5 * max(hs) if hs else 1e9  # 글자로 확인된 줄보다 훨씬 큰 덩어리는 그림일 가능성이 높다 → 다시 읽지 않는다
     weak = {id(f): bool(f.weak_cells(f.result)) for f in fits if sc(f) >= 0.78}
     todo = [f for f in fits if (sc(f) < good or f.conf < 60 or weak.get(id(f))) and (f.text or (len(f.ids) >= 2 and f.H <= hmax))]
+
+    def settled(f):
+        """더 볼 것 없는 줄: 두 엔진이 똑같이 읽었거나, 이미 잘 겹친다. 25쪽에서 재 보니 이런 줄은 다시 읽어도 거의 그대로였고
+        (두 엔진이 같은 162줄에서 3줄, 0.9가 넘는 88줄에서 0줄) 바뀐 것은 오히려 틀렸다(forager → fora레er) (1054)"""
+        v = getattr(f, "second", None)
+        if not v or not f.text:
+            return False
+        return sc(f) >= 0.9 or (sc(f) >= 0.6 and "".join(v["words"]).replace(" ", "") == f.text.replace(" ", ""))
+    stats["reread_settled"] = sum(map(settled, todo))
+    todo = [f for f in todo if not settled(f)]
     # 시간 안에 끝내지 못할 수 있으니, 이미 글자로 거의 맞는 줄(고치면 바로 채택될 줄)부터
     todo = sorted(todo, key=lambda f: -(sc(f) + (0.2 if f.text else 0)))[:40]
     stats.update(reread_lines=len(todo), reread_changed=0, chars_fixed=0)
@@ -4359,8 +4633,12 @@ def rescue(fits, faces, lang, stats, good=0.93):
             if max((r["score"] for r in rs), default=-1) < 0.85 and scans < 2:  # 이미 쓰인 글꼴로는 설명이 안 됨 → 전체 글꼴과 비교
                 scans += 1
                 pool = prune_regional(ok, need)
-                rank = sorted(((f.coarse(fc), i) for i, fc in enumerate(pool)), reverse=True)[:6]
-                rs += [r for r in (f.fine(pool[i]) for s_, i in rank if s_ > 0) if r]
+                tree = font_tree(faces, "hangul" if "hangul" in need else "latin") if FONT_TREE and len(pool) > 40 else None
+                if tree is not None:   # 글꼴 나무로(하나씩 모두 견주는 것의 절반)
+                    rank = [(s_, fc) for s_, fc in tree_scan(f, faces, tree, set(pool), lambda s, fc: s)[0][:6]]
+                else:
+                    rank = sorted(((f.coarse(fc), fc) for fc in pool), key=lambda t: -t[0])[:6]
+                rs += [r for r in (f.fine(fc) for s_, fc in rank if s_ > 0) if r]
             if not rs:
                 continue
             top = max(rs, key=lambda r: _adj(r["score"], r["face"], need))
@@ -8072,8 +8350,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     quad = True if found else None
     H, W = flat.shape[:2]
     u = W / 1654.0  # 길이 임계값의 기준 단위(A4 200dpi에서 1)
+    before = flat
     flat, _ = straighten_lines(flat, u)
-    flat, _ = straighten_lines(flat, u)
+    if flat is not before:   # 옮긴 선이 없으면 한 번 더 볼 것도 없다
+        flat, _ = straighten_lines(flat, u)
     # QR 코드는 칸을 읽어 새로 그린다. 다른 단계가 글자·도형으로 다시 보지 않게 자리를 비워 두고, 저장할 때는 원래 스캔을 쓴다
     flat_qr, qrs = None, []
     try:
@@ -8322,7 +8602,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     log(f"[3] 글자 줄 후보 {len(pre)}개 → 첫 OCR로 읽힌 줄 {len(fits)}개")
     global KO_LOCL
     KO_LOCL = True
-    match_fonts(fits, faces, stats, estimate_blur(lab, labels, palette))
+    pre_read = _PreRead(fits_all) if LINE_READER is not None else None
+    try:
+        match_fonts(fits, faces, stats, estimate_blur(lab, labels, palette))
+    except BaseException:
+        if pre_read is not None:
+            pre_read.close()
+        raise
     decide_locl(fits)
     stats["ko_locl"] = KO_LOCL
     T["font_match"] = time.time() - t
@@ -8331,7 +8617,11 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     log(f"[4] 글꼴 대입: 줄 {len(fits)}개 × 후보 글꼴 {len(faces)}개 = {n_pairs}쌍 중, 작게 그려 훑기 {stats['coarse_evals']}회"
         f"(전체 글꼴과 견준 줄은 {stats['full_scans']}개) + 제 크기 정밀 비교 {stats['fine_evals']}쌍 ({T['font_match']:.1f}s)")
     t = time.time()
-    second_read(fits_all, stats)
+    try:
+        second_read(fits_all, stats, pre_read)
+    finally:
+        if pre_read is not None:
+            pre_read.close()
     rescue(fits_all, faces, lang, stats)
     fits = [f for f in fits_all if f.text and f.result]
     harmonize(fits)

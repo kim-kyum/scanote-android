@@ -10,8 +10,12 @@ import gzip
 import math
 import os
 import re
+import sys
+import threading
+import zlib
 
 _LEX = None
+CACHE_DIR = None   # 풀어 둔 사전을 남길 폴더(없으면 scan2svg.CACHE_DIR)
 
 # 흔한 조사(긴 것부터 맞춰 본다)
 JOSA = sorted(set("""이 가 은 는 을 를 의 에 에서 에게 께 한테 로 으로 와 과 도 만 까지 부터 보다 처럼 마다 이나 나 이든 든
@@ -128,6 +132,9 @@ class Lexicon:
         self.freq, self.noun, self.stem, self.other = {}, set(), set(), set()
         self.big, self.uni = {}, {}
         self._kcache = {}
+        keep = self._load_fast(path)
+        if keep:
+            return
         with gzip.open(path, "rt", encoding="utf-8") as f:
             for line in f:
                 if line.startswith("#"):
@@ -165,6 +172,45 @@ class Lexicon:
                 self.big[a + b] = self.big.get(a + b, 0.0) + 2.0
                 self.uni[a] = self.uni.get(a, 0.0) + 2.0
         self.V = max(1, len(self.uni))
+        self._save_fast()
+
+    # 글로 된 사전을 풀어 음절 이음까지 세는 데 폰에서 몇 초가 든다 → 다 된 모습을 파일로 남겨 다음부터는 그대로 읽는다(1054)
+    _KEEP = ("freq", "noun", "stem", "other", "school", "big", "uni")
+
+    def _load_fast(self, path):
+        self._fast = None
+        keep = CACHE_DIR or getattr(sys.modules.get("scan2svg"), "CACHE_DIR", None)
+        if not keep:
+            return False
+        try:
+            import marshal
+            sig = [2, sys.version_info[0], sys.version_info[1]]
+            for p in (path, os.path.join(os.path.dirname(path), "ko_school.txt")):
+                sig += [os.path.getsize(p), zlib.crc32(open(p, "rb").read())] if os.path.exists(p) else [0, 0]
+            self._fast = (os.path.join(keep, "lexicon.bin"), sig)
+            with open(self._fast[0], "rb") as f:
+                if marshal.load(f) != sig:
+                    return False
+                got = marshal.load(f)
+            for k, v in zip(self._KEEP, got):
+                setattr(self, k, v)
+            self.V = max(1, len(self.uni))
+            return True
+        except Exception:
+            return False
+
+    def _save_fast(self):
+        if not self._fast:
+            return
+        try:
+            import marshal
+            p, sig = self._fast
+            with open(p + ".tmp", "wb") as f:
+                marshal.dump(sig, f)
+                marshal.dump([getattr(self, k) for k in self._KEEP], f)
+            os.replace(p + ".tmp", p)
+        except Exception:
+            pass
 
     # ── 아는 낱말인가
     def _stem_ok(self, s):
@@ -328,10 +374,15 @@ class Lexicon:
         return out[:limit]
 
 
+_LOCK = threading.Lock()
+
+
 def lexicon():
     global _LEX
     if _LEX is None:
-        _LEX = Lexicon()
+        with _LOCK:   # 미리 읽는 옆일과 겹쳐도 한 번만
+            if _LEX is None:
+                _LEX = Lexicon()
     return _LEX
 
 
