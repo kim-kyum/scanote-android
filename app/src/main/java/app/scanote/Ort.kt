@@ -64,6 +64,10 @@ object Ort {
         val opts = OrtSession.SessionOptions()
         opts.setIntraOpNumThreads(4)
         opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        if (name == "mfd" || name == "hand") {   // 쪽마다 한 번만 도는 큰 모델: 쓴 메모리를 붙잡아 두지 않는다(메모리가 적은 기기에서 변환 중 앱이 꺼졌다)
+            opts.setCPUArenaAllocator(false)
+            opts.setMemoryPatternOptimization(false)
+        }
         env.createSession(File(modelDir(ctx), "$name.onnx").absolutePath, opts)
     }
 

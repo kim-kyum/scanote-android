@@ -133,14 +133,14 @@ def _banded(ts, axis, ext):
     return False
 
 
-def field(tracks, axis, W, H, edges=(), lams=(6.0, 1.0, 0.15), memo=None):
+def field(tracks, axis, W, H, edges=(), lams=(6.0, 1.0, 0.15), memo=None, few=False):
     """tracks: 가로 줄(axis=1)이나 세로 선(axis=0)의 점들. 돌려주는 값: (격자 옮김 또는 None, 정보)"""
     ext, oth = (W, H) if axis else (H, W)
     nx, ny = (21, 8) if axis else (8, 21)          # 줄을 따라가는 쪽은 촘촘히(종이 끝만 가파르게 말린다), 줄과 줄 사이는 성기게
     E = [t for t in edges if len(t) >= 4]
     T = E + [t for t in tracks if len(t) >= 3 and np.ptp(t[:, 1 - axis]) > 0.08 * ext]
     info = dict(n=len(T), before=0.0, after=0.0, own=[], keep=[(t, i < len(E)) for i, t in enumerate(T)])
-    ne, need = len(E), 8 if axis else 4
+    ne, need = len(E), (5 if few else 8) if axis else 4
     if len(T) < need:
         # 줄이 몇 개뿐이면(단 나눔 선 하나 등) 둘레와 견줄 수 없다: 길고 느리게 휜 가장자리만 믿고 편다
         k = [i for i in range(ne) if np.ptp(T[i][:, 1 - axis]) > 0.25 * ext and _calm(T[i], axis) and np.ptp(T[i][:, axis]) < 0.05 * oth]
@@ -196,10 +196,11 @@ def field(tracks, axis, W, H, edges=(), lams=(6.0, 1.0, 0.15), memo=None):
                 own[i] = False
     info.update(before=float(np.average(b0[~own], weights=np.array(ws)[~own])), after=float(np.average(b1[~own], weights=np.array(ws)[~own])),
                 own=[(T[i].min(0), T[i].max(0)) for i in np.flatnonzero(own)])
+    # 크게 휜 쪽(few)의 외딴 글줄: 둘레로 설명되지 않아도 글자는 곧게 찍힌 것이다 → 맞춤에는 안 넣되 마지막에 그 줄만 세운다
+    lone = [i for i in np.flatnonzero(own) if few and axis and i >= ne and abs(np.polyfit(T[i][:, 0], T[i][:, 1], 1)[0]) < 0.12]
+    info["keep"] = [(T[i], i < ne) for i in sorted(list(np.flatnonzero(~own)) + lone)]
     if (~own).sum() < need or info["before"] - info["after"] < 0.25 or info["after"] > 0.85 * info["before"]:
-        info["keep"] = [(T[i], i < ne) for i in np.flatnonzero(~own)]
         return None, info
-    info["keep"] = [(T[i], i < ne) for i in np.flatnonzero(~own)]
     k = np.flatnonzero(~own)
     return _fit([As[i] for i in k], [cs[i] for i in k], [ws[i] for i in k], S).reshape(ny, nx), info
 
@@ -219,7 +220,7 @@ def _ruled(L, i, w, W):
     return False
 
 
-def snap(keep, axis, W, H):
+def snap(keep, axis, W, H, few=False):
     """줄마다 완전히 한 높이로(사용자 1053: "텍스트도 한 줄에 있는 것처럼, 칸들도 그냥 직사각형으로"). 줄 바로 둘레만 옮기고 멀어지면 0.
     같은 줄이 띄어쓰기에서 끊긴 토막들은 같은 높이로 모은다"""
     q = 8
@@ -266,7 +267,9 @@ def snap(keep, axis, W, H):
     for i, (gx, gy, edge) in enumerate(L):
         c = float(np.mean(np.concatenate(tgt[root(i)])))
         far = float(np.abs(c - gy).max())
-        if far > (0.012 if _ruled(L, i, w, W) else 0.0045) * W:                  # 부드러운 펴기 뒤에도 이만큼 남았으면 비스듬한 사진 가장자리 같은 것: 억지로 세우면 옆 글자가 찌그러진다
+        # 크게 휜 쪽의 글줄은 이웃이 없으면(맨 위 제목, 문제 사이의 한 줄) 덜 펴진다 → 6도까지는 비스듬해도 세운다
+        long_ = few and not edge and len(gx) > 0.08 * nw and far < 0.05 * len(gx) * q
+        if far > (0.025 if long_ else 0.012 if _ruled(L, i, w, W) else 0.0045) * W:                  # 부드러운 펴기 뒤에도 이만큼 남았으면 비스듬한 사진 가장자리 같은 것: 억지로 세우면 옆 글자가 찌그러진다
             continue
         ex = int(0.03 * nw)                                   # 줄 끝에서 조금 더 이어 준다
         gx2 = np.arange(gx[0] - ex, gx[-1] + ex + 1)
@@ -291,7 +294,7 @@ def _at(f, x, y, q):
     return ((f[j, i] * (1 - a) + f[j, i + 1] * a) * (1 - b) + (f[j + 1, i] * (1 - a) + f[j + 1, i + 1] * a) * b).astype(np.float32).reshape(sh)
 
 
-def _solve(flat, tracker, max_frac, rounds, log):
+def _solve(flat, tracker, max_frac, rounds, log, few=False):
     """거꾸로 가는 격자 지도(8px마다)와 가장 크게 옮긴 거리"""
     H, W = flat.shape[:2]
     q = 8
@@ -301,16 +304,17 @@ def _solve(flat, tracker, max_frac, rounds, log):
     he, ve = edge_tracks(flat)
     pts = [[np.asarray(t, np.float64).copy() for t in g] for g in (htr, vtr, he, ve)]
     memo = {}
+    lams = (6.0, 1.0, 0.15, 0.03) if few else (6.0, 1.0, 0.15)      # 크게 휜 쪽은 위쪽 몇 줄만 따로 휘기도 한다
     PX, PY = lx.copy(), ly.copy()                 # 격자점들이 옮겨 간 자리
     at = lambda f, x, y: _at(f, x, y, q)
     for r in range(rounds + 1):
-        fy, iy = field(pts[0], 1, W, H, pts[2], memo=memo)
+        fy, iy = field(pts[0], 1, W, H, pts[2], lams, memo, few)
         fx, ix = field(pts[1], 0, W, H, pts[3], memo=memo)
         last = r == rounds or (fy is None and fx is None)
         log(f"    남은 휨 {r + 1}: 가로 줄 {iy['n']}개 {iy['before']:.2f}→{iy['after']:.2f}px, 세로 {ix['n']}개 {ix['before']:.2f}→{ix['after']:.2f}px"
             f", 원래 모양으로 둔 것 {len(iy['own']) + len(ix['own'])}개" + (" → 줄마다 곧게" if last else ""))
         if last:
-            fy, fx = snap(iy["keep"], 1, W, H), snap(ix["keep"], 0, W, H)
+            fy, fx = snap(iy["keep"], 1, W, H, few), snap(ix["keep"], 0, W, H, few)
             up = lambda f: np.zeros((gh, gw), np.float32) if f is None else f.astype(np.float32)
         else:
             up = lambda f: np.zeros((gh, gw), np.float32) if f is None else _bicubic(f, W, H, lx, ly)
@@ -337,18 +341,19 @@ def _solve(flat, tracker, max_frac, rounds, log):
     return ux, uy, total
 
 
-def unbend(flat, tracker, max_frac=0.05, rounds=3, log=lambda s: None):
+def unbend(flat, tracker, max_frac=0.05, rounds=3, log=lambda s: None, few=False):
     """휜 줄·가장자리를 곧게 편다. 줄은 한 번만 찾고 점들만 옮겨 가며 되풀이한 뒤, 편 그림에서 한 번 더 재서 남은 1~2px을 맞춘다.
-    그림은 언제나 처음 것에서 한 번만 옮긴다(두 번 옮기면 흐려진다). 돌려주는 값: (그림, 가장 크게 옮긴 거리 px)"""
+    그림은 언제나 처음 것에서 한 번만 옮긴다(두 번 옮기면 흐려진다). few: 크게 휜 것이 확실한 쪽이라 줄이 몇 개뿐이어도 믿는다.
+    돌려주는 값: (그림, 가장 크게 옮긴 거리 px)"""
     H, W = flat.shape[:2]
     X, Y = np.meshgrid(np.arange(W, dtype=np.float32) / 8, np.arange(H, dtype=np.float32) / 8)
     draw = lambda a, b: cv2.remap(flat, cv2.remap(a, X, Y, 1), cv2.remap(b, X, Y, 1), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-    ux, uy, mv = _solve(flat, tracker, max_frac, rounds, log)
+    ux, uy, mv = _solve(flat, tracker, max_frac, rounds, log, few)
     if ux is None:
         return flat, 0.0
     out = draw(ux, uy)
     for _ in range(2):
-        vx, vy, m2 = _solve(out, tracker, 0.01, 0, log)
+        vx, vy, m2 = _solve(out, tracker, 0.03 if few else 0.01, 0, log, few)
         if vx is None:
             break
         ux, uy = _at(ux, vx, vy, 8), _at(uy, vx, vy, 8)

@@ -86,6 +86,69 @@ def _side(C, a, b, tol, deg, lo=0.05):
     return lambda u: a + np.outer(u, b - a) + np.outer(np.polyval(cf, np.asarray(u) * 2 - 1), n)
 
 
+def _curvy(c, q, diag):
+    """많이 휜 쪽(펼친 공책)의 꼭짓점 넷과 휜 변 넷. 네모에서 얼마나 벗어났는지로 고르지 않고, 윤곽을 꼭짓점에서 잘라 토막마다 곡선을 맞춘다.
+    돌려주는 값: (꼭짓점, [변마다 65점]) 또는 None"""
+    C = c.reshape(-1, 2).astype(np.float64)
+    seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.vstack([C, C[:1]]), axis=0), axis=1))]
+    n = 1200
+    u = np.linspace(0, seg[-1], n, endpoint=False)
+    P = np.stack([np.interp(u, seg, np.r_[C[:, i], C[0, i]]) for i in (0, 1)], 1)
+    m = max(3, int(0.03 * diag / (seg[-1] / n)))
+    a, b = np.roll(P, m, 0) - P, np.roll(P, -m, 0) - P
+    ang = (a * b).sum(1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1) + 1e-9)          # 클수록 뾰족하다
+    ix = []
+    for p in q:                                                                  # 네모 꼭짓점 가까이에서 가장 뾰족한 자리
+        d = np.linalg.norm(P - p, axis=1)
+        ix.append(int(np.argmax(np.where(d < 0.10 * diag, ang - 1.5 * d / diag, -9))))
+    if len(set(ix)) < 4:
+        return None
+    step = np.diff(np.r_[ix, ix[0]])
+    if (np.mod(step, n) > n / 2).sum() > 1:                                      # 윤곽이 거꾸로 도는 것이면 뒤집는다
+        P, ix = P[::-1], [n - 1 - i for i in ix]
+    ch = []
+    for i in range(4):
+        L = (ix[(i + 1) % 4] - ix[i]) % n
+        if L < 0.05 * n:
+            return None
+        ch.append(P[(ix[i] + np.arange(L + 1)) % n])
+    # 꼭짓점: 둥글게 깎인 자리 밖에서 두 변을 이어 만나는 곳
+    cor = []
+    for i in range(4):
+        L = []
+        for h in (ch[i - 1][::-1], ch[i]):
+            t = np.r_[0, np.cumsum(np.linalg.norm(np.diff(h, axis=0), axis=1))]
+            k = (t > 0.012 * diag) & (t < 0.05 * diag)
+            if k.sum() < 4:
+                return None
+            v = np.polyfit(t[k], h[k], 1)
+            L.append((v[1], v[0]))
+        (p, d), (r_, e) = L
+        den = d[0] * e[1] - d[1] * e[0]
+        w = r_ - p
+        x = p + (w[0] * e[1] - w[1] * e[0]) / den * d if abs(den) > 0.2 else P[ix[i]]
+        g = x - P[ix[i]]                                                         # 윤곽은 반지름 0.008로 둥글게 깎였다 → 진짜 꼭짓점은 거기서 0.41배 거리 안
+        cor.append(P[ix[i]] + g * min(1.0, 0.006 * diag / max(np.linalg.norm(g), 1e-6)))
+    cor, out = np.array(cor), []
+    T = np.linspace(-1, 1, 65)
+    for i in range(4):                                                           # 두 꼭짓점을 꼭 지나는 곡선
+        a, b = cor[i], cor[(i + 1) % 4]
+        d = b - a
+        ln = np.linalg.norm(d)
+        nr = np.array([-d[1], d[0]]) / ln
+        t, o = (ch[i] - a) @ d / ln ** 2 * 2 - 1, (ch[i] - a) @ nr
+        k = (t > -0.9) & (t < 0.9)
+        if k.sum() < 12:
+            return None
+        V = lambda x: (1 - x ** 2)[:, None] * np.stack([x ** j for j in range(5)], 1)
+        w = np.ones(k.sum())
+        for _ in range(8):
+            cf = np.linalg.lstsq(V(t[k]) * w[:, None], o[k] * w, rcond=None)[0]
+            w = 1 / np.sqrt(np.maximum(np.abs(o[k] - V(t[k]) @ cf), 0.0008 * diag))
+        out.append(a + np.outer((T + 1) / 2, d) + np.outer(V(T) @ cf, nr))
+    return cor, out
+
+
 def _straight(c, q, diag):
     """네 변을 외곽선 점에 곧은 선으로 다시 맞춘 꼭짓점"""
     C, L = c.reshape(-1, 2).astype(np.float64), []
@@ -111,11 +174,11 @@ def _lab(img, side):
     return cv2.GaussianBlur(cv2.medianBlur(lab, 5), (0, 0), 0.8), min(k, 1.0)
 
 
-def _blob(lab, col, T):
+def _blob(lab, col, T, cut=0.022):
     """색 col(±T)의 가장 큰 덩어리: 글자·그림을 메우고 가는 것(스프링)을 깎은 윤곽. 없으면 None"""
     H, W = lab.shape[:2]
     D = math.hypot(H, W)
-    g, r = int(0.05 * D), 0.022 * D
+    g, r = int(0.05 * D), cut * D
     m = ((np.hypot(lab[..., 1] - col[1], lab[..., 2] - col[2]) < T)
          & (lab[..., 0] > 0.62 * col[0]) & (lab[..., 0] < 1.35 * col[0])).astype(np.uint8)
     m = cv2.copyMakeBorder(m, g, g, g, g, cv2.BORDER_CONSTANT)
@@ -133,8 +196,90 @@ def _blob(lab, col, T):
     return _biggest(_grow(_fill(m.shape, c), r)[g:-g, g:-g].copy())
 
 
-def find(img, side=480, fine=1200, n=16, min_iou=0.985):
+def spine(img, side=900):
+    """펼친 스프링 공책의 스프링 줄. 고리마다 생기는 어두운 구멍이 한 줄로, 같은 간격으로 늘어선 것을 찾는다.
+    돌려주는 값: (한쪽 끝, 다른 끝, 고리 반너비) — img의 px, 또는 None"""
+    k = side / float(max(img.shape[:2]))
+    g = cv2.cvtColor(cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    H, W = g.shape
+    bg = cv2.GaussianBlur(cv2.morphologyEx(g, cv2.MORPH_CLOSE, np.ones((31, 31), np.uint8)), (0, 0), 8).astype(np.float32)
+    m = ((g < 0.7 * bg) & (bg > 60)).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))            # 글자 획은 여기서 사라진다
+    n, _, st, cen = cv2.connectedComponentsWithStats(m, 8)
+    ok = [i for i in range(1, n) if 9 <= st[i][4] <= 500 and max(st[i][2], st[i][3]) <= 0.05 * side]
+    if not 12 <= len(ok) <= 900:
+        return None
+    P = cen[ok]
+    best = None
+    rng = np.random.default_rng(3)
+    for t in range(1500):
+        i, j = rng.integers(0, len(P), 2)
+        d = P[j] - P[i]
+        L = math.hypot(*d)
+        if L < 0.25 * side:
+            continue
+        d = d / L
+        off = np.abs((P[:, 0] - P[i, 0]) * d[1] - (P[:, 1] - P[i, 1]) * d[0])
+        s_ = np.sort(((P - P[i]) @ d)[off < 0.009 * side])
+        if len(s_) < 12:
+            continue
+        s_ = s_[np.r_[True, np.diff(s_) > 0.006 * side]]                       # 한 고리에서 둘로 나뉜 구멍은 하나로
+        gap = np.diff(s_)
+        step = float(np.median(gap))
+        if not 0.012 * side <= step <= 0.06 * side or len(s_) < 12 or np.ptp(s_) < 0.36 * side:
+            continue
+        g2 = np.pad(gap, 3, "edge")                                             # 비스듬히 찍으면 간격이 서서히 달라진다 → 이웃 간격과 견준다
+        loc = np.median(np.stack([g2[q_:q_ + len(gap)] for q_ in range(7)]), axis=0)
+        near = float((np.abs(gap - loc) < 0.18 * loc).mean())
+        if near < 0.7:
+            continue
+        q = len(s_) * near
+        if best is None or q > best[0]:
+            best = (q, P[i] + d * s_[0], P[i] + d * s_[-1], step, len(s_))
+    if best is None:
+        return None
+    return best[1] / k, best[2] / k, best[3] / k
+
+
+def cut_spread(img):
+    """펼친 공책을 비스듬히 찍어 옆쪽이 조금 같이 들어온 사진: 스프링 줄 너머(종이가 적게 보이는 쪽)를 까맣게 칠한 사진을 돌려준다.
+    스프링이 없거나, 너머에 종이가 거의 없으면(쪽 하나만 찍은 것) None"""
+    r = spine(img)
+    if r is None:
+        return None
+    a, b, step = r
+    H, W = img.shape[:2]
+    d = (b - a) / math.hypot(*(b - a))
+    nrm = np.array([-d[1], d[0]])
+    far = 3.0 * max(H, W)
+    lab = cv2.cvtColor(img.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    mid = _fill((H, W), np.array([a + nrm * 2 * step, b + nrm * 2 * step, b - nrm * 2 * step, a - nrm * 2 * step])) > 0
+    top = lab[mid][lab[mid][:, 0] >= np.percentile(lab[mid][:, 0], 60)]
+    col = np.median(top, axis=0)                                                # 스프링 둘레의 종이 색(책상은 색이 다르다)
+    lit = ((lab[..., 0] > 0.68 * col[0]) & (np.hypot(lab[..., 1] - col[1], lab[..., 2] - col[2]) < 9)).astype(np.uint8)
+    area = []
+    for sg in (1, -1):
+        poly = np.array([a - d * far, b + d * far, b + d * far + sg * nrm * far, a - d * far + sg * nrm * far])
+        area.append(int((_fill((H, W), poly) * lit).sum()))
+    small = int(np.argmin(area))
+    if area[small] < 0.04 * H * W or area[small] > 0.7 * area[1 - small]:
+        return None
+    sg = (1, -1)[small]
+    o = -sg * nrm * 0.75 * step                                                 # 고리까지 넣어 자른다
+    poly = np.array([a - d * far + o, b + d * far + o, b + d * far + sg * nrm * far, a - d * far + sg * nrm * far])
+    out = img.copy()
+    out[_fill((H, W), poly) > 0] = 0
+    return out
+
+
+def find(img, side=480, fine=1200, n=16, min_iou=0.985, spread=True):
     """돌려주는 값: dict(quad (4,2) TL TR BR BL, edges 변 네 개 [(n+1,2)], poly 윤곽, iou, area(사진 대비), color) 또는 None. 좌표는 img의 px."""
+    cut = cut_spread(img) if spread else None
+    if cut is not None:                                                         # 옆쪽이 같이 찍힌 펼친 공책: 스프링에서 잘라 큰 쪽만
+        r = find(cut, side, fine, n, 0.93, False)
+        if r is not None:
+            r["cut"] = True
+            return r
     lab, k = _lab(img, side)
     H, W = lab.shape[:2]
     D = math.hypot(H, W)
@@ -174,7 +319,8 @@ def find(img, side=480, fine=1200, n=16, min_iou=0.985):
     A, T, v, col, q, Q = min((r for r in res if _iou(r[5], top[5]) > 0.94), key=lambda r: (r[1], -r[2]))
     # 고른 색으로 더 큰 그림에서 윤곽을 다시: 휜 테두리까지 그대로
     lab2, k2 = _lab(img, fine) if fine > side and max(img.shape[:2]) > 1.2 * side else (lab, k)
-    c = _blob(lab2, col, T) if lab2 is not lab else _blob(lab, col, T)
+    # 스프링에서 자른 쪽은 스프링이 이미 없으니 조금만 깎는다(모서리가 덜 둥글어진다)
+    c = _blob(lab2, col, T, 0.008 if min_iou < 0.985 else 0.022)
     if c is None:
         return None
     D2, q2 = math.hypot(*lab2.shape[:2]), q * (k2 / k)
@@ -194,6 +340,10 @@ def find(img, side=480, fine=1200, n=16, min_iou=0.985):
     cur = [f(u) if f else np.linspace(q2[i], q2[(i + 1) % 4], 65) for i, f in enumerate(fs)]
     # 꼭짓점: 이웃한 두 곡선의 끝을 평균하고, 곡선 끝을 거기에 맞춘다
     cor = np.array([(cur[i - 1][-1] + cur[i][0]) / 2 for i in range(4)])
+    if min_iou < 0.985:                                                          # 스프링에서 자른 펼친 공책: 변이 많이 휜다
+        cv_ = _curvy(c, q2, D2)
+        if cv_ is not None:
+            cor, cur = cv_
     out = []
     for i in range(4):
         p, t = cur[i], u[:, None]
@@ -283,6 +433,39 @@ def drop_under(page, depth=0.04):
             o[top:, B[j]:B[j + 1]] = np.median(src[g >= np.percentile(g, 40)], axis=0)
         n_done += 1
     return out, n_done
+
+
+def drop_corners(flat):
+    """크게 휜 쪽을 편 뒤 네 귀퉁이·위아래 끝에 조금 남은 책상·그늘을 종이 색으로 덮는다. 쪽 끝에 인쇄된 색 상자(옆면 찾아보기)는 귀퉁이가 아니라 남는다.
+    돌려주는 값: (그림, 덮은 곳 수)"""
+    H, W = flat.shape[:2]
+    lab = cv2.cvtColor(flat, cv2.COLOR_BGR2LAB).astype(np.float32)
+    pap = np.median(lab[::4, ::4].reshape(-1, 3)[lab[::4, ::4, 0].ravel() >= np.percentile(lab[::4, ::4, 0], 60)], axis=0)
+    far = np.linalg.norm(cv2.GaussianBlur(lab, (0, 0), 2) - pap, axis=2)
+    m = cv2.morphologyEx((far > 14).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    r = max(9, int(0.009 * W))                                                   # 글자 획은 이보다 가늘다 → 글자는 남는다
+    m = cv2.copyMakeBorder(m, r, r, r, r, cv2.BORDER_REPLICATE)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r)))[r:-r, r:-r].copy()
+    n, cc, st, _ = cv2.connectedComponentsWithStats(m, 8)
+    bx, by = 0.12 * W, 0.05 * H
+    cover, k = np.zeros((H, W), np.uint8), 0
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        on = int(x <= 2) + int(y <= 2) + int(x + w >= W - 2) + int(y + h >= H - 2)
+        if not on or on < 2 and a < 0.0012 * W * H and h < 0.05 * H:                        # 작은 것은 끝에 걸린 글자일 수 있다 → 남긴다
+            continue
+        flatly = (y <= 2 or y + h >= H - 2) and h < by and w > 0.02 * W          # 위나 아래 끝의 띠
+        corner = (y + h < 0.2 * H or y > 0.8 * H) and (x <= 2 or x + w >= W - 2) and (w < bx or on >= 2 and w < 2.5 * bx and h < 2 * by)
+        thin = (x <= 2 or x + w >= W - 2) and w < 0.022 * W and h > 3 * w          # 옆 끝의 가는 그늘
+        if flatly or corner or thin:
+            cover[cc == i] = 1
+            k += 1
+    if not k:
+        return flat, 0
+    cover = cv2.dilate(cover, np.ones((9, 9), np.uint8))
+    a = cv2.GaussianBlur(cover.astype(np.float32), (0, 0), 1.5)[..., None]
+    p = cv2.cvtColor(np.uint8([[np.clip(pap, 0, 255)]]), cv2.COLOR_LAB2BGR)[0, 0].astype(np.float32)
+    return np.clip(flat * (1 - a) + p * a, 0, 255).astype(np.uint8), k
 
 
 def drop_rings(flat, band=0.075):

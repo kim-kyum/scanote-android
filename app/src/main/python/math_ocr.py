@@ -269,6 +269,15 @@ def math_font(dirs):
     return None
 
 
+def light_font(font):
+    """가는 수식 글꼴(Latin Modern Math, TeX 문서의 글꼴). STIX는 이보다 굵다. 같은 폴더에 없으면 None"""
+    d = os.path.dirname(font)
+    for fn in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+        if fn.lower().replace("-", "").startswith(("latinmodernmath", "latinmodern_math")):
+            return os.path.join(d, fn)
+    return None
+
+
 def latex_svg(tex, size, font):
     """LaTeX → (SVG 조각 문자열(경로들), 너비, 높이, 기준선 위 높이). 실패하면 None."""
     try:
