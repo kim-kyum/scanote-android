@@ -54,6 +54,31 @@ def box_kinds(blocks, boxes, texts, W, H):
     return out
 
 
+CAPTION = re.compile(r"^\W*(그림|표|사진|자료|Figure|Fig\.?|Table)\s*[<\[(]?\s*[\dⅠ-Ⅻ]+([-–.]\d+)?", re.I)
+HEAD = re.compile(r"^\s*(\d{1,2}|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|[A-Z가-하])\s*[.)]\s*\S")
+
+
+def role(kind, text, cell=None):
+    """줄 하나의 구실. 같은 구실이면 한 쪽 안에서 글꼴과 크기가 같기 마련이다(그림 속 봄·여름·가을·겨울, 축의 눈금, 표의 칸,
+    1. 목적 / 2. 과정 같은 작은 제목). 짝이 될 만한 구실이 없으면 None. cell: 표 칸이면 (어느 표, 머리줄인가)"""
+    t = text.strip()
+    if not t:
+        return None
+    if cell is not None:
+        return ("칸",) + tuple(cell)
+    if kind in ("제목", "머리말·꼬리말"):
+        return None
+    if CAPTION.match(t):
+        return ("그림 설명",)
+    if CHOICE.match(t):
+        return ("선지",)
+    if kind == "낱글" or kind in ("한두 줄", "상자 이름표", "상자 글") and len(t) <= 8 and not t.endswith((".", "?", ",")) and not HEAD.match(t):
+        return ("이름표",)
+    if kind in ("문항", "한두 줄") and HEAD.match(t) and len(t) <= 16 and not t.endswith(("?", ".", "다", ",")):
+        return ("작은 제목",)
+    return ("본문",) if kind in BODY else None
+
+
 def ruled_tables(hlines, W, H):
     """세로선 없이 가로줄만 있는 표(교과서·논문의 표): 양 끝이 나란한 가로줄이 넷 넘게 고른 간격으로. hlines: [(x0, y, x1)] → [(x0, y0, x1, y1)]"""
     L = sorted((l for l in hlines if l[2] - l[0] > 0.2 * W), key=lambda l: l[1])

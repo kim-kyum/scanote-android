@@ -15,6 +15,9 @@
   {"op":"latex",  "id":…, "latex":"…"}
   {"op":"para",   "ids":[줄 id…], "text":"문단1\n문단2"}   워드처럼: 그 줄들을 지우고 글을 같은 글꼴·크기·너비로 다시 줄바꿈해 놓는다
                                                             (\n은 문단 나눔). 줄 수가 바뀌면 같은 글상자의 아래 요소를 그만큼 올리고 내린다.
+  {"op":"line",   "ids":[줄의 조각 id…], "text":"…", "right":x}   한 줄을 그 자리에서 고친다(커서로 치기). 안 바뀐 조각은 제자리,
+                                                            오른쪽 조각은 늘어난 만큼 민다. right를 넘거나 줄을 바꾸면 문단째 다시 놓는다(para)
+  {"op":"cell",   "table":표 id, "cell":번호, "text":"…"}   표의 칸 하나의 글을 통째로(빈 칸에도). 글꼴·크기·정렬은 그 칸, 없으면 이웃 칸을 따른다
 
 문단: 글상자(blocks) 안의 줄을 들여쓰기·짧게 끝난 줄·문단 사이 빈 줄·글머리(1. ① 가. - •)로 나눈 것.
 elements.json의 "paras"에 [{id, block, ids, text, …}]로 적어 앱이 문단째 고치는 데 쓴다.
@@ -71,8 +74,24 @@ def _hex(bgr):
     return S.to_hex(bgr) if bgr is not None and np.size(bgr) == 3 else None
 
 
+_LAYOUTS = {}
+
+
 def char_layout(el):
-    """글자 요소의 글자 하나하나 [왼쪽 x, 오른쪽 x](쪽 좌표), 위·아래 y."""
+    """글자 요소의 글자 하나하나 [왼쪽 x, 오른쪽 x](쪽 좌표), 위·아래 y. 고칠 때마다 쪽의 모든 줄을 다시 재므로 잰 것을 기억해 둔다."""
+    fc = el["face"]
+    key = (el["text"], fc.label, getattr(fc, "path", None), round(el["size"], 3), round(el.get("wsp", 0.0), 3), el.get("lang"))
+    r = _LAYOUTS.get(key)
+    if r is None:
+        if len(_LAYOUTS) > 4000:
+            _LAYOUTS.clear()
+        xs, top, bot = _char_layout(dict(el, x=0.0, y=0.0))
+        r = _LAYOUTS[key] = (tuple((a, b) for a, b in xs), top, bot)
+    x, y = el["x"], el["y"]
+    return [[a + x, b + x] for a, b in r[0]], r[1] + y, r[2] + y
+
+
+def _char_layout(el):
     f = el["face"].pil(el["size"])
     lang, words = el.get("lang"), el["text"].split(" ")
     starts = S.word_starts(f, words, lang)
@@ -125,7 +144,7 @@ def bbox(el, W, H):
             b = (min(p[0] for p in c), min(p[1] for p in c), max(p[0] for p in c), max(p[1] for p in c))
         return b
     else:
-        b = S.el_bbox(dict(el, xf=None), W, H, pad=0)
+        b = el.get("_bb") or S.el_bbox(dict(el, xf=None), W, H, pad=0)
     if el.get("xf") and t not in ("text", "math"):
         c = _xf_apply(el["xf"], [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])])
         b = (min(p[0] for p in c), min(p[1] for p in c), max(p[0] for p in c), max(p[1] for p in c))
@@ -176,12 +195,18 @@ def write_index(page_dir, page):
             items.append(it)
     blocks = _blocks_index(page.get("blocks") or [], items)
     paras = _paras_index(page)
+    more = {}
+    for name, fn in (("lines", lambda: _lines_index(page, items)), ("cells", lambda: _cells_index(page)), ("fonts", lambda: _fonts_index(page))):
+        try:
+            more[name] = fn()
+        except Exception as e:   # 줄·칸 목록이 없어도 예전처럼 문단째 고칠 수 있다
+            more[name + "_error"] = f"{type(e).__name__}: {str(e)[:80]}"
     try:
         idmap = write_idmap(page_dir, page)
     except Exception:
         idmap = None
     with open(os.path.join(page_dir, "elements.json"), "w", encoding="utf-8") as f:
-        json.dump(dict(W=W, H=H, items=items, blocks=blocks, paras=paras, idmap=idmap), f, ensure_ascii=False)
+        f.write(json.dumps(dict(W=W, H=H, items=items, blocks=blocks, paras=paras, idmap=idmap, **more), ensure_ascii=False))   # dump보다 dumps가 몇 배 빠르다
 
 
 # ───────────────────────── 요소 지도(누른 곳·끄는 그림) ─────────────────────────
@@ -359,6 +384,10 @@ def _base(id_):
     return str(id_).split(":")[0]
 
 
+def page_right(page):
+    return 0.97 * page["W"]
+
+
 def _right(el):
     xs, _, _ = char_layout(el)
     return xs[-1][1] if xs else el["x"]
@@ -377,17 +406,138 @@ def _line_groups(els):
     return lines
 
 
-def _join_lines(lines):
-    out = ""
+def _seq(lines, hard=None):
+    """줄(조각 목록)들 → (이은 글, 글자마다 어느 조각에서 왔나). 굵은 낱말 뒤의 조사처럼 틈 없이 붙은 조각은 띄지 않는다.
+    hard(앞 줄, 줄)이 참이면 줄 사이를 빈칸 대신 \\n으로 잇는다."""
+    out, src, prev = "", [], None
     for L in lines:
-        t = " ".join(e["text"] for e in L).strip()
-        if not out:
-            out = t
-        elif out.endswith("-") and t[:1].islower():   # 영어 낱말이 줄 끝에서 나뉜 것
-            out = out[:-1] + t
+        t, s = "", []
+        for a, b in zip([None] + L[:-1], L):
+            if a is not None and b["x"] - _right(a) > 0.13 * min(a["size"], b["size"]):
+                t += " "
+                s.append(a)
+            t += b["text"]
+            s += [b] * len(b["text"])
+        k = len(t) - len(t.lstrip())
+        t, s = t.strip(), s[k:]
+        s = s[:len(t)]
+        if out and t:
+            if out.endswith("-") and t[:1].islower():   # 영어 낱말이 줄 끝에서 나뉜 것
+                out, src = out[:-1], src[:-1]
+            else:
+                out += "\n" if hard is not None and hard(prev, L) else " "
+                src.append(src[-1])
+        out += t
+        src += s
+        prev = L
+    return out, src
+
+
+def _join_lines(lines):
+    return _seq(lines)[0]
+
+
+def _runs(src):
+    """글자마다의 조각 → [[시작, 끝, 조각 id]…](앱이 글 칸 안에서 굵은 낱말·색 글씨를 그대로 보이는 데 쓴다)"""
+    out = []
+    for k, e in enumerate(src):
+        if out and out[-1][2] == e["id"]:
+            out[-1][1] = k + 1
         else:
-            out += " " + t
+            out.append([k, k + 1, e["id"]])
     return out
+
+
+def _restyle(old, src, new):
+    """고친 글의 글자마다 어느 조각의 모양(글꼴·크기·색)을 쓸지: 남은 글자는 제 것, 새로 친 글자는 바로 앞 글자의 것."""
+    if old == new or not src:
+        return list(src)
+    a = 0
+    while a < min(len(old), len(new)) and old[a] == new[a]:
+        a += 1
+    b = 0
+    while b < min(len(old), len(new)) - a and old[len(old) - 1 - b] == new[len(new) - 1 - b]:
+        b += 1
+    mid, o0, o1 = [], a, len(old) - b
+    import difflib
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old[o0:o1], new[a:len(new) - b], autojunk=False).get_opcodes():
+        i1, i2 = i1 + o0, i2 + o0
+        if tag == "equal":
+            mid += src[i1:i2]
+        elif tag == "replace":
+            mid += [src[min(i1 + k, i2 - 1)] for k in range(j2 - j1)]
+        elif tag == "insert":
+            mid += [src[max(0, i1 - 1)]] * (j2 - j1)
+    return src[:a] + mid + src[len(old) - b:]
+
+
+def _wid(t, e, k=1.0):
+    return S.t_len(e["face"].pil(e["size"] * k), t, e.get("lang")) if t else 0.0
+
+
+def _split_runs(text, src):
+    """[(글, 조각)…]: 같은 조각의 글자끼리"""
+    out = []
+    for c, e in zip(text, src):
+        if out and out[-1][1] is e:
+            out[-1][0] += c
+        else:
+            out.append([c, e])
+    return out
+
+
+def _width(text, src, k=1.0):
+    return sum(_wid(t, e, k) for t, e in _split_runs(text, src))
+
+
+def _put_row(text, src, x, y, k=1.0):
+    """한 줄을 (x, 기준선 y)부터 놓은 글자 요소들(id 없음). 조각이 바뀌는 곳에서 나눈다."""
+    out = []
+    for t, e in _split_runs(text, src):
+        lead = len(t) - len(t.lstrip(" "))
+        if t.strip():
+            q = dict(e)
+            q.update(text=t.strip(), x=float(x + _wid(t[:lead], e, k)), y=float(y), size=e["size"] * k, wsp=0.0, edited=True, ctx=[], alts=[], deleted=False)
+            out.append(q)
+        x += _wid(t, e, k)
+    return out
+
+
+def _wrap(text, src, first, rest, k=1.0):
+    """한 문단을 줄로: 낱말(띄어쓰기) 단위, 한 낱말이 줄보다 길면 글자 단위로 끊는다. first/rest: 첫 줄·나머지 줄의 너비.
+    돌려주는 값: [(글, 글자마다의 조각)…]"""
+    words, i = [], 0
+    for w in text.split(" "):
+        words.append((i, i + len(w)))
+        i += len(w) + 1
+    out, cur = [], None
+    for a, b in words:
+        while True:
+            lim = rest if out else first
+            if cur is not None:
+                if _width(text[cur[0]:b], src[cur[0]:b], k) <= lim:
+                    cur = (cur[0], b)
+                    break
+                out.append(cur)
+                cur = None
+                continue
+            if b - a <= 1 or _width(text[a:b], src[a:b], k) <= lim:
+                cur = (a, b)
+                break
+            n = b
+            while n > a + 1 and _width(text[a:n], src[a:n], k) > lim:   # 너무 긴 낱말
+                n -= 1
+            out.append((a, n))
+            a = n
+    if cur is not None or not out:
+        out.append(cur or (0, 0))
+    rows = []
+    for a, b in out:
+        t = text[a:b]
+        l = len(t) - len(t.lstrip())
+        t2 = t.strip()
+        rows.append((t2, src[a + l:a + l + len(t2)]))
+    return rows
 
 
 def _ended_short(prev, L, right):
@@ -450,6 +600,161 @@ def _block_of(page, id_):
     return None
 
 
+def _room(it, items, W, edge):
+    """한 줄짜리 글상자의 줄이 어디까지 길어져도 되나: 오른쪽 이웃이나 둘러싼 상자의 오른쪽 변 앞, 없으면 쪽 끝"""
+    x0, y0, x1, y1 = it["bbox"]
+    ym, lim, pad = 0.5 * (it["top"] + it["bottom"]), min(0.97 * W, edge), 0.5 * it["size"]
+    for q in items:
+        a = q["bbox"]
+        if q is it or q["kind"] == "part" or not (a[1] < ym < a[3]):
+            continue
+        if a[0] >= x1 - 1:
+            lim = min(lim, a[0] - pad)
+        elif a[0] < x0 and a[2] > x1 and (q.get("shape") or q.get("group")):
+            lim = min(lim, a[2] - pad)
+    return max(lim, x1)
+
+
+def _lines_index(page, items):
+    """줄마다 {id, ids(왼쪽부터 조각들), text, runs, 자리} — 앱에서 줄을 누르면 그 자리에 커서를 놓고 고친다."""
+    by = {it["id"]: it for it in items}
+    todo = []
+    for lid, _, els in page["layers"]:
+        for e in els:
+            if e["type"] == "text" and not e.get("deleted"):
+                todo.append(e)
+    maths = [it["bbox"] for it in items if it["kind"] in ("math", "unread") and it.get("layer") in ("math", "unread")]
+    groups = {}
+    for e in todo:
+        groups.setdefault(by[e["id"]].get("block") or e["id"], []).append(e)
+    out, edge = [], max((it["bbox"][2] for it in items if it["kind"] == "text"), default=0.0)   # 쪽의 글이 닿는 오른쪽 끝
+    for bid, els in groups.items():
+        L_ = _line_groups(els)
+        alone = {id(P[0][0]) for P in _paragraphs(els) if len(P) == 1} if len(L_) > 1 else {id(L_[0][0])}   # 한 줄짜리 문단
+        right = max(_right(L[-1]) for L in L_)
+        for L in L_:
+            parts = [[L[0]]]
+            for a, b in zip(L, L[1:]):
+                r, sz = _right(a), max(a["size"], b["size"])
+                cut = b["x"] - r > 2.2 * sz or any(m[0] >= r - 0.3 * sz and m[2] <= b["x"] + 0.3 * sz and m[1] < a["y"] < m[3] + 0.4 * sz for m in maths)
+                parts.append([b]) if cut else parts[-1].append(b)
+            for k, P in enumerate(parts):
+                text, src = _seq([P])
+                f, x1 = P[0], _right(P[-1])
+                lim = max(right, x1) if id(L[0]) not in alone and k == len(parts) - 1 else \
+                    _room(dict(by[P[-1]["id"]], bbox=[f["x"], 0, x1, 0]), [q for q in items if q["id"] not in {e["id"] for e in P}], page["W"], edge)
+                b0 = [by[e["id"]] for e in P]
+                out.append(dict(id=f["id"], ids=[e["id"] for e in P], text=text, runs=_runs(src), x=round(f["x"], 1), x1=round(x1, 1),
+                                right=round(lim + 0.25 * f["size"], 1), baseline=round(f["y"], 1),
+                                top=min(q["top"] for q in b0), bottom=max(q["bottom"] for q in b0), size=round(f["size"], 2)))
+    return out
+
+
+def _cells(page):
+    """표의 칸마다 dict(table, k, box, els(글자), more(수식·못 읽은 글자·손글씨), g(표 묶음))"""
+    tabs = []
+    for lid, _, els in page["layers"]:
+        for e in els:
+            if e["type"] == "group" and isinstance(e.get("table"), dict) and e["table"].get("cells") and not e.get("deleted"):
+                cs = [tuple(float(v) for v in c[:4]) for c in e["table"]["cells"]]
+                if e.get("xf"):
+                    cs = [tuple(v for p in _xf_apply(e["xf"], [(c[0], c[1]), (c[2], c[3])]) for v in p) for c in cs]
+                tabs.append((e, cs))
+    if not tabs:
+        return []
+    out = [dict(table=e["id"], k=k, box=c, els=[], more=[], g=e) for e, cs in tabs for k, c in enumerate(cs)]
+    B = np.array([c["box"] for c in out], np.float64)
+    W, H = page["W"], page["H"]
+    for lid, _, els in page["layers"]:
+        if lid not in ("text", "math", "unread", "hand"):
+            continue
+        for e in els:
+            if e.get("deleted"):
+                continue
+            b = bbox(e, W, H)
+            cx, cy = 0.5 * (b[0] + b[2]), e["y"] - 0.33 * e["size"] if e["type"] == "text" else 0.5 * (b[1] + b[3])
+            hit = np.nonzero((B[:, 0] <= cx) & (cx <= B[:, 2]) & (B[:, 1] <= cy) & (cy <= B[:, 3]))[0]
+            if len(hit):
+                j = min(hit, key=lambda j: (B[j, 2] - B[j, 0]) * (B[j, 3] - B[j, 1]))
+                out[int(j)]["els" if e["type"] == "text" else "more"].append(e)
+    return out
+
+
+def _cell_lines(c):
+    """칸 안의 줄들과 (글, 글자마다의 조각). 다음 낱말이 들어갈 자리가 남았는데도 바뀐 줄은 일부러 바꾼 줄(\\n)"""
+    lines = _line_groups(c["els"])
+    pad = max([3.0] + [0.3 * e["size"] for e in c["els"][:1]])
+    wide = c["box"][2] - c["box"][0] - 2 * pad
+    text, src = _seq(lines, lambda a, L: _ended_short(a, L, a[0]["x"] + wide))
+    return lines, text, src
+
+
+def _cell_look(c, cells):
+    """칸의 글 모양: (본보기 글자 요소, 가로 정렬, 세로 정렬, 줄 간격, 왼쪽 여백). 빈 칸이면 같은 단·같은 행의 이웃 칸을 따른다."""
+    x0, y0, x1, y1 = c["box"]
+
+    def own(q):
+        a0, b0, a1, b1 = q["box"]
+        L = _line_groups(q["els"])
+        e = max(q["els"], key=lambda e: len(e["text"]))
+        l, r = min(R[0]["x"] for R in L) - a0, a1 - max(_right(R[-1]) for R in L)
+        near = max(0.10 * (a1 - a0), 0.7 * e["size"])
+        h = "center" if abs(l - r) < near else "left" if l < r else "right"
+        if h == "center" and min(l, r) < 0.8 * e["size"] and (len(L) > 1 and max(R[0]["x"] for R in L) - min(R[0]["x"] for R in L) < 0.3 * e["size"]):
+            h = "left"      # 칸을 꽉 채운 여러 줄: 왼쪽 끝이 나란하면 왼쪽 맞춤
+        t, b = L[0][0]["y"] - 0.75 * e["size"] - b0, b1 - L[-1][0]["y"] - 0.1 * e["size"]
+        v = "top" if b > 1.2 * e["size"] and t < 0.4 * b else "center"
+        g = [q_[0]["y"] - p_[0]["y"] for p_, q_ in zip(L, L[1:])]
+        return e, h, v, float(np.median(g)) / e["size"] if g else 1.35, l
+
+    if c["els"]:
+        return own(c)
+    same = [q for q in cells if q["table"] == c["table"] and q["els"]]
+    tol = 4.0
+    top = min((q["box"][1] for q in cells if q["table"] == c["table"]), default=0.0) + tol
+    # 같은 단에서 고르되 머리줄은 본문 칸의 본보기로 쓰지 않는다
+    col = [q for q in same if abs(q["box"][0] - x0) < tol and abs(q["box"][2] - x1) < tol and (q["box"][1] <= top) == (y0 <= top)]
+    row = [q for q in same if abs(q["box"][1] - y0) < tol and abs(q["box"][3] - y1) < tol]
+    pool = sorted(col, key=lambda q: abs(q["box"][1] - y0)) or sorted(row, key=lambda q: abs(q["box"][0] - x0)) or \
+        sorted(same, key=lambda q: abs(q["box"][1] - y0) + abs(q["box"][0] - x0))
+    if not pool:
+        return None
+    looks = [own(q) for q in pool[:5]]
+    e = looks[0][0]
+    hs = [l[1] for l in looks]
+    h = max(set(hs), key=lambda v: (hs.count(v), v == "center"))
+    return e, h, looks[0][2], looks[0][3], float(np.median([l[4] for l in looks if l[1] == h]))
+
+
+def _cells_index(page):
+    cells = _cells(page)
+    out = []
+    for c in cells:
+        look = _cell_look(c, cells)
+        if look is None:
+            f = next((e for lid, _, els in page["layers"] for e in els if e["type"] == "text" and not e.get("deleted")), None)
+            if f is None:
+                continue
+            look = (f, "center", "center", 1.35, 0.5 * f["size"])
+        _, text, src = _cell_lines(c) if c["els"] else (None, "", [])
+        e = look[0]
+        out.append(dict(table=c["table"], k=c["k"], box=[round(v, 1) for v in c["box"]], text=text, runs=_runs(src), ids=[q["id"] for q in c["els"]],
+                        math=any(q["type"] == "math" for q in c["more"]), look=e["id"], size=round(e["size"], 2), color=_hex(e["bgr"]), font=e["face"].label,
+                        align=look[1], valign=look[2], pitch=round(look[3], 3), left=round(max(0.0, look[4]), 1)))
+    return out
+
+
+def _fonts_index(page):
+    out = {}
+    for lid, _, els in page["layers"]:
+        for e in els:
+            if e["type"] == "text" and not e.get("deleted"):
+                fc = e["face"]
+                out.setdefault(fc.label, dict(font_path=getattr(fc, "path", None), font_index=int(getattr(fc, "index", 0) or 0), family=fc.family,
+                                              font_var=[float(v) for v in (getattr(fc, "var", None) or [])], weight=fc.weight, italic=bool(fc.italic)))
+    return out
+
+
 def _paras_index(page):
     out = []
     for B in page.get("blocks") or []:
@@ -468,8 +773,9 @@ def _paras_index(page):
             xs = [e for L in P for e in L]
             _, top, _ = char_layout(first)
             _, _, bot = char_layout(P[-1][0])
+            text, src = _seq(P)
             out.append(dict(
-                id=f"{B['id']}.{k + 1}", block=B["id"], ids=[e["id"] for e in xs], text=_join_lines(P),
+                id=f"{B['id']}.{k + 1}", block=B["id"], ids=[e["id"] for e in xs], text=text, runs=_runs(src),
                 lines=len(P), x_first=round(first["x"], 1), x_rest=round(P[1][0]["x"] if len(P) > 1 else left, 1),
                 right=round(right, 1), baseline=round(first["y"], 1),
                 pitch=round(float(np.median(gaps)) if gaps else 1.4 * first["size"], 1),
@@ -616,6 +922,8 @@ class _Page:
         Bk = next((b for b in self.p.get("blocks") or [] if b["id"] == bid), None) if bid else None
         if Bk is not None and Bk.get("cell"):   # 표의 칸: 칸 너비(안쪽 여백만큼 뺀)까지 쓴다
             right = max(right, Bk["cell"][2] - max(3.0, 0.35 * blines[0][0]["size"]))
+        elif op.get("right"):   # 한 줄짜리 문단: 앱이 알려 준 빈자리까지
+            right = max(right, float(op["right"]))
         paras = _paragraphs(els, left, right)
         lines = [L for P in paras for L in P]
         first = lines[0][0]
@@ -627,49 +935,32 @@ class _Page:
         p_gaps = [b[0][0]["y"] - a[-1][0]["y"] - pitch for a, b in zip(paras, paras[1:])]
         pgap = max(0.0, float(np.median(p_gaps))) if p_gaps else 0.0
         old_last = lines[-1][0]["y"]
-        size, lang = first["size"], first.get("lang")
-        f = first["face"].pil(size)
-
-        def width(t):
-            return S.t_len(f, t, lang)
-
-        def wrap(text, x0, x1):
-            """한 문단을 줄로: 낱말(띄어쓰기) 단위, 한 낱말이 줄보다 길면 글자 단위로 끊는다."""
-            out, cur = [], ""
-            for w in text.split(" "):
-                cand = (cur + " " + w) if cur else w
-                lim = (x1 - (x0[0] if not out else x0[1]))
-                if width(cand) <= lim or not cur and width(w) <= lim:
-                    cur = cand
-                    continue
-                if cur:
-                    out.append(cur)
-                    cur = ""
-                lim = x1 - (x0[0] if not out else x0[1])
-                while width(w) > lim and len(w) > 1:   # 너무 긴 낱말
-                    k = len(w)
-                    while k > 1 and width(w[:k]) > lim:
-                        k -= 1
-                    out.append(w[:k])
-                    w = w[k:]
-                    lim = x1 - x0[1]
-                cur = w
-            if cur or not out:
-                out.append(cur)
-            return out
-
-        placed = []   # (x, y, text)
-        y = first["y"]
-        for pi, ptxt in enumerate(op.get("text", "").split("\n")):
+        # 옛 글과 견주어 글자마다 어느 조각의 모양을 쓸지 정한다: 굵은 낱말·색 글씨가 문단을 고쳐도 남는다
+        old, osrc = "", []
+        for P in paras:
+            t_, s_ = _seq(P)
+            if old:
+                old += "\n"
+                osrc.append(osrc[-1])
+            old += t_
+            osrc += s_
+        text = op.get("text", "")
+        src = _restyle(old, osrc, text)
+        placed = []   # (x, y, 글, 글자마다의 조각)
+        y, at = first["y"], 0
+        for pi, ptxt in enumerate(text.split("\n")):
             if pi > 0:
                 y += pitch + pgap
             xf, xr = x_first, x_rest   # 새 문단도 첫 문단과 같은 들여쓰기·내어쓰기
-            rows = wrap(ptxt.strip(), (xf, xr), right + 0.5)
-            for ri, row in enumerate(rows):
+            lead = len(ptxt) - len(ptxt.lstrip())
+            core = ptxt.strip()
+            rows = _wrap(core, src[at + lead:at + lead + len(core)], right + 0.5 - xf, right + 0.5 - xr)
+            at += len(ptxt) + 1
+            for ri, (row, rs) in enumerate(rows):
                 if ri > 0:
                     y += pitch
-                if row.strip():
-                    placed.append((xf if ri == 0 else xr, y, row.strip()))
+                if row:
+                    placed.append((xf if ri == 0 else xr, y, row, rs))
         new_last = y
         # 옛 줄 지우고 새 줄 넣기(첫 줄 자리에)
         self.gen = getattr(self, "gen", 0) + 1
@@ -678,17 +969,191 @@ class _Page:
         for e in els:
             e["deleted"] = True
         news = []
-        for n, (x, yy, t) in enumerate(placed):
-            q = dict(first)
-            q.update(text=t, x=float(x), y=float(yy), wsp=0.0, id=f"{_base(first['id'])}:p{self.gen}.{n + 1}",
-                     edited=True, ctx=[], deleted=False)
-            news.append(q)
+        for x, yy, t, rs in placed:
+            for q in _put_row(t, rs, x, yy):
+                q["id"] = f"{_base(first['id'])}:p{self.gen}.{len(news) + 1}"
+                news.append(q)
         layer[k0 + 1:k0 + 1] = news
         # 워드처럼: 줄 수가 바뀐 만큼 같은 단(가로로 겹치는 범위)에서 문단 아래에 있는 것을 모두 밀고 당긴다.
         # 글상자를 둘러싼 테두리 상자는 아래 변만 늘이고 줄인다.
         dy = new_last - old_last
-        if abs(dy) > 0.5:
+        if abs(dy) > 0.5 and not (Bk is not None and Bk.get("cell")):   # 표의 칸이 길어져도 아래 행을 밀지 않는다
             self.shift_below(els + news, left, right, first, old_last, pitch, dy, bid)
+        self._reindex()
+        return True
+
+    def line(self, op):
+        """한 줄을 그 자리에서 고친다. 바뀌지 않은 조각은 한 치도 안 움직이고, 고친 곳 오른쪽의 조각만 늘어난 만큼 민다."""
+        els = [self.get(i) for i in op.get("ids", []) if i in self.index]
+        els = sorted((e for e in els if e.get("type") == "text" and not e.get("deleted")), key=lambda e: e["x"])
+        if not els:
+            return False
+        new = op.get("text", "")
+        old, osrc = _seq([els])
+        if new == old:
+            return True
+        if not new.strip():
+            for e in els:
+                e["deleted"] = True
+            return True
+        flat = new.replace("\n", " ")
+        runs = _split_runs(flat.rstrip(), _restyle(old, osrc, new)) if "\n" not in new else None
+        if runs is not None:
+            order = {id(e): k for k, e in enumerate(els)}
+            x, prev, news, seen = els[0]["x"], None, [], set()
+            for t, e in runs:
+                core, lead = t.strip(), len(t) - len(t.lstrip(" "))
+                if prev is not None and order[id(e)] == order[id(prev)] + 1 and (lead > 0 or tail) == (e["x"] - _right(prev) > 0.13 * min(e["size"], prev["size"])):
+                    x += e["x"] - _right(prev)      # 이웃 조각과의 틈은 원래대로
+                else:
+                    x += tail_w + _wid(" " * lead, e) if prev is not None else 0.0
+                tail, tail_w = t.endswith(" "), _wid(" " * (len(t) - len(t.rstrip(" "))), e)
+                if core:
+                    q = dict(e)
+                    q.update(text=core, x=float(x), deleted=False)
+                    if core != e["text"]:
+                        q.update(edited=True, ctx=[], alts=[])
+                    if id(e) in seen:
+                        self.gen = getattr(self, "gen", 0) + 1
+                        q["id"] = f"{_base(e['id'])}:l{self.gen}"
+                    seen.add(id(e))
+                    news.append(q)
+                    x = _right(q)
+                    prev = e
+            lim = float(op.get("right") or 0) or page_right(self.p)
+            if x <= max(lim, _right(els[-1])) + 0.5 or op.get("fit") == "keep":
+                dx = x - _right(els[-1])
+                li, k0, _ = self.index[els[0]["id"]]
+                layer = self.p["layers"][li][2]
+                bid = _block_of(self.p, els[0]["id"])
+                if bid and abs(dx) > 0.5:           # 같은 줄 오른쪽에 바로 이어진 수식·조각
+                    self.push_right(els, dx, bid)
+                for e in els:
+                    e["deleted"] = True
+                keep = {q["id"] for q in news}
+                layer[:] = [e for e in layer if e["id"] not in keep]
+                at = min(k0, len(layer))
+                layer[at:at] = news
+                self._reindex()
+                return True
+        # 넘치거나 줄을 바꿨다 → 이 줄이 든 문단째 다시 놓는다
+        bid = _block_of(self.p, els[0]["id"])
+        mine = {id(e) for e in els}
+        P = None
+        if bid:
+            P = next((P for P in _paragraphs(_block_text_els(self.p, bid)) if any(id(e) in mine for L in P for e in L)), None)
+        if P is None:
+            P = [els]
+        t, s = _seq(P)
+        k = [i for i, e in enumerate(s) if id(e) in mine]
+        a, b = k[0], k[-1] + 1
+        while a > 0 and t[a - 1] != " " and id(s[a - 1]) in mine:
+            a -= 1
+        if b < len(t) and t[b - 1] == " ":
+            b -= 1
+        return self.para(dict(op="para", ids=[e["id"] for L in P for e in L], text=t[:a] + new.strip(" ") + t[b:], right=op.get("right")))
+
+    def push_right(self, els, dx, bid):
+        """줄이 dx만큼 길어졌을 때, 바로 오른쪽에 이어진 같은 글상자 줄의 수식·글자를 민다(멀리 떨어진 것은 그대로)."""
+        W, H = self.p["W"], self.p["H"]
+        x1, y, sz = _right(els[-1]), els[-1]["y"], els[-1]["size"]
+        near = []
+        for lid, _, L in self.p["layers"]:
+            if lid not in ("text", "math", "unread"):
+                continue
+            for e in L:
+                if e.get("deleted") or any(e is q for q in els):
+                    continue
+                b = bbox(e, W, H)
+                if b[0] >= x1 - 0.3 * sz and b[1] < y - 0.2 * sz < b[3]:
+                    near.append((b[0], b[2], e))
+        near.sort(key=lambda q: q[0])
+        for a, b, e in near:
+            if a - x1 > 1.2 * sz:
+                break
+            if e["type"] == "text":
+                e["x"] += dx
+            elif e["type"] == "math":
+                e["tx"] += dx
+            else:
+                e["xf"] = _mul((1, 0, 0, 1, dx, 0), e.get("xf") or (1, 0, 0, 1, 0, 0))
+            x1 = max(x1, b)
+
+    def cell(self, op):
+        """표의 칸 하나의 글을 통째로 바꾼다(빈 칸에도 넣는다). 칸 너비에 맞춰 줄을 바꾸고, 넘치면 60%까지 줄인다."""
+        cells = _cells(self.p)
+        c = next((c for c in cells if c["table"] == op.get("table") and c["k"] == int(op.get("cell", -1))), None)
+        if c is None:
+            return False
+        look = _cell_look(c, cells)
+        if look is None:
+            f = next((e for lid, _, els in self.p["layers"] for e in els if e["type"] == "text"), None)
+            if f is None:
+                return False
+            look = (f, "center", "center", 1.35, 0.5 * f["size"])
+        e0, h, v, pitch, left = look
+        text = op.get("text", "").strip("\n")
+        if c["els"]:
+            _, old, osrc = _cell_lines(c)
+            src = _restyle(old, osrc, text)
+        else:
+            src = [e0] * len(text)
+        x0, y0, x1, y1 = c["box"]
+        pad = min(max(3.0, 0.3 * e0["size"]), 0.12 * (x1 - x0))
+        lpad = min(max(pad, left), 0.3 * (x1 - x0)) if h == "left" else pad
+        w = x1 - x0 - pad - lpad
+        k, wish = 1.0, pitch
+        while True:
+            rows, at = [], 0
+            for ptxt in text.split("\n"):
+                lead = len(ptxt) - len(ptxt.lstrip())
+                core = ptxt.strip()
+                rows += _wrap(core, src[at + lead:at + lead + len(core)], w, w, k)
+                at += len(ptxt) + 1
+            sz = max((e["size"] for _, s in rows for e in s), default=e0["size"]) * k
+            free = y1 - y0 - 1.25 * sz              # 줄이 여럿이라 빠듯하면 줄 사이부터 좁힌다
+            pitch = min(wish, max(1.12, free / (len(rows) - 1) / sz)) if len(rows) > 1 else wish
+            high = (len(rows) - 1) * pitch * sz
+            words = [m.span() for m in _re.finditer(r"[^ \n]+", text)]
+            long = max((_width(text[a:b], src[a:b], k) for a, b in words if b - a <= 12), default=0.0)   # 짧은 낱말은 쪼개지 말고 줄인다
+            if (high <= max(free, 0.0) + 1 and long <= w) or k <= 0.6:
+                break
+            k = max(0.6, k * 0.95)
+        base = 0.5 * (y0 + y1) - 0.5 * (len(rows) - 1) * pitch * sz + 0.34 * sz
+        if v == "top" and c["els"]:
+            base = min(e["y"] for e in c["els"])
+        elif v == "top":
+            base = min(base, y0 + pad + 0.8 * sz)
+        elif len(rows) == 1 and k == 1.0:           # 한 줄이면 같은 행의 한 줄짜리 칸들과 밑줄을 맞춘다
+            same = [q["els"] for q in cells if q is not c and q["els"] and abs(q["box"][1] - y0) < 4 and abs(q["box"][3] - y1) < 4]
+            ys = [L[0]["y"] for L in same if max(e["y"] for e in L) - min(e["y"] for e in L) < 0.3 * sz and abs(L[0]["size"] - sz) < 0.15 * sz]
+            if c["els"]:
+                ys = [e["y"] for e in c["els"]] if len(_line_groups(c["els"])) == 1 else ys
+            if ys and abs(float(np.median(ys)) - base) < 0.5 * sz:
+                base = float(np.median(ys))
+        self.gen = getattr(self, "gen", 0) + 1
+        root, news = f"{c['table']}c{c['k']}", []
+        for i, (t, s) in enumerate(rows):
+            if not t:
+                continue
+            tw = _width(t, s, k)
+            x = x0 + lpad if h == "left" else x1 - pad - tw if h == "right" else 0.5 * (x0 + x1 - tw)
+            news += _put_row(t, s, x, base + i * pitch * sz, k)
+        for n, q in enumerate(news):
+            q["id"] = f"{root}:p{self.gen}.{n + 1}"
+        for e in c["els"] + c["more"]:
+            e["deleted"] = True
+        tl = next((L for L in self.p["layers"] if L[0] == "text"), None)
+        if tl is None:
+            return False
+        tl[2].extend(news)
+        blocks = self.p.setdefault("blocks", [])
+        mem = {_base(e["id"]) for e in c["els"]}
+        B = next((b for b in blocks if root in b["members"] or mem & {_base(m) for m in b["members"]}), None)
+        if B is None:       # 비어 있던 칸: 표를 고르거나 옮길 때 함께 가게 글상자를 만들어 둔다
+            blocks.append(dict(id="b" + root, members=[root], frame=c["table"], cell=[float(q) for q in c["box"]]))
+        elif root not in B["members"]:
+            B["members"].append(root)
         self._reindex()
         return True
 
@@ -701,9 +1166,16 @@ class _Page:
             B = next((b for b in self.p.get("blocks") or [] if b["id"] == bid), None)
             frame = B.get("frame") if B else None
         line_bot = old_last + 0.35 * pitch   # 옛 마지막 줄의 아래
+        # 같은 줄 왼쪽에 따로 있는 조각(내어 쓴 문항 번호 "5.")은 제 줄을 따라간다
+        T = [e for lid, _, L in self.p["layers"] if lid == "text" for e in L if id(e) not in gone and not e.get("deleted")]
+        moved = [e for e in T if e["y"] > old_last + 0.3 * pitch and min(_right(e), right + 20) - max(e["x"], left - 20) >= 0.3 * (_right(e) - e["x"])]
+        stray = {id(e) for e in T if e["x"] < left - 20 and any(abs(e["y"] - q["y"]) < 0.3 * e["size"] and 0 < q["x"] - e["x"] < 3.5 * e["size"] for q in moved)}
         for lid, _, L in self.p["layers"]:
             for e in L:
                 if id(e) in gone or e.get("deleted"):
+                    continue
+                if id(e) in stray:
+                    e["y"] += dy
                     continue
                 b = bbox(e, W, H)
                 w = max(1.0, b[2] - b[0])
@@ -737,6 +1209,10 @@ class _Page:
             return ok
         if op.get("op") == "para":
             return self.para(op)
+        if op.get("op") == "line":
+            return self.line(op)
+        if op.get("op") == "cell":
+            return self.cell(op)
         id_ = op.get("id")
         if id_ not in self.index:
             return False
@@ -833,11 +1309,34 @@ class _Page:
         return True
 
 
+_LOADED = {}
+
+
+def _load(page_dir):
+    """elements.pkl 읽기. 글을 치는 동안 같은 쪽을 거듭 읽으므로, 도형의 상자(편집은 xf만 바꾼다)를 미리 재 둔 것을 하나 기억한다."""
+    path = os.path.join(page_dir, "elements.pkl")
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key not in _LOADED:
+        with open(path, "rb") as f:
+            page = pickle.load(f)
+        for _, _, els in page["layers"]:
+            for el in els:
+                for e in el["items"] if el["type"] == "group" else [el]:
+                    if e["type"] not in ("text", "math", "image", "group"):
+                        try:
+                            e["_bb"] = tuple(S.el_bbox(dict(e, xf=None), page["W"], page["H"], pad=0))
+                        except Exception:
+                            pass
+        _LOADED.clear()
+        _LOADED[key] = pickle.dumps(page, protocol=4)
+    return pickle.loads(_LOADED[key])
+
+
 def apply_edits(page_dir, edits, faces=None):
     """원본 요소에 작업 목록을 차례로 적용해 result.svg·page.pdf·elements.json을 다시 만든다.
     돌려주는 값: {"applied": n, "failed": [작업 번호…]}"""
-    with open(os.path.join(page_dir, "elements.pkl"), "rb") as f:
-        page = pickle.load(f)
+    page = _load(page_dir)
     pg = _Page(page, faces or [])
     failed = []
     for i, op in enumerate(edits or []):

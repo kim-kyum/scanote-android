@@ -272,6 +272,16 @@ def cut_spread(img):
     return out
 
 
+def _seen(q, W, H):
+    """네 변마다 사진 안에 보이는 길이의 몫"""
+    t = np.linspace(0, 1, 101)[:, None]
+    out = []
+    for i in range(4):
+        p = q[i] * (1 - t) + q[(i + 1) % 4] * t
+        out.append(float(((p[:, 0] > 0) & (p[:, 1] > 0) & (p[:, 0] < W - 1) & (p[:, 1] < H - 1)).mean()))
+    return out
+
+
 def find(img, side=480, fine=1200, n=16, min_iou=0.985, spread=True):
     """돌려주는 값: dict(quad (4,2) TL TR BR BL, edges 변 네 개 [(n+1,2)], poly 윤곽, iou, area(사진 대비), color) 또는 None. 좌표는 img의 px."""
     cut = cut_spread(img) if spread else None
@@ -303,12 +313,15 @@ def find(img, side=480, fine=1200, n=16, min_iou=0.985, spread=True):
             last = A
             p = c.reshape(-1, 2)
             edge = (p[:, 0] <= 1) | (p[:, 1] <= 1) | (p[:, 0] >= W - 2) | (p[:, 1] >= H - 2)
-            if edge.mean() > 0.04:   # 종이가 사진 밖으로 넘친다 → 네 변을 다 볼 수 없다
+            if edge.mean() > 0.15:   # 종이가 사진 밖으로 넘친다 → 네 변을 다 볼 수 없다
                 continue
             q = _hull_quad(c)
             if q is None:
                 continue
             q = _straight(c, q, D)
+            # 모서리 하나가 사진 밖으로 조금 나간 것(1054: 표 아래 40%가 통째로 잘렸다)은 보이는 변을 이어 모서리를 짐작한다
+            if edge.mean() > 0.04 and (min(_seen(q, W, H)) < 0.6 or (q < -0.03 * D).any() or (q > np.float64([W, H]) + 0.03 * D).any()):
+                continue
             M, Q = _fill((H, W), c), _fill((H, W), q)
             v = _iou(M, Q)
             if v >= min_iou:
@@ -335,6 +348,10 @@ def find(img, side=480, fine=1200, n=16, min_iou=0.985, spread=True):
                     q2 = q3
     C = c.reshape(-1, 2).astype(np.float64)
     q2 = _straight(c, q2, D2)
+    h2, w2 = lab2.shape[:2]                                                      # 사진 끝에 걸린 점은 종이 끝이 아니다
+    inn = (C[:, 0] > 2) & (C[:, 1] > 2) & (C[:, 0] < w2 - 3) & (C[:, 1] < h2 - 3)
+    if 0.04 < 1 - inn.mean():
+        C = C[inn]
     fs = [_side(C, q2[i], q2[(i + 1) % 4], 0.03 * D2, 5 if fine else 3) for i in range(4)]
     u = np.linspace(0, 1, 65)
     cur = [f(u) if f else np.linspace(q2[i], q2[(i + 1) % 4], 65) for i, f in enumerate(fs)]

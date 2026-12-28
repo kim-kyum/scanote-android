@@ -992,7 +992,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         updateUndo()
     }
 
-    override fun onSelectTap(x: Float, y: Float) = editor.tap(x, y)
+    override fun onSelectTap(x: Float, y: Float) = editor.touch(x, y)
+    override fun onSelectHold(x: Float, y: Float) = editor.hold(x, y)
     override fun onSelectDrag(x0: Float, y0: Float, x1: Float, y1: Float, done: Boolean) = editor.drag(x0, y0, x1, y1)
     override fun onSelectMoved(dx: Float, dy: Float) = editor.moved(dx, dy)
     override fun onSelectDoubleTap(x: Float, y: Float) = editor.editAt(x, y)

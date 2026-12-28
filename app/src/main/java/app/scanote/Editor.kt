@@ -78,9 +78,15 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             val pa = o.optJSONArray("paras")
             paras = if (pa == null) emptyList() else List(pa.length()) { pa.getJSONObject(it) }
             hasParas = pa != null
+            fun list(k: String) = o.optJSONArray(k)?.let { l -> List(l.length()) { l.getJSONObject(it) } }
+            hasLines = o.has("lines") || o.has("lines_error")
+            lines = list("lines") ?: emptyList()
+            cells = list("cells") ?: emptyList()
+            fonts = o.optJSONObject("fonts") ?: JSONObject()
             loadIdmap(o.optJSONObject("idmap"))
         } catch (_: Exception) {
             items = emptyList(); blocks = emptyList(); paras = emptyList(); hasParas = false
+            lines = emptyList(); cells = emptyList(); hasLines = false
             idm = null
         }
     }
@@ -189,9 +195,231 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         return bmp to RectF(bx0 / idS, by0 / idS, (bx1 + 1) / idS, (by1 + 1) / idS)
     }
 
-    // ───────────── 문단 고치기(워드처럼) ─────────────
-    // 글자를 두 번 톡(또는 '글 고치기')하면 그 문단 자리에 같은 글꼴·크기·줄 간격·너비의 글 칸이 열린다.
-    // 커서·여러 줄에 걸친 고르기·자유로운 입력이 되고, '완료'하면 엔진이 같은 글꼴로 다시 줄바꿈해 놓는다(op=para).
+    // ───────────── 글 고치기(워드처럼) ─────────────
+    // 글자를 톡 누르면 그 줄 자리에 같은 글꼴·크기의 글 칸이 열리고, 누른 글자 옆에 커서가 놓인다(op=line).
+    // 표에서는 칸 하나가 글 칸이 된다. 빈 칸에도 칠 수 있다(op=cell). '문단째'를 누르면 문단 전체를 연다(op=para).
+    // 다른 줄·칸을 누르면 지금 것을 저장하고 그리로 옮겨 간다. 옮기기·글꼴·색은 길게 누르거나 '고르기'로.
+    private var lines: List<JSONObject> = emptyList()
+    private var cells: List<JSONObject> = emptyList()
+    private var fonts = JSONObject()
+    private var hasLines = false
+    private var peMode = "para"             // para, line, cell
+    private var peTarget = JSONObject()     // 고치는 줄이나 칸
+    private var afterCommit: (() -> Unit)? = null
+
+    private fun lineOf(id: String) = lines.firstOrNull { l ->
+        val ids = l.optJSONArray("ids") ?: return@firstOrNull false
+        (0 until ids.length()).any { ids.getString(it) == id }
+    }
+
+    private fun cellAt(x: Float, y: Float) = cells.filter { c ->
+        val b = arr4(c, "box") ?: return@filter false
+        x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]
+    }.minByOrNull { arr4(it, "box")!!.let { b -> (b[2] - b[0]) * (b[3] - b[1]) } }
+
+    /** 줄·칸의 글에서 조각 t의 (쪽 좌표) x에 놓일 커서 자리 */
+    private fun cursorIn(o: JSONObject, t: JSONObject, x: Float): Int {
+        val ch = t.optJSONArray("chars") ?: return 0
+        var k = charAt(t, x)
+        ch.optJSONArray(k)?.let { if (x > (it.optDouble(0) + it.optDouble(1)) / 2) k++ }
+        val rs = o.optJSONArray("runs") ?: return k
+        for (i in 0 until rs.length()) {
+            val r = rs.getJSONArray(i)
+            if (r.getString(2) != t.optString("id")) continue
+            val n = r.getInt(1) - r.getInt(0)
+            if (k <= n) return r.getInt(0) + k
+            k -= n
+        }
+        return o.optString("text").length
+    }
+
+    /** 톡: 글자나 표의 칸이면 그 자리에 커서를 놓고 고치기 시작, 다른 것이면 고르기 */
+    fun touch(x: Float, y: Float) {
+        if (!active) return
+        if (!hasLines) { if (textAt(x, y) != null) refreshThen { if (hasLines) touch(x, y) } else tap(x, y); return }
+        lastTap = floatArrayOf(x, y)
+        val ph = pixelHit(x, y)
+        val c = cellAt(x, y)
+        if (c != null && !c.optBoolean("math")) {
+            // 칸 안의 그림·수식을 눌렀으면 그것을 고른다. 표의 줄이나 칸을 칠한 색은 칸을 누른 것으로 본다
+            val b = arr4(c, "box")!!
+            val other = ph != null && ph.optString("kind") != "text" && ph.optString("kind") != "unread" &&
+                ph.optString("id") != c.optString("table") && ph.optString("parent") != c.optString("table") &&
+                arr4(ph, "bbox")!!.let { (it[2] - it[0]) * (it[3] - it[1]) < 0.6f * (b[2] - b[0]) * (b[3] - b[1]) }
+            if (!other) {
+                val t = textAt(x, y)?.takeIf { t -> c.optJSONArray("ids")?.let { a -> (0 until a.length()).any { a.getString(it) == t.optString("id") } } == true }
+                val at = if (t != null) cursorIn(c, t, x) else c.optString("text").length
+                switchTo("cell", c, at)
+                return
+            }
+        }
+        val t = if (ph != null && ph.optString("kind") != "text") null else textAt(x, y) ?: ph
+        val l = t?.let { lineOf(it.optString("id")) }
+        if (t != null && l != null) { switchTo("line", l, cursorIn(l, t, x)); return }
+        if (pe != null) { finishPara(true); return }   // 빈 곳을 누르면 저장하고 닫는다
+        tap(x, y)
+    }
+
+    /** 길게 누르기: 고치지 않고 고른다(옮기기·글꼴·색·지우기) */
+    fun hold(x: Float, y: Float) {
+        if (pe != null) thenDo { tap(x, y) } else tap(x, y)
+    }
+
+    /** 고치던 글을 저장하고, 쪽이 새로 그려진 다음 f를 한다 */
+    private fun thenDo(f: () -> Unit) {
+        val n = seq
+        finishPara(true)
+        if (seq != n) afterCommit = f else f()
+    }
+
+    private fun switchTo(mode: String, o: JSONObject, at: Int) {
+        val op = pendingOp()
+        val dirty = previewApplied
+        openBox(mode, o, o.optString("text"), at, at)
+        if (op != null || dirty) commit(op)
+    }
+
+    private fun nextCell() {
+        val b = arr4(peTarget, "box") ?: return
+        val same = cells.filter { it.optString("table") == peTarget.optString("table") && !it.optBoolean("math") }
+            .sortedWith(compareBy({ Math.round(arr4(it, "box")!![1] / maxOf(6f, 0.3f * (b[3] - b[1]))) }, { arr4(it, "box")!![0] }))
+        val i = same.indexOfFirst { it.optInt("k") == peTarget.optInt("k") }
+        val c = same.getOrNull(i + 1) ?: run { finishPara(true); return }
+        switchTo("cell", c, c.optString("text").length)
+        arr4(c, "box")?.let { pageView.reveal(RectF(it[0], it[1], it[2], it[3])) }
+    }
+
+    /** 지금 글 칸의 내용을 저장할 작업(바뀐 것이 없으면 null) */
+    private fun pendingOp(): JSONObject? {
+        val txt = (pe ?: return null).text.toString().replace("\r", "")
+        return if (txt == peOrig) null else opFor(txt)
+    }
+
+    private fun opFor(txt: String): JSONObject = when (peMode) {
+        "line" -> JSONObject().put("op", "line").put("ids", peTarget.getJSONArray("ids")).put("text", txt).put("right", peTarget.optDouble("right"))
+        "cell" -> JSONObject().put("op", "cell").put("table", peTarget.optString("table")).put("cell", peTarget.optInt("k")).put("text", txt)
+        else -> JSONObject().put("op", "para").put("ids", paraIds(peParas)).put("text", txt)
+    }
+
+    /** 굵은 낱말·색 글씨를 글 칸 안에서도 그대로 보이게 하는 글자 모양 */
+    private class RunSpan(val tf: android.graphics.Typeface, val ratio: Float, val col: Int) : android.text.style.MetricAffectingSpan() {
+        override fun updateMeasureState(p: android.text.TextPaint) { p.typeface = tf; p.textSize = p.textSize * ratio }
+        override fun updateDrawState(p: android.text.TextPaint) { updateMeasureState(p); p.color = col }
+    }
+
+    private fun colorOf(o: JSONObject?) = try { Color.parseColor(o!!.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK }
+
+    private fun styled(text: String, runs: JSONArray?, base: Double): CharSequence {
+        val s = android.text.SpannableStringBuilder(text)
+        if (runs == null || runs.length() < 2) return s
+        for (i in 0 until runs.length()) {
+            val r = runs.getJSONArray(i)
+            val t = item(r.getString(2)) ?: continue
+            val a0 = r.getInt(0).coerceIn(0, s.length); val b0 = r.getInt(1).coerceIn(a0, s.length)
+            if (b0 > a0) s.setSpan(RunSpan(faceFor(fonts.optJSONObject(t.optString("font")) ?: t), (t.optDouble("size", base) / base).toFloat(), colorOf(t)),
+                a0, b0, if (a0 == 0) android.text.Spanned.SPAN_INCLUSIVE_INCLUSIVE else android.text.Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
+        }
+        return s
+    }
+
+    /** 줄 하나나 표의 칸 하나에 글 칸을 연다. 이미 열려 있으면 자판은 그대로 두고 옮겨 간다 */
+    private fun openBox(mode: String, o: JSONObject, text: String, selA: Int, selB: Int) {
+        val host = pageView.parent as? android.widget.FrameLayout ?: return
+        val old = pe
+        pageView.removeCallbacks(previewRun)
+        previewApplied = false; previewDirty = false
+        pe = null
+        clear()
+        peMode = mode; peTarget = o; peOrig = text; peParas = emptyList()
+        val first = item(if (mode == "cell") o.optString("look") else o.optString("id"))
+        val size = o.optDouble("size")
+        val b = if (mode == "cell") arr4(o, "box")!! else floatArrayOf(o.optDouble("x").toFloat(), o.optDouble("top").toFloat(), o.optDouble("x1").toFloat(), o.optDouble("bottom").toFloat())
+        val paper = pageView.paperAt(RectF(b[0], b[1], b[2], b[3]))
+        val e = EditText(a).apply {
+            background = Ui.FoldBox(paper, 0f, 0, 0xFF3B82F6.toInt(), Ui.dp(a, 1.4f))
+            setTextColor(colorOf(if (mode == "cell") o else first))
+            includeFontPadding = false
+            if (android.os.Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
+            setPadding(0, 0, 0, 0)
+            minWidth = 0; minimumWidth = 0
+            typeface = faceFor(fonts.optJSONObject((if (mode == "cell") o else first)?.optString("font") ?: "") ?: first ?: o)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setHorizontallyScrolling(mode == "line")
+            gravity = if (mode == "line") Gravity.TOP or Gravity.START else
+                (if (o.optString("valign") == "top") Gravity.TOP else Gravity.CENTER_VERTICAL) or when (o.optString("align")) {
+                    "left" -> Gravity.START; "right" -> Gravity.END; else -> Gravity.CENTER_HORIZONTAL }
+            setText(styled(text, o.optJSONArray("runs"), size))
+            contentDescription = if (mode == "cell") "표의 칸" else "글 줄"
+            setOnKeyListener { _, code, ev ->   // 자판을 붙여 쓸 때: 탭 = 다음 칸
+                if (code == android.view.KeyEvent.KEYCODE_TAB && mode == "cell") { if (ev.action == android.view.KeyEvent.ACTION_DOWN) nextCell(); true } else false
+            }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable) { schedulePreview() }
+            })
+        }
+        pe = e
+        host.addView(e, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
+        layoutPara()
+        pageView.onViewChanged = { layoutPara() }
+        val n = e.text.length
+        e.setSelection(selA.coerceIn(0, n), selB.coerceIn(0, n))
+        e.requestFocus()
+        if (old != null) host.removeView(old)
+        e.post {
+            (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .showSoftInput(e, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+        buildBar()
+    }
+
+    private fun layoutBox(e: EditText) {
+        val o = peTarget
+        val k = pageView.viewScale()
+        val size = o.optDouble("size").toFloat() * k
+        e.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
+        val lp = e.layoutParams as android.widget.FrameLayout.LayoutParams
+        if (peMode == "cell") {
+            val b = arr4(o, "box")!!
+            val v = pageView.pageToView(RectF(b[0] + 1, b[1] + 1, b[2] - 1, b[3] - 1))
+            val fm = e.paint.fontMetrics
+            e.setLineSpacing(maxOf(0f, o.optDouble("pitch", 1.35).toFloat() * size - (fm.descent - fm.ascent)), 1f)
+            val pad = (minOf(maxOf(3f, 0.3f * size / k), 0.12f * (b[2] - b[0])) * k).toInt()
+            val left = if (o.optString("align") == "left") maxOf(pad, (o.optDouble("left") * k).toInt()).coerceAtMost((0.3f * v.width()).toInt()) else pad
+            e.setPadding(left, 0, pad, 0)
+            lp.width = v.width().toInt().coerceAtLeast(Ui.dpi(a, 24))
+            lp.leftMargin = v.left.toInt(); lp.topMargin = v.top.toInt()
+            e.minHeight = v.height().toInt()
+        } else {
+            val v = pageView.pageToView(RectF(o.optDouble("x").toFloat(), o.optDouble("top").toFloat(), o.optDouble("x1").toFloat(), o.optDouble("bottom").toFloat()))
+            // 쪽에 그려진 너비와 똑같아지게 글자 사이를 조금 맞춘다(띄어쓰기가 넓은 줄)
+            if (peOrig.length > 1) {
+                e.letterSpacing = 0f
+                val w = android.text.Layout.getDesiredWidth(styled(peOrig, o.optJSONArray("runs"), o.optDouble("size")), e.paint)
+                e.letterSpacing = ((v.width() - w) / (peOrig.length * size)).coerceIn(-0.06f, 0.12f)
+            }
+            var asc = -e.paint.fontMetrics.ascent
+            for (sp in e.text.getSpans(0, e.text.length, RunSpan::class.java)) {
+                val p = android.text.TextPaint(e.paint); sp.updateMeasureState(p)
+                asc = maxOf(asc, -p.fontMetrics.ascent)
+            }
+            val y = pageView.pageToView(RectF(0f, 0f, 0f, o.optDouble("baseline").toFloat())).bottom
+            e.minWidth = v.width().toInt() + Ui.dpi(a, 3)
+            lp.leftMargin = v.left.toInt()
+            lp.topMargin = (y - asc).toInt()
+        }
+        e.layoutParams = lp
+    }
+
+    /** 앞의 고치기가 저장돼 쪽이 새로 만들어졌다: 지금 고치는 줄·칸의 새 자리를 찾는다 */
+    private fun relocate() {
+        if (pe == null || peMode == "para") return
+        val o = if (peMode == "cell") cells.firstOrNull { it.optString("table") == peTarget.optString("table") && it.optInt("k") == peTarget.optInt("k") }
+            else peTarget.optJSONArray("ids")?.optString(0)?.let { lineOf(it) }
+        if (o != null && o.optString("text") == peOrig) { peTarget = o; layoutPara() }
+        else if (pe?.text.toString() == peOrig) closePara()
+    }
 
     private var paras: List<JSONObject> = emptyList()
     private var hasParas = false
@@ -221,7 +449,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     /** 쪽 좌표 (x, y)를 두 번 톡: 글자 줄이면 그 문단을 그 자리 커서로 연다 */
     fun editAt(x: Float, y: Float) {
         if (!active) return
-        if (pe != null) { finishPara(true); return }
+        if (pe != null) return   // 첫 번째 톡에 이미 커서가 놓였다
         val t = textAt(x, y) ?: run { tap(x, y); return }
         withParas {
             val p = paraOfLine(t.getString("id")) ?: run { ra = 0; rb = t.optString("text").length; select(t); editText(); return@withParas }
@@ -277,11 +505,18 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val host = pageView.parent as? android.widget.FrameLayout ?: return
         closePara()
         clear()
+        peMode = "para"
         peParas = ps
         peOrig = ps.joinToString("\n") { it.optString("text") }
         val p0 = ps[0]
+        val runs = JSONArray()   // 문단 여럿이면 글자 자리를 이어서
+        var off = 0
+        for (p in ps) {
+            p.optJSONArray("runs")?.let { r -> for (i in 0 until r.length()) r.getJSONArray(i).let { q -> runs.put(JSONArray().put(q.getInt(0) + off).put(q.getInt(1) + off).put(q.getString(2))) } }
+            off += p.optString("text").length + 1
+        }
         val e = EditText(a).apply {
-            setText(peOrig)
+            setText(styled(peOrig, runs, p0.optDouble("size")))
             background = Ui.FoldBox(Color.WHITE, 0f, 0, 0x991A1A1A.toInt(), Ui.dp(a, 1.4f))
             setTextColor(try { Color.parseColor(p0.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK })
             includeFontPadding = false
@@ -348,6 +583,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     /** 글 칸을 문단 자리에 맞춘다(확대·이동 때마다) */
     private fun layoutPara() {
         val e = pe ?: return
+        e.post { placeBar() }
+        if (peMode != "para") { layoutBox(e); return }
         val p0 = peParas.firstOrNull() ?: return
         val k = pageView.viewScale()
         val xf = p0.optDouble("x_first").toFloat(); val xr = p0.optDouble("x_rest").toFloat()
@@ -397,7 +634,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         if (txt == peOrig && !previewApplied) return
         val list = JSONArray().apply {
             edits.forEach { put(it) }
-            if (txt != peOrig) put(JSONObject().put("op", "para").put("ids", paraIds(peParas)).put("text", txt))
+            if (txt != peOrig) put(opFor(txt))
         }
         previewing = true
         previewApplied = txt != peOrig
@@ -410,6 +647,15 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
     }
 
+    /** 화면 아래쪽 줄을 고치면 자판이 화면째 밀어 올려 맨 위의 막대(완료·취소)가 안 보인다 → 그럴 때만 막대를 고치는 줄 바로 위로 */
+    private fun placeBar() {
+        val host = pageView.parent as? View ?: return
+        var v: View = bar
+        while (v.parent !== host) v = v.parent as? View ?: return
+        val e = pe
+        v.translationY = if (e == null || e.top < 0.5f * host.height) 0f else maxOf(0f, (e.top - v.height - Ui.dp(a, 10f)) - v.top)
+    }
+
     private fun closePara() {
         pageView.removeCallbacks(previewRun)
         val e = pe ?: return
@@ -417,6 +663,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             .hideSoftInputFromWindow(e.windowToken, 0)
         (e.parent as? android.view.ViewGroup)?.removeView(e)
         pe = null
+        placeBar()
         pageView.onViewChanged = null
     }
 
@@ -424,16 +671,16 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     fun finishPara(apply: Boolean) {
         val e = pe ?: return
         val txt = e.text.toString().replace("\r", "")
-        val ps = peParas
+        val op = if (apply && txt != peOrig) opFor(txt) else null
         val shown = previewApplied
         previewApplied = false; previewDirty = false
         closePara()
         buildBar()
-        if (!apply || txt == peOrig) {
+        if (op == null) {
             if (shown) commit(null)   // 미리 보여 준 것을 걷어 내고 원래대로
             return
         }
-        commit(JSONObject().put("op", "para").put("ids", paraIds(ps)).put("text", txt))
+        commit(op)
     }
 
     private fun item(id: String) = items.firstOrNull { it.optString("id") == id }
@@ -665,7 +912,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         // 옮기기는 놓은 자리에 그림이 이미 보이므로(PageView가 새 그림이 올 때까지 붙잡아 둔다) '고치는 중'을 띄우지 않고 조용히 저장한다
         val quiet = op != null && (op.optString("op") == "move" ||
             (op.optString("op") == "multi" && op.optJSONArray("ops")?.optJSONObject(0)?.optString("op") == "move"))
-        if (!quiet) onBusy("고치는 중…")
+        if (!quiet && pe == null) onBusy("고치는 중…")   // 다음 줄로 커서를 옮긴 채 저장할 때는 조용히
         // 엔진은 늘 작업 목록 전체를 처음부터 적용한다 → 앞 작업이 도는 동안 들어온 것은 가장 나중 목록 하나만 돌리면 된다
         // (전에는 끌 때마다 한 번씩 줄을 서서, 연달아 옮기면 몇 초씩 밀렸다)
         queued = Job(p.dir(d), p, list, keepId, my, op != null)
@@ -696,6 +943,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             if (j.seq != seq) return@background
             loadIndex()
             pageView.reload()
+            if (pe != null) { relocate(); return@background }
+            afterCommit?.let { afterCommit = null; it(); return@background }
             val keepId = j.keepId
             val reselect = {
                 if (keepId != null && (keepId.startsWith("block:") || keepId.startsWith("frame:"))) {
@@ -719,11 +968,19 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     private fun buildBar() {
         bar.removeAllViews()
-        if (pe != null) {   // 문단 고치는 중: 완료·취소만
+        if (pe != null) {   // 글 고치는 중
             bar.visibility = View.VISIBLE
-            bar.addView(Ui.text(a, "엔터를 치면 새 문단", 14f, Ui.ON).apply { setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 10), 0) })
-            bar.addView(Ui.chip(a, "완료", true) { finishPara(true) }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
-            bar.addView(Ui.chip(a, "취소", false) { finishPara(false) }, Ui.lp())
+            fun chip(t: String, on: Boolean, f: () -> Unit) = bar.addView(Ui.chip(a, t, on) { f() }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
+            chip("완료", true) { finishPara(true) }
+            if (peMode == "cell") chip("다음 칸", false) { nextCell() }
+            if (peMode == "line") {
+                val id = peTarget.optString("id")
+                if ((paraOfLine(id)?.optInt("lines") ?: 1) > 1) chip("문단째", false) {
+                    thenDo { paraOfLine(id)?.let { p -> openParas(listOf(p), p.optString("text").length, p.optString("text").length) } }
+                }
+            }
+            if (peMode != "para") chip("고르기", false) { val q = lastTap; thenDo { tap(q[0], q[1]) } }
+            chip("취소", false) { finishPara(false) }
             return
         }
         val s = sel

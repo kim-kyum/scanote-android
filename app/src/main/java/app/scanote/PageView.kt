@@ -43,6 +43,8 @@ class PageView(ctx: Context) : View(ctx) {
         fun onSelectionChanged(count: Int)
         /** 고르기 도구: 쪽 좌표 (x, y)를 톡 눌렀다 */
         fun onSelectTap(x: Float, y: Float) {}
+        /** 고르기 도구: 쪽 좌표 (x, y)를 길게 눌렀다(글자를 고치지 않고 고르기만) */
+        fun onSelectHold(x: Float, y: Float) {}
         /** 고르기 도구: 펜(또는 길게 누른 손가락)으로 (x0,y0)에서 (x1,y1)까지 끌었다(글자 범위 고르기) */
         fun onSelectDrag(x0: Float, y0: Float, x1: Float, y1: Float, done: Boolean) {}
         /** 고르기 도구: 고른 것을 (dx, dy)만큼 끌어 옮겼다 */
@@ -59,6 +61,29 @@ class PageView(ctx: Context) : View(ctx) {
 
     /** 쪽 좌표 1 = 화면 몇 px */
     fun viewScale(): Float = scale()
+
+    /** 쪽 좌표 상자의 바탕색(가장 많은 색). 글 칸이 색칠한 표 칸·상자 위에서도 어색하지 않게 */
+    fun paperAt(r: RectF): Int {
+        val b = snapshot(r, RectF()) ?: return Color.WHITE
+        val n = HashMap<Int, Int>()
+        val sx = max(1, b.width / 24); val sy = max(1, b.height / 16)
+        for (y in 0 until b.height step sy) for (x in 0 until b.width step sx) {
+            val c = b.getPixel(x, y)
+            if (Color.alpha(c) > 250) n[c] = (n[c] ?: 0) + 1
+        }
+        return n.maxByOrNull { it.value }?.key ?: Color.WHITE
+    }
+
+    /** 쪽 좌표의 상자가 화면 밖이면 보이게 민다 */
+    fun reveal(r: RectF) {
+        val v = pageToView(r)
+        val g = Ui.dp(context, 24f)
+        val dx = if (v.left < g) g - v.left else if (v.right > width - g) maxOf(width - g - v.right, g - v.left) else 0f
+        val dy = if (v.top < g) g - v.top else if (v.bottom > height - g) maxOf(height - g - v.bottom, g - v.top) else 0f
+        if (dx == 0f && dy == 0f) return
+        m.postTranslate(dx, dy)
+        clampPan(); afterMove()
+    }
 
     // 고르기 도구: 고른 요소 표시(쪽 좌표)
     var marks: List<RectF> = emptyList()
@@ -152,6 +177,14 @@ class PageView(ctx: Context) : View(ctx) {
         return vectorView() && width > 0 && scale() * viewW > b.width * 1.15f
     }
     private var selPending = false
+    private var selHeld = false
+    private val holdRun = Runnable {
+        if (selPending && !selHeld) {
+            selHeld = true
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            callback?.onSelectHold(selDown[0], selDown[1])
+        }
+    }
     private var selExtending = false
     private var selDown = FloatArray(2)
     private var selDownScreen = FloatArray(2)
@@ -589,7 +622,8 @@ class PageView(ctx: Context) : View(ctx) {
                     selDragging = true
                     invalidate()
                 } else {
-                    selPending = true
+                    selPending = true; selHeld = false
+                    removeCallbacks(holdRun); postDelayed(holdRun, 450)
                     gesture(e)
                 }
             }
@@ -635,7 +669,8 @@ class PageView(ctx: Context) : View(ctx) {
                     selPending -> {
                         selPending = false
                         gesture(e)
-                        if (up) { callback?.onSelectTap(p[0], p[1]); markTapUp(e) }
+                        removeCallbacks(holdRun)
+                        if (up && !selHeld) { callback?.onSelectTap(p[0], p[1]); markTapUp(e) }
                     }
                     else -> gesture(e)
                 }

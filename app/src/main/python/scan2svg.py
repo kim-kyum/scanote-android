@@ -1616,10 +1616,20 @@ def extract_rules(flat, u):
             if ov(t["a"], t["b"], bt["a"], bt["b"]) < 0.85 * max(t["b"] - t["a"], bt["b"] - bt["a"]):
                 continue
 
+            def reach(v):
+                """세로선이 위·아래 선까지 닿는가. 표 위에 떨어져 있는 제목 줄은 끝이 나란해도 그 사이가 빈 종이다
+                (긴 표에서는 그 틈이 전체의 15%도 안 돼, 제목 줄과 표를 없는 선으로 이었다, 1055)"""
+                for p, q in ((t["c"], v["a"]), (v["b"], bt["c"])):
+                    if q - p > max(ext, 16 * u):
+                        m_ = along(False, int(min(max(v["c"], 0), W - 1)), int(p + tol), int(q))
+                        if len(m_) and float((paper_g - m_ > max(6.0, 0.3 * (paper_g - v["g"]))).mean()) < 0.5:
+                            return False
+                return True
+
             def side(ends):
                 # 둥근 모서리면 위·아래 선이 모서리보다 반지름만큼 안에서 끝난다 → 조금 더 멀리까지 본다
                 cs = [k for k, v in enumerate(vs) if min(abs(v["c"] - e) for e in ends) <= max(ext, 24 * u)
-                      and ov(v["a"], v["b"], t["c"], bt["c"]) >= 0.85 * gap]
+                      and ov(v["a"], v["b"], t["c"], bt["c"]) >= 0.85 * gap and reach(v)]
                 return min(cs, key=lambda k: min(abs(vs[k]["c"] - e) for e in ends)) if cs else None
             li, ri = side((t["a"], bt["a"])), side((t["b"], bt["b"]))
             if li is None or ri is None or li == ri:
@@ -3037,8 +3047,81 @@ def _blur(a, sigma):
     return cv2.GaussianBlur(a, (0, 0), sigma) if sigma > 0.25 else a
 
 
+class InkMap:
+    """글꼴을 견줄 때 쓰는 잉크 그림: 종이에서 얼마나 어두운가를 **쪽 전체가 같은 자**(그 쪽에서 가장 진한 검정이 1)로 잰다(1055).
+    흐려진 획은 옅어지는 대신 넓어져 어두움의 합은 그대로다 → 정답 글꼴로 그리면 합의 비가 어느 줄에서나 1 ± 0.05이다.
+    색 나누기에서 나온 soft는 줄마다 자가 달라서(가는 글씨가 '회색 잉크'로 잡히면 그 회색이 1) 같은 굵기가 0.7~1.2배로 재졌고,
+    보통 글씨가 굵은 글꼴로, 굵은 제목이 보통 글꼴로 뒤집히고, 이웃 줄 맞추기가 맞게 고른 글꼴까지 버렸다."""
+
+    def __init__(self, flat, boxes):
+        self.rgb = flat.astype(np.float32)
+        self.g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        self.paper = float(np.percentile(self.g[::5, ::5], 85))
+        lows = []
+        self.lines = []   # (높이, 줄에서 가장 진한 곳의 밝기, 무채색인가)
+        for x0, y0, x1, y1 in boxes:
+            c = self.g[y0:y1, x0:x1]
+            if c.shape[0] < 9 or c.shape[1] < 4:
+                continue
+            v = float(np.percentile(c, 2))
+            q = self.rgb[y0:y1, x0:x1][c <= v + 6]
+            neu = float(np.ptp(np.median(q, 0))) < 40 if len(q) else True
+            self.lines.append((y1 - y0, v, neu))
+            if neu:
+                lows.append(v)
+        lows.sort()
+        self.black = float(np.mean(lows[:max(1, min(3, len(lows) // 6))])) if lows else 30.0
+        if self.black < 90:   # 가는 글씨뿐인 쪽은 획이 흐려져 검정이 옅게 재진다. 인쇄한 검정은 대개 15~40이다
+            self.black = min(self.black, 42.0)
+
+    def usual(self, h):
+        """비슷한 크기의 글자 줄에서 가장 진한 곳은 보통 얼마나 진한가(0~1)"""
+        v = [(self.paper - d) / max(1.0, self.paper - self.black) for q, d, neu in self.lines if neu and 0.8 < q / max(1, h) < 1.25]
+        return float(np.clip(np.percentile(v, 92), 0.7, 1.0)) if len(v) >= 3 else 0.85
+
+    def line(self, soft, x0, y0):
+        """(줄의 잉크 그림, 그 줄의 잉크가 쪽의 검정과 같은가). 어두운 바탕의 밝은 글자처럼 이 자로 못 재면 None"""
+        h, w = soft.shape
+        H, W = self.g.shape
+        p = max(4, int(0.25 * h))
+        ya, yb, xa, xb = max(0, y0 - p), min(H, y0 + h + p), max(0, x0 - p), min(W, x0 + w + p)
+        if y0 < 0 or x0 < 0 or y0 + h > H or x0 + w > W or h < 6 or w < 2:
+            return None
+        ink = np.zeros((yb - ya, xb - xa), np.uint8)
+        ink[y0 - ya:y0 - ya + h, x0 - xa:x0 - xa + w] = soft > 0.12
+        reg = self.g[ya:yb, xa:xb]
+        out_ = cv2.dilate(ink, np.ones((5, 5), np.uint8)) == 0
+        c = self.rgb[y0:y0 + h, x0:x0 + w]
+        core = soft >= max(0.3, 0.85 * float(np.percentile(soft, 98)))
+        if out_.sum() < 20 or core.sum() < 3:
+            return None
+        lim = np.percentile(reg[out_], 40)   # 옆 글자·선을 뺀 바탕
+        bg = np.median(self.rgb[ya:yb, xa:xb][out_ & (reg >= lim)], 0)
+        q = c[core]
+        dk = q[np.argsort(q.sum(1))[:max(3, len(q) // 4)]].mean(0)
+        gb, gd = float(bg @ (0.114, 0.587, 0.299)), float(dk @ (0.114, 0.587, 0.299))
+        if gb - gd < 40:
+            return None
+        e = self.usual(h)
+        near = cv2.dilate((soft > 0.15).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        neu = float(np.ptp(dk - bg * float(gd / max(gb, 1.0)))) < 40
+        if neu:
+            s = (gb - self.g[y0:y0 + h, x0:x0 + w]) / max(1.0, gb - self.black)
+            d = (gb - gd) / max(1.0, gb - self.black)
+            same = d >= 0.58 * e   # 작고 가는 검은 글씨도 0.6~0.7까지 옅어진다. 그보다 옅으면 회색으로 찍은 것
+            if not same:   # 회색으로 찍은 글자: 비슷한 크기의 검은 줄만큼 진해지게
+                s = s * (e / d)
+        else:   # 색 글자: 제 색 방향으로 재고, 가장 진한 곳을 비슷한 크기의 검은 줄만큼으로
+            v = bg - dk
+            s, same = ((bg - c) @ v) / float(v @ v) * e, False
+        s = np.clip(s, 0, 1)
+        s[(s < 0.04) | ~near] = 0
+        return s.astype(np.float32), same
+
+
 class LineFit:
     """한 줄(스캔 잉크 마스크 + OCR 글자)에 글꼴을 대입해 점수를 매긴다."""
+    inkmap = None  # 이 쪽의 InkMap(변환하는 동안만)
     sigma = 1.0  # 스캔의 흐림 정도(px). 렌더한 글자에도 같은 흐림을 입혀야 굵기를 공정하게 비교할 수 있다
     amp_free = False  # True: 잉크의 진하기를 모르는 줄 → 모양만 견준다(_match 참조)
     # 기준 그림 보관함(모든 줄이 같이 쓴다). 줄마다 글꼴 300여 개의 그림을 다 쌓아 두면 한 쪽에 1.5GB까지 늘어
@@ -3047,12 +3130,14 @@ class LineFit:
 
     def __init__(self, text, words, soft, x0, y0):
         self.text, self.words, self.lang = text, words, lang_of(text)
-        self.soft = soft.astype(np.float32)  # 잉크 0..1, 딱 맞게 자른 줄
+        self.soft = soft.astype(np.float32)  # 잉크 0..1, 딱 맞게 자른 줄(글자를 나누고 자르는 데)
         self.x0, self.y0 = x0, y0
+        m = LineFit.inkmap.line(self.soft, int(x0), int(y0)) if LineFit.inkmap is not None else None
+        self.mat, self.black = m if m is not None else (self.soft, None)   # 글꼴을 견주는 데 쓰는 그림
         self.H, self.W = soft.shape
         self.nsp = max(0, len(words) - 1)
         self.pad = max(3, int(round(0.18 * self.H)))
-        self.scan_pad = cv2.copyMakeBorder(self.soft, self.pad, self.pad, self.pad, self.pad, cv2.BORDER_CONSTANT)
+        self.scan_pad = cv2.copyMakeBorder(self.mat, self.pad, self.pad, self.pad, self.pad, cv2.BORDER_CONSTANT)
         self.c = min(1.0, 26.0 / self.H)  # 1차 비교용 축소 비율
         self.scan_small = _resize(self.scan_pad, self.c) if self.c < 1 else self.scan_pad
         self.s2, self.s2_small = float((self.scan_pad ** 2).sum()), float((self.scan_small ** 2).sum())
@@ -3099,7 +3184,7 @@ class LineFit:
         sigma = self.sigma if sigma is None else sigma
         c = self.c if small else 1.0
         t = _blur(spread(arr, off, cuts, d, s * c), sigma * c)
-        sc, loc = _match(self.scan_small if small else self.scan_pad, self.s2_small if small else self.s2, t, self.amp_free)
+        sc, loc = _match(self.scan_small if small else self.scan_pad, self.s2_small if small else self.s2, t, self.amp_free and self.black is None)
         return sc - (self._penalty(d, unit) if penalize else 0.0), loc
 
     def coarse(self, face, small=True):
@@ -3151,14 +3236,14 @@ class LineFit:
         return dict(score=sc, face=face, size=REF * s, wsp=d * s,
                     x=self.x0 - self.pad + loc[0] - s * off[0], y=self.y0 - self.pad + loc[1] - s * off[1], s=s, d=d)
 
-    def wfine(self, face):
+    def wfine(self, face, places=None):
         """글꼴 고르기용 점수: 줄을 통째로가 아니라 **낱말마다** 제자리 근처에서 맞춘다. (점수, 크기 배율) 또는 None.
         찍은 종이는 줄이 고르지 않게 늘어나 있어서, 줄 전체를 한 번에 맞추면 뒤쪽 낱말이 몇 px씩 밀려 맞는 글꼴도 .6~.7이 되고
         엉뚱한 글꼴과 차이가 안 난다. 낱말마다 맞추면 맞는 글꼴은 .9 안팎, 다른 글꼴은 .8 안팎으로 갈린다(1051)."""
         key = (id(face), self.text)
         if not hasattr(self, "_w"):
             self._w = {}
-        if key in self._w:
+        if key in self._w and places is None:
             return self._w[key]
         r = self.ref(face)
         if not r or not r[2]:
@@ -3175,7 +3260,7 @@ class LineFit:
                 ws.append((a + int(xs[0]), arr[:, a + xs[0]:a + xs[-1] + 1]))
         R, q = int(0.45 * self.H) + 2, 3
 
-        def at(s):
+        def at(s, pos=None):
             k = (W - arr.shape[1] * s) / max(1, len(ws) - 1)   # 남는 폭은 낱말 사이에 고르게
             dot = n1 = shift = 0.0
             for i, (x, g) in enumerate(ws):
@@ -3189,9 +3274,11 @@ class LineFit:
                 _, v, _, loc = cv2.minMaxLoc(cv2.matchTemplate(scan[c:d, a:b], np.ascontiguousarray(t), cv2.TM_CCORR))
                 dot += v
                 shift += 0.5 * (a + loc[0] - x0)   # 앞 낱말이 밀린 만큼 다음 낱말도 밀렸다고 본다
+                if pos is not None:   # 낱말마다 찾은 자리(줄 그림 좌표)와 제 폭, 글꼴대로라면 놓였을 자리
+                    pos.append((a + loc[0] + q - P, g.shape[1] * s, x * s))
             if n1 <= 0:
                 return -1.0
-            return float(dot / math.sqrt(n1 * self.s2) if self.amp_free else 2 * dot / (n1 + self.s2))
+            return float(dot / math.sqrt(n1 * self.s2) if self.amp_free and self.black is None else 2 * dot / (n1 + self.s2))
 
         sh, best = self.H / arr.shape[0], None
         for step, rel in ((0.03, range(-4, 3)), (0.01, (-1, 1))):
@@ -3202,6 +3289,8 @@ class LineFit:
                 if best is None or v > best[0]:
                     best = (v, s)
         self._w[key] = best
+        if places is not None and best is not None:
+            at(best[1], places)
         return best
 
     def word_fits(self):
@@ -3253,8 +3342,8 @@ class LineFit:
         """그린 글자의 잉크 양이 스캔과 다른 만큼의 벌점(±5%까지는 0). 맞는 글꼴이 없어 글자 자리가 밀린 줄은
         굵은 글꼴일수록 우연히 더 겹쳐 점수가 오른다(1051: 보통 굵기 학습지가 잉크 1.4배인 굵은 글꼴로 바뀌었다)."""
         r = self.ref(fit["face"], cuts=False)
-        ink = float(self.soft.sum())
-        if not r or self.amp_free or ink < 1:
+        ink = float(self.mat.sum())
+        if not r or self.amp_free and self.black is None or ink < 1:
             return 0.0
         k = abs(math.log(max(1e-3, float(r[0].sum()) * fit["s"] ** 2 / ink)))
         return 0.6 * min(0.4, max(0.0, k - 0.05))
@@ -3281,7 +3370,7 @@ class LineFit:
                 ia, ib = int(max(0, round(a) - 1)), int(min(self.W, round(b) + 1))
                 sc, mass = 1.0, 0.0
                 if ib - ia >= 3:
-                    p, q = self.soft[:, ia:ib].ravel(), canvas[:, ia:ib].ravel()
+                    p, q = self.mat[:, ia:ib].ravel(), canvas[:, ia:ib].ravel()
                     mass = float(p @ p + q @ q)
                     sc = float(2 * (p @ q) / (mass + 1e-6))
                 out.append((j, a, b, sc, mass))
@@ -3317,7 +3406,7 @@ class LineFit:
             if b - a < 3:
                 out.append(0.0)
                 continue
-            p, q = self.soft[:, a:b].ravel(), canvas[:, a:b].ravel()
+            p, q = self.mat[:, a:b].ravel(), canvas[:, a:b].ravel()
             out.append(float(2 * (p @ q) / (p @ p + q @ q + 1e-6)))
         return out, edges
 
@@ -4001,7 +4090,7 @@ def match_fonts(fits, faces, stats, blur=None):
     seen_scripts = set().union(*need) if need else set()
     DOC_REGION = next((REGION[s] for s in ("hangul", "kana") if s in seen_scripts), None)
     script = [tuple(sorted(n - {"latin"})) or ("latin",) for n in need]  # 숫자·영문이 섞인 한글 줄도 한글 줄로 본다
-    ink = [getattr(f, "ink_label", 0) for f in fits]
+    ink = [0 if f.black else getattr(f, "ink_label", 0) for f in fits]   # 같은 검정인 줄은 색 나누기의 칸이 달라도 한 묶음
     order = sorted(range(len(fits)), key=lambda i: (script[i], ink[i], fits[i].H))
     clusters = []
     for i in order:  # 같은 문자 체계 + 같은 글자색 + 비슷한 글자 높이 (색이 다른 줄은 제목처럼 글꼴도 다르기 쉽다)
@@ -4241,7 +4330,7 @@ def glyph_fix(f, limit=4):
         if f.sigma > 0.3:
             k = max(3, int(2 * round(3 * f.sigma) + 1))
             T_ = np.stack([cv2.GaussianBlur(t_, (k, k), f.sigma) for t_ in T_])
-        win = f.soft[:, ia:ib]
+        win = f.mat[:, ia:ib]
         # 각 후보를 '자기 칸'(펜 위치부터 자기 폭까지)에서만 견준다
         cols = np.arange(ib - ia)[None, :]
         own = ((cols >= round(a) - 2 - ia) & (cols < np.round(a + np.minimum(advs, adv))[:, None] + 2 - ia)).astype(np.float32)[:, None, :]
@@ -4350,6 +4439,458 @@ class _PreRead:
     def close(self):
         self.stop = True
         self.th.join(20)
+
+
+def _cell_ink(gray, box, u):
+    """표 칸 안쪽의 글자 잉크(0..1)와 그 자리 (x0, y0, x1, y1). 칸 선·얼룩·작은 점은 뺀다. 글자가 없으면 None."""
+    m = 3 + int(round(2 * u))
+    x0, y0, x1, y1 = int(box[0]) + m, int(box[1]) + m, int(math.ceil(box[2])) - m, int(math.ceil(box[3])) - m
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    g = gray[y0:y1, x0:x1].astype(np.float32)
+    bg, lo = float(np.percentile(g, 75)), float(np.percentile(g, 0.5))
+    if bg - lo < 45:   # 빈칸(종이 결·옅은 칸 색의 얼룩)
+        return None
+    s = np.clip((bg - 0.12 * (bg - lo) - g) / (0.8 * (bg - lo)), 0, 1)
+    n, lb, st, _ = cv2.connectedComponentsWithStats((s > 0.35).astype(np.uint8), 8)
+    H_, W_ = s.shape
+    keep = []
+    for i in range(1, n):
+        x, y, w, h, a = st[i]
+        edge = x == 0 or y == 0 or x + w == W_ or y + h == H_
+        if edge and (w > 0.6 * W_ or h > 0.8 * H_ or min(w, h) <= 3 + 2 * u):   # 칸 선이 남은 것
+            continue
+        if a >= max(4, 5 * u * u) and float(s[lb == i].max()) > 0.6:
+            keep.append(i)
+    if not keep:
+        return None
+    k = np.array(keep)
+    if st[k, 3].max() < 7 * u:
+        return None
+    bx0, by0 = int(st[k, 0].min()), int(st[k, 1].min())
+    bx1, by1 = int((st[k, 0] + st[k, 2]).max()), int((st[k, 1] + st[k, 3]).max())
+    mask = np.isin(lb, k)[by0:by1, bx0:bx1]
+    soft = s[by0:by1, bx0:bx1] * cv2.dilate(mask.astype(np.uint8), np.ones((5, 5), np.uint8))
+    return soft.astype(np.float32), mask, (x0 + bx0, y0 + by0, x0 + bx1, y0 + by1), [st[i, :4].tolist() for i in keep]
+
+
+_NUM_HEAD = re.compile(r"^(\(?\d{1,2}[.)])([가-힣(<\[].*)$")
+
+
+def split_gaps(fits_all, comps, stats):
+    """한 줄 안의 띄어쓰기가 고르지 않으면(굵은 '3.' 뒤의 넓은 틈, '(가) 발산형   (나) 수렴형', '1학년  반  번   이름') 한 글꼴·한 간격으로 그린
+    줄은 뒤쪽 글자가 통째로 밀린다: 글꼴은 맞는데도 겹침이 0.6~0.78에 머물러 글자로 못 들어가거나 엉뚱한 글꼴로 바뀌었다(1055, 시험지 3번).
+    낱말마다 찾은 자리로 보아 유난히 넓은 틈에서 줄을 나눠 토막마다 따로 맞춘다. 토막들이 뚜렷이 더 잘 맞을 때만 받아들인다."""
+    use = defaultdict(int)
+    for f in fits_all:
+        if f.text and f.result is not None and f.result["score"] >= 0.85:
+            use[f.result["face"]] += len(f.text)
+    doc = [fc for fc, _ in sorted(use.items(), key=lambda kv: -kv[1])[:5]]
+    out, n, n_sp, nums = [], 0, 0, []
+    queue = list(reversed(fits_all))
+    while queue:
+        f = queue.pop()
+        r = f.result
+        if not f.text or r is None or r["score"] >= 0.9 or not _is_hangul_any(f.text):
+            out.append(f)
+            continue
+        keep = list(f.words)
+        m = _NUM_HEAD.match(f.words[0])
+        if m:
+            f.set_words([m.group(1), m.group(2)] + f.words[1:])
+        faces_ = [r["face"]] + [fc for fc in doc if fc is not r["face"]][:2]
+        best = None
+        for fc in faces_:
+            if len(f.words) < 2 or not all(fc.supports(ch) for ch in f.text if ch != " "):
+                continue
+            pl = []
+            q = f.wfine(fc, pl)
+            if q and len(pl) == len(f.words) and (best is None or q[0] > best[0] + (0.02 if best[2] is faces_[0] else 0)):
+                best = (q[0], pl, fc)
+        segs = None
+        if best is not None and best[0] >= max(0.7, r["score"] + 0.05):
+            pl, fc = best[1], best[2]
+            # 문장 가운데가 벌어진 것은 대개 띄어쓰기를 놓친 것이다(두 공A, → 두 공 A, · 직선위를 → 직선 위를): 한 칸씩 넣어 보고 줄 전체가 맞으면 끝
+            ex = [(b[0] - a[0]) - (b[2] - a[2]) for a, b in zip(pl, pl[1:])]
+            head = bool(re.fullmatch(r"\(?\d{1,2}[.)]|[①-⑳]", f.words[0])) and len(ex) > 1 and ex[0] - float(np.median(ex[1:])) > 0.17 * f.H
+            far = [] if head else sorted(range(len(ex)), key=lambda i: -ex[i])[:2]
+            trial, w0 = None, list(f.words)
+            for wi in dict.fromkeys(j for i in far for j in (i + 1, i)):
+                w_ = w0[wi]
+                for p in range(1, len(w_)) if 3 <= len(w_) <= 8 else ():
+                    if w_[p] in ".,)]!?%" or w_[p - 1] in "([<" or w_[p - 1].isdigit() and w_[p].isdigit():
+                        continue
+                    f.set_words(w0[:wi] + [w_[:p], w_[p:]] + w0[wi + 1:])
+                    rr = f.fine(fc)
+                    if rr is not None and (trial is None or rr["score"] > trial[0]["score"]):
+                        trial = (rr, list(f.words))
+            f.set_words(w0)
+            if trial is not None and trial[0]["score"] >= max(0.86, r["score"] + 0.05):
+                f.set_words(trial[1])
+                f.result, f.ctx = trial[0], []
+                log(f"    놓친 띄어쓰기({r['score']:.2f} → {trial[0]['score']:.2f}): {f.text}")
+                n_sp += 1
+                out.append(f)
+                continue
+            ex = [(b[0] - a[0]) - (b[2] - a[2]) for a, b in zip(pl, pl[1:])]
+            base = float(np.clip(np.median(ex) if len(ex) >= 4 else min(ex), -0.1 * f.H, 0.25 * f.H))
+            cut = [i + 1 for i, e in enumerate(ex) if e - base > 0.17 * f.H and pl[i + 1][0] > pl[i][0] + pl[i][1]]
+            if head:   # 번호부터 떼고, 나머지 글은 따로 한 번 더 살핀다
+                cut = [1]
+            if cut and len(cut) <= 6:
+                segs, e, off = [], [0] + cut + [len(pl)], 0
+                for a, b in zip(e[:-1], e[1:]):
+                    x0 = 0 if a == 0 else int(round((pl[a - 1][0] + pl[a - 1][1] + pl[a][0]) / 2))
+                    x1 = f.W if b == len(pl) else int(round((pl[b - 1][0] + pl[b - 1][1] + pl[b][0]) / 2))
+                    c = f.soft[:, x0:x1]
+                    ys, xs = np.nonzero(c > 0.25)
+                    if len(xs) < 4:
+                        segs = None
+                        break
+                    ya, yb, xa, xb = int(ys.min()), int(ys.max()) + 1, x0 + int(xs.min()), x0 + int(xs.max()) + 1
+                    g = LineFit(" ".join(f.words[a:b]), f.words[a:b], f.soft[ya:yb, xa:xb], f.x0 + xa, f.y0 + ya)
+                    g.amp_free, g.text_off = f.amp_free, off
+                    off += len(g.text) + 1
+                    tries = [fc] + ([k for k in doc if k is not fc] if len(g.text) <= 4 else [])
+                    tries += [k for k in (stats.get("_bold") or ()) if k not in tries] if len(g.text) <= 4 else []
+                    g.result = None
+                    for k in tries:
+                        if all(k.supports(ch) for ch in g.text if ch != " "):
+                            rr = g.fine(k)
+                            if rr is not None and (g.result is None or rr["score"] > g.result["score"] + (0.03 if g.result["face"] is fc else 0)):
+                                g.result = rr
+                    if g.result is None:
+                        segs = None
+                        break
+                    g.cut = (xa, xb, ya, yb)
+                    segs.append(g)
+        if segs:
+            w = [float(g.soft.sum()) for g in segs]
+            sc = float(np.dot(w, [g.result["score"] for g in segs]) / max(1e-6, sum(w)))
+            if sc < r["score"] + 0.04 or min(g.result["score"] for g in segs) < 0.45:
+                segs = None
+        if not segs:
+            f.set_words(keep)
+            out.append(f)
+            continue
+        ids = np.asarray(f.ids, np.int64)
+        cx = comps[ids, 1] + comps[ids, 3] / 2 - f.x0 if len(ids) else np.zeros(0)
+        lim = [-1e9] + [(a.cut[1] + b.cut[0]) / 2 for a, b in zip(segs, segs[1:])] + [1e9]
+        for k, g in enumerate(segs):
+            xa, xb, ya, yb = g.cut
+            g.ids = ids[(cx >= lim[k]) & (cx < lim[k + 1])]
+            g.bg, g.ink_label, g.conf, g.mask = f.bg, f.ink_label, max(f.conf, 60.0), f.mask[ya:yb, xa:xb]
+            g.ocr_img = f.ocr_img[ya:yb, xa:xb]
+            g.spans = [(a - xa, b - xa) for a, b in getattr(f, "spans", []) if a < xb and b > xa]
+            g.second, g.pre_ctx, g.runner_up = None, [], list(getattr(f, "runner_up", []) or [])
+            o = g.text_off
+            g.ctx = [(a - o, b - o) + tuple(z) for a, b, *z in (getattr(f, "ctx", None) or []) if a >= o and b <= o + len(g.text)] if not m else []
+            g.option_line = True   # 짧은 토막(3.)도 줄 전체가 맞은 것으로 확인됐다
+            if k == 0 or not head:
+                out.append(g)
+            else:
+                queue.append(g)
+        if re.fullmatch(r"\d{1,2}[.)]", segs[0].text):
+            nums.append(segs[0])
+        log(f"    넓은 틈에서 나눔({r['score']:.2f} → {sc:.2f}): " + " | ".join(g.text for g in segs))
+        n += 1
+    # 문항 번호(1. 2. 3.)는 글자가 둘뿐이라 하나씩 고르면 굵은 것과 보통이 섞인다 → 모두에게 가장 잘 맞는 글꼴 하나로
+    if len(nums) >= 2:
+        T_ = {}
+        for fc in dict.fromkeys([g.result["face"] for g in nums] + doc[:3] + list(stats.get("_bold") or ())):
+            rs = [g.fine(fc) if all(fc.supports(c) for c in g.text) else None for g in nums]
+            if all(rs):
+                T_[fc] = (float(np.mean([q["score"] for q in rs])) - 0.4 * float(np.mean([g.mass_off(q) for g, q in zip(nums, rs)])), rs)
+        if T_:
+            fc = max(T_, key=lambda k: T_[k][0])
+            for g, q in zip(nums, T_[fc][1]):
+                g.result = q
+                g.lock_face = True
+            log(f"    문항 번호 {len(nums)}개의 글꼴: {fc.label} ({T_[fc][0]:.2f})")
+    stats["gap_split"], stats["gap_spaced"] = n, n_sp
+    return out
+
+
+def split_emphasis(fits_all, comps, faces, flat, stats):
+    """줄 안의 한 부분만 굵거나 색이 다른 것(핵심 낱말을 굵게, 빨갛게 쓴 문서)을 그 토막만 따로 맞춘다(1055, 사용자).
+    줄을 한 글꼴·한 색으로 맞추면 강조가 사라졌다. 글자마다 '스캔 잉크 ÷ 맞춘 글꼴로 그린 잉크'와 획의 색을 재서, 줄의 가운데값과
+    뚜렷이 다른 글자가 두 자 넘게 이어지는 자리에서 나눈다. 굵은 쪽은 같은 가족의 굵은 글꼴로 그려 실제로 더 잘 맞을 때만 받아들인다."""
+    out, n_b, n_c = [], 0, 0
+    fam = defaultdict(list)
+    for fc in faces:
+        fam[(fc.family, bool(fc.italic))].append(fc)
+    bolds = [fc for fc, k in Counter_(f.result["face"] for f in fits_all if f.text and f.result and f.result["score"] >= 0.85 and f.result["face"].weight >= 600)][:3]
+    for f in fits_all:
+        r = f.result
+        chars = sum(1 for c in f.text if c != " ")
+        if not f.text or r is None or r["score"] < 0.6 or chars < 5 or f.H < 14 or getattr(f, "cell_box", None):
+            out.append(f)
+            continue
+        fc, pl = r["face"], []
+        q = f.wfine(fc, pl) if f.nsp else None
+        if f.nsp and (not q or len(pl) != len(f.words)):
+            out.append(f)
+            continue
+        s = q[1] if q else r["s"]
+        pf, C, j = fc.pil(REF), [], 0
+        crop = to_lab(flat[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W]).astype(np.float32)
+        for wi, w in enumerate(f.words):
+            rr = render_ref(fc, w, f.lang, REF)
+            if rr is None:
+                C = []
+                break
+            g = _blur(cv2.copyMakeBorder(_resize(rr[0], s), 3, 3, 3, 3, cv2.BORDER_CONSTANT), f.sigma).sum(0)
+            left = pl[wi][0] if pl else r["x"] + s * rr[1][0] - f.x0     # 이 낱말 잉크의 왼쪽(줄 그림 좌표)
+            for c in range(len(w)):
+                a, b = (s * (t_len(pf, w[:k], f.lang) - rr[1][0]) for k in (c, c + 1))
+                ia, ib = int(max(0, round(left + a))), int(min(f.W, round(left + b)))
+                want = float(g[int(max(0, round(a) + 3)):int(max(0, round(b) + 3))].sum())
+                got = float(f.soft[:, ia:ib].sum()) if ib > ia else 0.0
+                col = None
+                if ib - ia >= 3:
+                    sp, lb = f.soft[:, ia:ib], crop[:, ia:ib]
+                    core = sp >= max(0.3, float(np.percentile(sp, 97)) * 0.8)
+                    if core.sum() >= 4 and lb.shape[:2] == core.shape:
+                        col = np.median(lb[core], 0)
+                C.append(dict(j=j, a=left + a, b=left + b, k=got / want if want > 4 else None, col=col, ok=w[c].isalnum()))
+                j += 1
+            j += 1
+        ks = [c["k"] for c in C if c["k"] is not None and c["ok"]]
+        if len(ks) < 5:
+            out.append(f)
+            continue
+        m0 = float(np.median(ks))
+        cols = np.float32([c["col"] for c in C if c["col"] is not None and c["ok"]])
+        c0 = np.median(cols, 0) if len(cols) >= 5 else None
+        for c in C:
+            v = math.log(max(1e-3, c["k"]) / m0) if c["k"] is not None and c["ok"] else None
+            d = c["col"] - c0 if c0 is not None and c["col"] is not None else None
+            c["heavy"], c["hue"] = v, d if d is not None and math.hypot(d[1], d[2]) > 15 else None
+        # 글자 하나하나는 출렁인다: 이웃 셋의 가운데값으로 굵은 구간을 고른다(양쪽 어느 쪽이 본문이든)
+        hv = [c["heavy"] for c in C]
+        sm = []
+        for i in range(len(C)):
+            nb = [hv[k] for k in range(max(0, i - 1), min(len(C), i + 2)) if hv[k] is not None]
+            sm.append(float(np.median(nb)) if nb else 0.0)
+        kind = [("색" if c["hue"] is not None else "") or ("굵" if h > 0.2 and (c["heavy"] is None or c["heavy"] > 0.1) else "얇" if fc.weight >= 600 and h < -0.2 and (c["heavy"] is None or c["heavy"] < -0.1) else "") for c, h in zip(C, sm)]
+        for i, c in enumerate(C):   # 문장 부호는 앞 글자를 따른다
+            if not c["ok"] and i:
+                kind[i] = kind[i - 1]
+        runs, i = [], 0
+        while i < len(C):
+            k = i
+            while k + 1 < len(C) and kind[k + 1] == kind[i]:
+                k += 1
+            runs.append([i, k + 1, kind[i]])
+            i = k + 1
+        for q_ in runs:   # 한 글자짜리 강조는 재는 오차로 본다
+            if q_[2] and sum(C[i]["ok"] for i in range(q_[0], q_[1])) < 2:
+                q_[2] = ""
+        merged = []
+        for q_ in runs:
+            if merged and merged[-1][2] == q_[2]:
+                merged[-1][1] = q_[1]
+            else:
+                merged.append(q_)
+        if len(merged) < 2 or len(merged) > 9:
+            out.append(f)
+            continue
+        ink, segs = f.soft.max(0), []
+        cutx = [0]
+        for a_, b_ in zip(merged[:-1], merged[1:]):   # 나누는 자리: 두 글자 사이에서 잉크가 가장 옅은 세로줄
+            m_ = (C[a_[1] - 1]["b"] + C[b_[0]]["a"]) / 2
+            lo, hi = int(max(cutx[-1] + 2, m_ - 0.14 * f.H)), int(min(f.W - 2, m_ + 0.14 * f.H))
+            cutx.append(lo + int(np.argmin(f.soft[:, lo:hi].sum(0))) if hi > lo else int(m_))
+        cutx.append(f.W)
+        for (a_, b_, k_), xa, xb in zip(merged, cutx[:-1], cutx[1:]):
+            t = f.text[C[a_]["j"]:C[b_ - 1]["j"] + 1]
+            c = f.soft[:, xa:xb]
+            ys, xs = np.nonzero(c > 0.25)
+            if len(xs) < 4 or not t.strip():
+                segs = None
+                break
+            ya, yb, x0, x1 = int(ys.min()), int(ys.max()) + 1, xa + int(xs.min()), xa + int(xs.max()) + 1
+            g = LineFit(t, t.split(" "), f.soft[ya:yb, x0:x1], f.x0 + x0, f.y0 + ya)
+            g.amp_free, g.cut, g.kind, g.text_off = f.amp_free, (x0, x1, ya, yb), k_, C[a_]["j"]
+            base = g.fine(fc)
+            g.result = base
+            if base is not None and k_ in ("굵", "얇"):   # 색이 다르면 진하기로 굵기를 견줄 수 없다 → 색 토막은 본문 글꼴 그대로
+                kin = [k for k in fam[(fc.family, bool(fc.italic))] if k is not fc and (k.weight > fc.weight) == (k_ == "굵")]
+                for k in kin + (bolds if k_ == "굵" else []):
+                    if all(k.supports(ch) for ch in t if ch != " "):
+                        rr = g.fine(k)
+                        if rr is not None and rr["score"] - 0.5 * g.mass_off(rr) > g.result["score"] - 0.5 * g.mass_off(g.result) + (0.004 if g.result is not base else 0.012):
+                            g.result = rr
+                g.gain = g.result is not base
+            if g.result is None or g.result["score"] < 0.5:
+                segs = None
+                break
+            segs.append(g)
+        if segs:   # 굵은 글꼴로도 나아지지 않은 토막은 강조가 아니다. 색 토막은 색만으로 충분하다
+            real = [g for g in segs if g.kind == "색" or g.kind and g.gain]
+            w = [float(g.soft.sum()) for g in segs]
+            sc = float(np.dot(w, [g.result["score"] for g in segs]) / max(1e-6, sum(w)))
+            if len(real) != sum(bool(g.kind) for g in segs) or sc < r["score"] - 0.01:
+                segs = None
+        if not segs:
+            out.append(f)
+            continue
+        ids = np.asarray(f.ids, np.int64)
+        cx = comps[ids, 1] + comps[ids, 3] / 2 - f.x0 if len(ids) else np.zeros(0)
+        for g, xa, xb in zip(segs, cutx[:-1], cutx[1:]):
+            x0, x1, ya, yb = g.cut
+            # 두 토막에 걸친 조각(붙어 버린 글자)은 양쪽에 모두 준다: 덮인 만큼만 지워진다
+            g.ids = ids[(cx >= xa) & (cx < xb)] if len(ids) else ids
+            g.bg, g.ink_label, g.conf, g.mask = f.bg, f.ink_label, max(f.conf, 60.0), f.mask[ya:yb, x0:x1]
+            g.ocr_img = f.ocr_img[ya:yb, x0:x1]
+            g.spans, g.second, g.pre_ctx, g.runner_up, g.option_line, g.lock_face = [], None, [], [], True, bool(g.kind)
+            o = g.text_off
+            g.ctx = [(a - o, b - o) + tuple(z) for a, b, *z in (getattr(f, "ctx", None) or []) if a >= o and b <= o + len(g.text)]
+            if g.kind == "색":
+                px = flat[f.y0 + ya:f.y0 + yb, f.x0 + x0:f.x0 + x1][g.soft >= 0.88 * float(np.percentile(g.soft, 98))]
+                g.run_bgr = np.median(px, 0).astype(np.uint8) if len(px) >= 6 else None
+                n_c += 1
+            elif g.kind:
+                n_b += 1
+            out.append(g)
+        log("    줄 안의 강조: " + " | ".join(f"[{g.kind}] {g.text}" if g.kind else g.text for g in segs))
+    stats["emph_bold"], stats["emph_color"] = n_b, n_c
+    return out
+
+
+def Counter_(it):
+    from collections import Counter
+    return Counter(it).most_common()
+
+
+def _is_hangul_any(t):
+    return any(_is_hangul(c) for c in t)
+
+
+def column_words(tables, fits_all, stats):
+    """표의 한 단에 '1교시, 2교시, 3교시…'처럼 숫자만 다른 말이 이어지면, 한 글자만 다르게 읽힌 칸(4교사)을 많은 쪽에 맞춘다.
+    그 글자로 그려 봐서 겹침이 뚜렷이 나빠지면 그대로 둔다."""
+    n = 0
+    for T_ in tables:
+        col = defaultdict(list)
+        for c in T_["cells"]:
+            for f in fits_all:
+                if f.result is not None and f.text and c[0] <= f.x0 + f.W / 2 <= c[2] and c[1] <= f.y0 + f.H / 2 <= c[3]:
+                    m = re.fullmatch(r"(\d+) ?([가-힣]{1,5})", f.text)
+                    if m:
+                        col[round(c[0])].append((f, m.group(1), m.group(2)))
+        for v in col.values():
+            cnt = defaultdict(int)
+            for _, _, t in v:
+                cnt[t] += 1
+            best = max(cnt, key=cnt.get)
+            if cnt[best] < 3:
+                continue
+            for f, num, t in v:
+                if t == best or len(t) != len(best) or sum(a != b for a, b in zip(t, best)) != 1 or cnt[t] >= cnt[best]:
+                    continue
+                keep, r = list(f.words), f.result
+                f.set_words(f.text[:len(f.text) - len(t)].split() + [best] if " " in f.text else [num + best])
+                rr = f.fine(r["face"])
+                if rr is not None and rr["score"] >= r["score"] - 0.03:
+                    f.result = rr
+                    n += 1
+                else:
+                    f.set_words(keep)
+    stats["column_words"] = n
+    return n
+
+
+def read_cells(tables, fits_all, gray, labels, rules, pal_bgr, pal_thick, faces, doc_faces, u, stats):
+    """표는 칸마다 글이 하나씩 든다. 글자로 읽히지 않은 칸(가는 막대로 남은 '1'·'11')과 겹침이 낮은 칸(엉뚱하게 읽은 '음악'→'이407')은
+    칸 안쪽만 잘라 다시 읽어 그 칸의 글로 넣는다. 돌려주는 값: (새로 만든 줄들, 버릴 줄들의 id 집합, 고친 칸 수)"""
+    new, drop, n_fix = [], set(), 0
+    pal_l = [0.114 * float(c[0]) + 0.587 * float(c[1]) + 0.299 * float(c[2]) for c in pal_bgr]
+
+    def sc(f):
+        return f.result["score"] if f.result is not None and f.text else 0.0
+    for T_ in tables:
+        inside = {}
+        for ci, c in enumerate(T_["cells"]):
+            inside[ci] = [f for f in fits_all if c[0] <= f.x0 + f.W / 2 <= c[2] and c[1] <= f.y0 + f.H / 2 <= c[3]]
+        if sum(any(sc(f) >= 0.6 for f in v) for v in inside.values()) < 2:
+            continue
+        good = [f for v in inside.values() for f in v if sc(f) >= 0.8]
+        use = defaultdict(int)
+        for f in good:
+            use[f.result["face"]] += len(f.text)
+        kin = [fc for fc, _ in sorted(use.items(), key=lambda kv: -kv[1])[:4]]
+        kin += [fc for fc in doc_faces if fc not in kin]
+        size = float(np.median([f.result["size"] for f in good])) if good else None
+        for ci, c in enumerate(T_["cells"]):
+            fs = inside[ci]
+            if fs and min(sc(f) for f in fs) >= 0.82 or any(f.W > c[2] - c[0] + 4 for f in fs):
+                continue
+            ink = _cell_ink(gray, c, u)
+            if ink is None:
+                continue
+            soft, mask, (x0, y0, x1, y1), parts = ink
+            rows = soft.max(1) > 0.3   # 두 줄 넘게 든 칸은 그대로 둔다
+            runs = int(np.sum(np.diff(np.r_[0, rows.astype(np.int8), 0]) == 1))
+            if size and (y1 - y0) > 1.9 * size or runs > 2:
+                continue
+            old = max(fs, key=sc) if fs else None
+            cands = {}
+            if LINE_READER is not None:
+                try:
+                    v = LINE_READER.read(soft)
+                    t = " ".join(v["words"])
+                    if t:
+                        cands[re.sub(r"(?<=\d) ?['’`]C", " °C", t)] = v["conf"]
+                except Exception:
+                    pass
+            # 같은 열·행의 칸이 숫자인데 곧은 세로 막대뿐이면 1이다(가는 막대 하나는 어떤 엔진도 글자로 읽지 않는다)
+            if all(h >= 2.2 * w for _, _, w, h in parts) and max(h for *_, h in parts) < 1.3 * min(h for *_, h in parts):
+                mates = [f.text for cj, d in enumerate(T_["cells"]) if cj != ci and (abs(d[0] - c[0]) < 4 or abs(d[1] - c[1]) < 4)
+                         for f in inside[cj] if sc(f) >= 0.6]
+                if any(re.fullmatch(r"[\d.,%\- ]+", t) for t in mates):
+                    cands = {"1" * len(parts): 95.0}
+            if old is not None and old.text:
+                cands.setdefault(old.text, old.conf)
+            nf, best = None, None
+            for t, conf in cands.items():
+                if conf < 50 and (old is None or t != old.text):
+                    continue
+                f = LineFit(t, t.split(), soft, x0, y0)
+                f.amp_free = False
+                for fc in kin or [default_face(faces, None)]:
+                    if fc is None or not all(fc.supports(ch) for ch in t if not ch.isspace()):
+                        continue
+                    r = f.fine(fc)
+                    if r is None:
+                        continue
+                    # 같은 표의 글자 크기와 크게 다르면 덜 믿는다
+                    off = abs(math.log(r["size"] / size)) if size else 0.0
+                    v_ = r["score"] - 0.35 * max(0.0, off - 0.08) + 0.0012 * (min(conf, 95.0) - 60)
+                    if best is None or v_ > best[0]:
+                        best, nf = (v_, r, conf), f
+            if best is None or best[1]["score"] < 0.5 or old is not None and nf.text == old.text and best[1]["score"] < sc(old) + 0.03:
+                continue
+            nf.result, nf.conf = best[1], max(best[2], 60.0)
+            cell_lb = labels[y0 - 2:y1 + 2, x0 - 2:x1 + 2]
+            bg = int(np.bincount(labels[int(c[1]) + 4:int(c[3]) - 3, int(c[0]) + 4:int(c[2]) - 3].ravel()).argmax())
+            lbs = np.bincount(labels[y0:y1, x0:x1][mask], minlength=len(pal_bgr) + 1)
+            lum = float(np.percentile(gray[y0:y1, x0:x1][mask], 15))
+            if old is not None:
+                il = old.ink_label
+            elif good:
+                il = max(set(f.ink_label for f in good), key=[f.ink_label for f in good].count)
+            else:
+                il = 1 + min(range(len(pal_l)), key=lambda k: abs(pal_l[k] - lum) - 0.01 * float(lbs[k + 1]))
+            nf.ids, nf.bg, nf.ink_label, nf.mask = np.zeros(0, np.int64), bg, il, mask
+            nf.ocr_img, nf.spans, nf.second, nf.ctx, nf.pre_ctx = soft, [], None, [], []
+            nf.runner_up, nf.cell_box = [], (int(c[0]) + 4, int(c[1]) + 4, int(c[2]) - 3, int(c[3]) - 3)
+            log(f"    칸 다시 읽기: {[f.text for f in fs]} → {nf.text!r} (일치 {best[1]['score']:.2f}, 확신 {best[2]:.0f})")
+            new.append(nf)
+            drop |= {id(f) for f in fs}
+            n_fix += 1
+    stats["cells_read"] = n_fix
+    return new, drop, n_fix
 
 
 def second_read(fits, stats, pre=None):
@@ -5764,13 +6305,23 @@ def find_blocks(boxes, rects, hlines):
     return blocks
 
 
+# 널리 쓰는 글꼴에서 갈라져 나와 모양이 거의 같은 글꼴: 점수가 비기면 원래 글꼴로 본다(문서에는 그쪽이 훨씬 흔하다)
+TWINS = ("NanumGothicCoding", "Nanum Gothic Coding", "WantedSans", "Wanted Sans", "SpoqaHanSansNeo", "Spoqa Han Sans Neo", "Gothic A1", "GothicA1")
+
+
+def twin_off(fc):
+    n = f"{fc.family} {fc.label}"
+    return 0.012 if any(t in n for t in TWINS) else 0.0
+
+
 def neighbor_fonts(texts, faces, stats, lam=0.5, tie=0.3):
     """위아래로 이웃한 줄은 글꼴이 같을 확률이 높다(사용자 제안, 1051). 줄마다 따로 고르면 맞는 글꼴이 없는 문서에서
     보통·굵게, 명조·고딕이 줄마다 뒤섞인다. 바로 윗줄(가로로 겹치고 가깝고 크기가 비슷한 줄)과 이어 나무로 만들고,
     '그 글꼴로 그렸을 때 손해' + '이웃과 글꼴이 달라지는 벌점'의 합이 가장 작은 배정을 나무 위의 동적 계획으로 찾는다.
     손해에는 잉크 양 차이(mass_off)가 들어가므로 정말 굵은 제목은 굵은 채로 남는다.
     이웃이 없는 줄(다른 단·다른 글상자의 첫 줄, 표의 칸)은 같은 유형(el["kin"]: 본문끼리, 같은 표의 칸끼리)의 앞 줄에 약하게(tie배) 잇는다(1053)."""
-    els = sorted((el for el in texts if el.get("fit") is not None and el["fit"].result is not None), key=lambda el: el["fit"].y0)
+    els = sorted((el for el in texts if el.get("fit") is not None and el["fit"].result is not None
+                  and not getattr(el["fit"], "lock_face", False)), key=lambda el: el["fit"].y0)
     n = len(els)
     if n < 2:
         return
@@ -5780,6 +6331,9 @@ def neighbor_fonts(texts, faces, stats, lam=0.5, tie=0.3):
         best = None
         for j in range(i):
             a, b_ = F[j], F[i]
+            ka, kb = els[j].get("kin"), els[i].get("kin")
+            if ka != kb and (isinstance(ka, tuple) or isinstance(kb, tuple)):   # 표의 머리줄과 본문 칸, 표와 표 밖
+                continue
             ov = min(a.x0 + a.W, b_.x0 + b_.W) - max(a.x0, b_.x0)
             gap = b_.y0 - (a.y0 + a.H)
             hr = max(els[i]["size"], els[j]["size"]) / max(1e-3, min(els[i]["size"], els[j]["size"]))
@@ -5829,10 +6383,10 @@ def neighbor_fonts(texts, faces, stats, lam=0.5, tie=0.3):
             need_ = set(scripts_of(el["text"]))
             def val(fc):   # 낱말 맞춤 점수 - 잉크 양 벌점
                 w_ = f.wfine(fc)
-                return None if w_ is None else w_[0] - f.mass_off(dict(face=fc, s=w_[1]))
+                return None if w_ is None else w_[0] - f.mass_off(dict(face=fc, s=w_[1])) - twin_off(fc)
             mine = val(el["face"])
             if mine is None:
-                mine = f.result["score"] - f.mass_off(f.result)
+                mine = f.result["score"] - f.mass_off(f.result) - twin_off(el["face"])
             vals = {}
             for k, fc in enumerate(cands):
                 v_ = mine if fc is el["face"] else (val(fc) if face_ok(fc, need_, el["text"]) else None)
@@ -5852,14 +6406,18 @@ def neighbor_fonts(texts, faces, stats, lam=0.5, tie=0.3):
             if par[i] >= 0:
                 kids[par[i]].append(i)
         cost, pickc = {}, {}
+        def turn(a, b):   # 이웃과 글꼴이 달라지는 벌점의 배수. 같은 글꼴의 굵기만 다른 것(작은 제목과 본문)은 흔한 일이라 절반
+            if a == b and a >= 0:
+                return 0.0
+            return 0.5 if a >= 0 and b >= 0 and cands[a].family == cands[b].family else 1.0
         for i in reversed(ids):   # 아래 줄부터(자식은 늘 뒤에 있다)
             cost[i] = {}
             for k, u_ in U[i].items():
                 c = u_
                 for ch in kids[i]:
-                    kk = min(cost[ch], key=lambda q: cost[ch][q] + (0.0 if q == k and k >= 0 else plam[ch]))
+                    kk = min(cost[ch], key=lambda q: cost[ch][q] + turn(q, k) * plam[ch])
                     pickc[ch, k] = kk
-                    c += cost[ch][kk] + (0.0 if kk == k and k >= 0 else plam[ch])
+                    c += cost[ch][kk] + turn(kk, k) * plam[ch]
                 cost[i][k] = c
         sel = {}
         for i in ids:
@@ -5875,6 +6433,104 @@ def neighbor_fonts(texts, faces, stats, lam=0.5, tie=0.3):
             n_new += 1
     stats["neighbor_fonts"] = n_new
     log(f"    이웃 줄과 글꼴 맞추기: {n_new}줄")
+
+
+def unify_roles(texts, faces, stats):
+    """쪽에서 같은 구실을 하는 줄끼리 글꼴·크기·밑줄 자리를 하나로(1055, 사용자: "봄 여름 가을 겨울 저런 것도 통일될 수 있도록").
+    구실은 el["role"](layout.role). 짧은 글은 한 줄만 보면 증거가 약해 글꼴도 크기도 제각각이 되지만, 함께 보면 하나로 정해진다."""
+    groups = defaultdict(list)
+    for el in texts:
+        if el.get("role") and el.get("fit") is not None and el["fit"].result is not None and not getattr(el["fit"], "lock_face", False):
+            groups[el["role"]].append(el)
+    n_face = n_size = n_line = 0
+    page = defaultdict(float)
+    for el in texts:
+        page[el["face"]] += len(el["text"]) * max(0.1, el["score"])
+    main_ = [fc for fc, _ in sorted(page.items(), key=lambda kv: -kv[1])[:3]]
+    letters = lambda t: max(1, len(t.replace(" ", "")))
+
+    def put(el, rr):
+        el.update(face=rr["face"], size=rr["size"], x=rr["x"], y=rr["y"], wsp=rr["wsp"], score=rr["score"])
+        el["fit"].result = rr
+    for role_, all_ in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        # 크기가 비슷한 것끼리(같은 구실이라도 크기가 뚜렷이 다르면 다른 무리)
+        all_.sort(key=lambda el: el["size"])
+        parts, lim = [], 1.05 if role_[0] == "본문" else 1.12
+        for el in all_:
+            if parts and el["size"] <= lim * parts[-1][-1]["size"] and el["size"] <= 1.3 * parts[-1][0]["size"]:
+                parts[-1].append(el)
+            else:
+                parts.append([el])
+        for g in parts:
+            if len(g) < 2:
+                continue
+            if role_[0] != "본문" and len({id(el["face"]) for el in g}) > 1:
+                pool = list(dict.fromkeys([el["face"] for el in sorted(g, key=lambda e: -e["score"] * letters(e["text"]))]))[:6]
+                pool += [fc for fc in main_ if fc not in pool]
+                pool += [q for q in faces if q.family in {fc.family for fc in pool[:3]} and q.weight in (400, 700) and not q.italic and q not in pool]
+                val = []
+                for el in g:
+                    need_, f, row = set(scripts_of(el["text"])), el["fit"], {}
+                    for k, fc in enumerate(pool):
+                        if fc is el["face"] or face_ok(fc, need_, el["text"]):
+                            w_ = f.wfine(fc)
+                            if w_ is not None:
+                                row[k] = w_[0] - f.mass_off(dict(face=fc, s=w_[1])) - twin_off(fc) + (0.006 if fc in main_ else 0.0)
+                    val.append(row)
+                left = list(range(len(g)))
+                for _ in range(3):   # 무리에서 가장 잘 맞는 글꼴을 정하고, 그 글꼴로는 안 되는 줄(정말 굵은 줄)만 남겨 되풀이
+                    if len(left) < 2:
+                        break
+                    tot = {}
+                    for k in range(len(pool)):
+                        tot[k] = sum(math.sqrt(letters(g[i]["text"])) * (val[i].get(k, -0.3) - max(val[i].values(), default=0.0)) for i in left)
+                    k = max(tot, key=tot.get)
+                    rest = []
+                    for i in left:
+                        el, top = g[i], max(val[i].values(), default=0.0)
+                        tol = 0.02 + 0.13 / math.sqrt(letters(el["text"])) + (0.08 if top < 0.7 else 0.0)
+                        if k not in val[i] or val[i][k] < top - tol:
+                            rest.append(i)
+                        elif pool[k] is not el["face"]:
+                            rr = el["fit"].fine(pool[k])
+                            if rr is not None:
+                                put(el, rr)
+                                n_face += 1
+                    if len(rest) == len(left):
+                        break
+                    left = rest
+            by = defaultdict(list)
+            for el in g:
+                by[id(el["face"])].append(el)
+            for same in by.values():
+                if len(same) < 2:
+                    continue
+                o = sorted(same, key=lambda e: e["size"])
+                cw = np.cumsum([min(12, letters(e["text"])) for e in o])
+                med = o[int(np.searchsorted(cw, cw[-1] / 2))]["size"]
+                for el in same:
+                    if 0.002 * med < abs(el["size"] - med) <= (0.05 if role_[0] == "본문" else 0.13) * med:
+                        f, s = el["fit"], med / REF
+                        rr = f.refit(el["face"], s, f.implied_delta(el["face"], s) if f.nsp else 0.0)
+                        if rr is not None and rr["score"] >= el["score"] - (0.02 + 0.12 / math.sqrt(letters(el["text"]))):
+                            put(el, rr)
+                            n_size += 1
+            if role_[0] != "본문":   # 한 줄에 나란히 놓인 것들은 밑줄 자리도 같게(축의 눈금, 표의 한 행)
+                o = sorted(g, key=lambda e: e["y"])
+                i = 0
+                while i < len(o):
+                    k = i
+                    while k + 1 < len(o) and o[k + 1]["y"] - o[i]["y"] <= 0.14 * o[i]["size"]:
+                        k += 1
+                    if k > i:
+                        y_ = float(np.median([e["y"] for e in o[i:k + 1]]))
+                        for e in o[i:k + 1]:
+                            if e["y"] != y_:
+                                e["y"] = e["fit"].result["y"] = y_
+                                n_line += 1
+                    i = k + 1
+    stats["roles"] = dict(face=n_face, size=n_size, line=n_line)
+    log("    같은 구실끼리 맞춤: " + ", ".join(f"{'·'.join(str(q) for q in k[:1])} {len(v)}줄" for k, v in groups.items()) + f" → 글꼴 {n_face}줄, 크기 {n_size}줄, 자리 {n_line}줄")
 
 
 def unify_blocks(blocks, fits, texts, stats):
@@ -5895,9 +6551,9 @@ def unify_blocks(blocks, fits, texts, stats):
         dom, dw = max(w.items(), key=lambda kv: kv[1])
         if dw >= 0.4 * sum(w.values()):
             for el in els:
-                if el["face"] is dom:
-                    continue
                 f = el["fit"]
+                if el["face"] is dom or getattr(f, "lock_face", False):
+                    continue
                 n_ch = max(1, len(el["text"].replace(" ", "")))
                 # 기본 글꼴로 대신 그린 줄(맞는 글꼴을 못 찾은 줄)은 제 글꼴에 매달릴 까닭이 적다 → 더 너그럽게
                 tol = 0.03 + 0.1 / math.sqrt(n_ch) + (0.05 if el.get("fallback") else 0.0)
@@ -5944,7 +6600,7 @@ def unify_blocks(blocks, fits, texts, stats):
         if neu[k0] and not np.asarray(els[k0]["bgr"]).any():
             c = np.array([0, 0, 0], np.uint8)   # 본문이 이미 검정으로 맞춰졌다
         for j, el in enumerate(els):
-            if cdist(k0, j) < 30 and not np.array_equal(np.asarray(el["bgr"]), np.asarray(c)):
+            if cdist(k0, j) < 30 and not el.get("_own") and not np.array_equal(np.asarray(el["bgr"]), np.asarray(c)):
                 el["bgr"] = c
                 n_col += 1
     stats.update(blocks=len(blocks), block_font_unified=n_font, block_size_unified=n_size, block_color_unified=n_col)
@@ -8350,6 +9006,32 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     quad = True if found else None
     H, W = flat.shape[:2]
     u = W / 1654.0  # 길이 임계값의 기준 단위(A4 200dpi에서 1)
+    # 겹친 도형(고리 있는 행성, 축이 지나는 지구, 맞닿은 공)은 층으로 읽어 통째로 떼어 둔다. 아래 단계는 비운 그림을 보고, 저장할 때 원래 스캔을 되돌린다
+    figs, fig_src, fig_at = [], flat, None
+    try:
+        import figures
+        figs, flat, fig_at = figures.find(flat, u, sys.modules[__name__])
+        if figs:
+            log(f"    겹친 도형 {len(figs)}개를 층으로 읽음(위에 얹은 획 {sum(len(g['items']) - 2 for g in figs)}개)")
+    except Exception as e:
+        log(f"    ! 겹친 도형 읽기 실패({type(e).__name__}: {str(e)[:80]})")
+        figs, flat, fig_at = [], fig_src, None
+    rounds = []
+    try:   # 그래프·꺾은선·포물선 같은 이어진 선 그림: 뼈대로 읽어 끊김 없는 선으로
+        import drawing
+        orb, flat, at_ = drawing.dashed_ellipse(flat, u)
+        if orb:
+            log(f"    점선 타원 {len(orb)}개(토막 {sum(len(g['items']) for g in orb)}개)")
+            figs = figs + orb
+            fig_at = at_ if fig_at is None else fig_at | at_
+        dr_, flat, at_ = drawing.graphs(flat, u, sys.modules[__name__], log, rounds)
+        if dr_:
+            log(f"    이어진 선 그림 {len(dr_)}개를 새로 그림(선 {sum(len(g['items']) for g in dr_)}개)")
+            figs = figs + dr_
+            fig_at = at_ if fig_at is None else fig_at | at_
+    except Exception as e:
+        log(f"    ! 선 그림 읽기 실패({type(e).__name__}: {str(e)[:80]})")
+    stats["figures"] = len(figs)
     before = flat
     flat, _ = straighten_lines(flat, u)
     if flat is not before:   # 옮긴 선이 없으면 한 번 더 볼 것도 없다
@@ -8368,6 +9050,20 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    (QR 찾기 실패: {type(e).__name__}: {e})")
     stats["qr"] = len(qrs)
     rules, work = extract_rules(flat, u)
+    for e_, q_, x_, y_ in rounds:   # 모서리가 둥근 상자
+        r_ = next((r for r in rules if r["type"] == "rect" and r.get("stroke") is not None and max(abs(r["x"] - e_["x"]), abs(r["y"] - e_["y"]),
+                  abs(r["w"] - e_["w"]), abs(r["h"] - e_["h"])) < 8 * u + 3), None)
+        if r_ is not None:
+            r_["rx"] = round(e_["rx"], 1)
+            z_ = cv2.dilate(q_.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+            work[y_:y_ + z_.shape[0], x_:x_ + z_.shape[1]][z_] = 255
+    try:
+        heads = figures.arrows(flat, work, rules, u)
+        if heads:
+            log(f"    화살촉 {len(heads)}개를 세모로 그림")
+    except Exception as e:
+        log(f"    ! 화살촉 찾기 실패({type(e).__name__}: {str(e)[:80]})")
+        heads = []
     stats.update(page_found=quad is not None, size=[W, H], page_mm=page_mm)
     try:
         sp = detect_spread(flat)
@@ -8560,8 +9256,19 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     faces = load_fonts((font_dirs or []) + default_font_dirs())
     T["fonts_index"] = time.time() - t
     t = time.time()
+    LineFit.inkmap = InkMap(flat, [p_["box"] for p_ in pre]) if pre else None
     fits_all = []
     for p_, ws in zip(pre, words):
+        # 숫자 뒤의 'C는 도(°C)다(막대그래프 아래의 40'C, 1055)
+        ws = [dict(w, text=re.sub(r"(?<=\d)['’`]C(?![a-zA-Z])", "°C", w["text"])) for w in ws]
+        if len(ws) == 1 and re.fullmatch(r"\d{1,4}°[CF]", ws[0]["text"]):
+            # '20 °C'의 빈칸: 숫자와 ° 사이 틈이 다른 글자 사이보다 뚜렷이 넓으면 띄어 쓴 것이다(붙여 그리면 맞는 글꼴이 없어 엉뚱한 글꼴이 됐다)
+            on_ = np.r_[1, (p_["soft"].max(0) > 0.25).astype(np.int8), 1]
+            st_, en_ = np.nonzero(np.diff(on_) == -1)[0], np.nonzero(np.diff(on_) == 1)[0]
+            gp_, nd_ = en_ - st_, len(ws[0]["text"]) - 2
+            if len(gp_) == nd_ + 1 and gp_[nd_ - 1] > max(1.7 * max(np.delete(gp_, nd_ - 1)), 0.14 * p_["soft"].shape[0]):
+                w_, x_ = ws[0], float(st_[nd_ - 1])
+                ws = [dict(w_, text=w_["text"][:-2], x=0.0, w=x_), dict(w_, text=w_["text"][-2:], x=float(en_[nd_ - 1]), w=float(p_["soft"].shape[1] - en_[nd_ - 1]))]
         text = " ".join(w["text"] for w in ws)
         conf = float(np.mean([w["conf"] for w in ws])) if ws else 0.0
         if conf < 35 or not any(ch.isalnum() for ch in text):
@@ -8632,6 +9339,16 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if stats.get("reread_lines"):
         log(f"    다시 읽기: 미심쩍은 {stats['reread_lines']}줄을 다른 설정으로 재인식 → {stats['reread_changed']}줄 교체 ({T['reread']:.1f}s)")
 
+    try:
+        stats["_bold"] = [fc for fc in {f.result["face"] for f in fits if f.result["score"] >= 0.85} if fc.weight >= 600]
+        stats["_bold"] += [fc for fc in faces if fc.family in ("NanumGothic", "Noto Sans KR") and fc.weight == 700 and fc not in stats["_bold"]]
+        fits_all[:] = split_gaps(fits_all, comps, stats)
+        fits_all[:] = split_emphasis(fits_all, comps, faces, flat, stats)
+        fits = [f for f in fits_all if f.text and f.result]
+    except Exception as e:
+        log(f"    ! 넓은 틈 나누기 실패({type(e).__name__}: {str(e)[:80]})")
+    stats.pop("_bold", None)
+
     # 문서에서 이미 자리 잡은 글꼴(글자 수 기준 상위): 맞는 글꼴이 없는 줄도 먼저 이 글꼴들로 그려 본다(문서 한 벌의 글꼴처럼)
     doc_faces = defaultdict(float)
     for f in fits:
@@ -8643,6 +9360,18 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     # 표의 칸(아래 글상자 묶기에서도 쓴다): 칸 안의 짧은 글(A, 17, 원소)은 우연히 맞을 걱정이 적다 → 글자로 바꾸는 기준을 낮춘다
     tables_pre = find_tables(rules, u)
     cells_pre = [c_ for T_ in tables_pre for c_ in T_["cells"]]
+
+    try:
+        n_ = column_words(tables_pre, fits_all, stats)
+        if n_:
+            log(f"    같은 단의 칸과 꼴을 맞춘 글자 {n_}개")
+        new_, drop_, n_ = read_cells(tables_pre, fits_all, gray_full, labels, rules, pal_bgr, pal_thick, faces, doc_faces, u, stats)
+        if n_:
+            fits_all[:] = [f for f in fits_all if id(f) not in drop_] + new_
+            fits = [f for f in fits if id(f) not in drop_] + new_
+            log(f"    표의 칸 {n_}개를 칸 안쪽만 다시 읽어 넣음")
+    except Exception as e:
+        log(f"    ! 칸 다시 읽기 실패({type(e).__name__}: {str(e)[:80]})")
 
     def in_cell(f):
         cx_, cy_ = f.x0 + f.W / 2, f.y0 + f.H / 2
@@ -8737,6 +9466,18 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 obs = flat[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W][top].astype(np.float32).mean(0)
                 ink_ = np.clip(bgc_ + (obs - bgc_) / float(al[top].mean()), 0, 255)
                 el["bgr"] = snap_color(to_lab(ink_.astype(np.uint8)[None, None])[0, 0], True)
+        if getattr(f, "run_bgr", None) is not None:
+            el["bgr"], el["_own"] = f.run_bgr, True
+        # 색 바탕의 흰 글자가 옆의 검은 제목과 한 줄로 읽혔다 나뉜 것('탐구' 딱지)은 검정을 물려받는다 → 글자 자리와 둘레의 실제 밝기로 가린다
+        g_ = gray_full[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W]
+        if g_.size and float(np.median(g_)) < 190:
+            al = text_alpha(el, f.x0, f.y0, f.x0 + f.W, f.y0 + f.H)[:g_.shape[0], :g_.shape[1]]
+            in_, out_ = al > 0.85, al < 0.02
+            if in_.sum() >= 20 and out_.sum() >= 20 and float(np.median(g_[in_])) > float(np.median(g_[out_])) + 45:
+                el["_rev"] = True   # 아래의 '본문은 검정'이 바탕의 어두움을 글자의 어두움으로 보고 흰 글자를 검게 칠했다
+                px = np.median(flat[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W][in_ & (g_ >= np.percentile(g_[in_], 60))], 0)
+                if float(np.asarray(el["bgr"], np.float32).max()) < 120:
+                    el["bgr"], el["_own"] = np.array([255, 255, 255], np.uint8) if px.min() > 200 else px.astype(np.uint8), True
         texts.append(el)
         weak = f.weak_cells(r)
         if r["score"] < 0.9 or f.conf < 60:
@@ -8768,6 +9509,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                     ids_c.append(i_)
         sel = np.isin(sub, ids_c)
         labels[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W][sel] = f.bg
+        cb_ = getattr(f, "cell_box", None)
+        if cb_:   # 칸을 통째로 다시 읽은 줄: 그 칸 안의 옛 조각(막대로 남은 1, 얼룩)은 모두 이 글자로 바뀐 것이다
+            labels[cb_[1]:cb_[3], cb_[0]:cb_[2]] = f.bg
+            for e_ in rules:   # 표가 선을 번호로 가리키므로 여기서는 표시만 하고 아래에서 뺀다
+                b_ = el_bbox(e_, W, H, pad=0)
+                if b_[0] >= cb_[0] - 1 and b_[1] >= cb_[1] - 1 and b_[2] <= cb_[2] + 1 and b_[3] <= cb_[3] + 1:
+                    e_["_in_cell"] = True
     # 글자가 너무 작게 찍혔으면 닮은 글자(활/할, 천/전)를 겹쳐 보기로 가려낼 수 없다. 점수는 높게 나오므로 따로 알린다
     hs = sorted(el["fit"].H for el in texts) or sorted(f.H for f in fits_all)  # 글자로 바꾼 줄이 없으면 모든 줄로
     stats["median_text_px"] = int(hs[len(hs) // 2]) if hs else None
@@ -8778,7 +9526,8 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     # 같은 잉크로 보이는 줄들은 글자색을 하나로 통일한다(줄마다 따로 되짚은 색은 조금씩 다르다)
     by_ink = defaultdict(list)
     for el in texts:
-        by_ink[el["fit"].ink_label].append(el)
+        if not el.get("_own"):
+            by_ink[el["fit"].ink_label].append(el)
     for els in by_ink.values():
         cols = np.array([to_lab(np.asarray(e["bgr"], np.uint8)[None, None])[0, 0] for e in els])
         wts = np.array([len(e["text"]) for e in els], np.float32)
@@ -8831,7 +9580,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 # 그것이 본문 줄들만큼 진하면 같은 잉크로 본다. 일부러 옅게 쓴 회색 글씨는 획 한가운데도 옅다
                 def core(e):
                     f_ = e.get("fit")
-                    if f_ is None:
+                    if f_ is None or e.get("_rev"):
                         return 255.0
                     x0_, y0_ = max(0, int(f_.x0)), max(0, int(f_.y0))
                     g_ = gray_full[y0_:y0_ + int(f_.H) + 1, x0_:x0_ + int(f_.W) + 1]
@@ -8853,6 +9602,20 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                     if isn(c_) and same_ink and np.asarray(e["bgr"]).any():
                         e["bgr"] = np.array([0, 0, 0], np.uint8)
                         n_black += 1
+                # 한 줄을 토막 낸 것(넓은 틈·강조) 가운데 한 토막만 회색: 초점이 흐려 옅게 재진 것이다(1054 사진). 정말 옅게 쓴 낱말은 획 한가운데가 훨씬 옅다
+                blk = [e for e, c_ in zip(texts, labs) if isn(c_) and not np.asarray(e["bgr"]).any() and e.get("fit") is not None]
+                for e, c_, cr in zip(texts, labs, cores):
+                    f_ = e.get("fit")
+                    # 색 바탕 위의 흰 글자('탐구' 딱지)는 옅은 검정이 아니다
+                    if f_ is None or f_.bg != 0 or c_[0] > 92 or not isn(c_) or not np.asarray(e["bgr"]).any() or cr > max(body_core, 30.0) + 95:
+                        continue
+                    for o_ in blk:
+                        g_ = o_["fit"]
+                        gap_ = max(g_.x0 - (f_.x0 + f_.W), f_.x0 - (g_.x0 + g_.W))
+                        if abs((g_.y0 + g_.H / 2) - (f_.y0 + f_.H / 2)) < 0.3 * min(g_.H, f_.H) and gap_ < 2.5 * f_.H and abs(o_["size"] - e["size"]) < 0.12 * e["size"]:
+                            e["bgr"] = np.array([0, 0, 0], np.uint8)
+                            n_black += 1
+                            break
                 for m_ in maths:   # 본문이 검정이면 그 속의 수식도 검정이다(1052까지 수식만 회색으로 남았다)
                     c_ = to_lab(np.asarray(m_["bgr"], np.uint8)[None, None])[0, 0]
                     if isn(c_) and c_[0] < 62:
@@ -8907,9 +9670,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         for B, k_ in zip(blocks, kinds_):
             B["kind"] = k_
             for j in B["lines"]:
-                kin_[id(fits_all[j])] = ("표", B.get("table"), B.get("ruled")) if k_ == "표 칸" else "본문" if k_ in layout.BODY else None
+                # 표의 머리줄은 굵거나 색칠한 칸이라 글꼴이 다르다: 아래 칸들과 한 유형으로 묶으면 그 단만 굵어졌다(1055)
+                head_ = B.get("cell") is not None and B.get("table") is not None and B["cell"][1] < tables[B["table"]]["bbox"][1] + 4
+                kin_[id(fits_all[j])] = ("표", B.get("table"), B.get("ruled"), head_) if k_ == "표 칸" else "본문" if k_ in layout.BODY else None
+        kind_of = {id(fits_all[j]): B["kind"] for B in blocks for j in B["lines"]}
         for el in texts:
             el["kin"] = kin_.get(id(el.get("fit")))
+            q_ = el["kin"]
+            el["role"] = layout.role(kind_of.get(id(el.get("fit"))), el["text"], q_[1:] if isinstance(q_, tuple) else None)
         tie_ = 0.3 if pk_ == "그 밖" else 0.6   # 시험지·표·줄글은 한 쪽의 본문 글꼴이 거의 하나다
         stats["page_kind"], stats["page_kind_why"] = pk_, why_
         stats["box_kinds"] = {k_: kinds_.count(k_) for k_ in sorted(set(kinds_))}
@@ -8919,6 +9687,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if BLOCK_UNIFY and texts:
         neighbor_fonts(texts, faces, stats, tie=tie_)
         unify_blocks(blocks, fits_all, texts, stats)
+        try:
+            unify_roles(texts, faces, stats)
+        except Exception as e:
+            log(f"    ! 구실 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
         for el in texts:
             rp = text_report[el["fit"]._rep]
             rp.update(font=el["face"].label, score=round(el["score"], 3), size_px=round(el["size"], 1))
@@ -9195,6 +9967,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     for ti, T_ in enumerate(tables):
         for k_ in T_["parts"]:
             rules[k_]["_tbl"] = ti
+    rules = [e for e in rules if not e.get("_in_cell")]
     def tsnap(its):
         """표 선들의 끝을 만나는 선에 맞춘다: 세로선이 맨 위·아래 가로선보다 몇 px 삐져나오거나 모자라지 않게
         (사용자: "1쪽 표 자세히 보면 삐져나감"). 선 자리는 그대로 둔다(접힌 종이의 표는 선마다 몇 px씩 다르다)."""
@@ -9249,6 +10022,32 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         for q_ in qrs:
             shapes.append(dict(type="path", bgr=np.uint8([0, 0, 0]),
                                subpaths=[[sp[0]] + [("L", v) for v in sp[1:]] for sp in _qr.subpaths(q_)]))
+    try:
+        import fills
+        n_ = fills.complete(shapes, illus, tables, flat, u, bool(stats.get("text_black_snapped")), sys.modules[__name__])
+        stats["fills"] = n_
+        if any(n_.values()):
+            log(f"    채우기: 테두리를 새로 그린 도형 {n_['outline']}개, 둘레를 정리한 도형 {n_['tidy']}개, 속을 채운 도형 {n_['fill']}개, 표의 색칸 {n_['cells']}줄")
+    except Exception as e:
+        log(f"    ! 채우기 판단 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        import drawing
+        n_ = drawing.tidy([shapes, illus], flat, u, sys.modules[__name__])
+        if n_:
+            log(f"    번진 윤곽으로 남은 획 {n_}개를 깨끗한 선으로")
+    except Exception as e:
+        log(f"    ! 획 정리 실패({type(e).__name__}: {str(e)[:80]})")
+    for e_ in heads:   # 화살표 하나 = 선 + 화살촉(양끝이면 둘). 한 묶음이라 함께 눌리고 움직인다
+        for L_ in (shapes, rules):
+            k_ = next((i for i, s_ in enumerate(L_) if s_.get("_arrow") == e_["_arrow"]), None)
+            if k_ is not None:
+                e_["items"].insert(0, {a: b for a, b in L_.pop(k_).items() if a not in ("rule", "shape", "_arrow", "_fk")})
+                break
+        e_.pop("_arrow")
+    illus += heads
+    if figs:
+        illus += figs
+        flat = np.where(fig_at[..., None], fig_src, flat)
     images = []
     for i, (x, y, w, h) in enumerate(photos, 1):
         images.append(dict(type="image", id=f"photo-{i}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(),
@@ -9315,6 +10114,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             cv2.imwrite(os.path.join(debug_dir, "3_ocr_input.png"), ocr_sheet)
     log(f"[6] {os.path.basename(out_svg)} 저장 — 평균 차이 {stats['mean_abs_diff']}/255, 크게 다른 픽셀 {stats['pixels_off']}% (총 {stats['total_sec']}s)")
     LineFit._lru.clear(); LineFit._lru_bytes = 0
+    LineFit.inkmap = None
     _HAND[:] = [None, None]
     return stats
 
