@@ -50,7 +50,7 @@ class Model:
         a = d @ R          # = Rᵀ d  (줄마다)
         b = R.T @ T
         # 평면(Z=0)과 만나는 곳에서 시작해 Z = g(·) 면으로 뉴턴법
-        lam = b[2] / np.where(np.abs(a[:, 2]) < 1e-9, 1e-9, a[:, 2])
+        lam = b[2] / np.where(np.abs(a[:, 2].copy()) < 1e-9, 1e-9, a[:, 2])
         k = 0 if self.axis == 0 else 1
         for _ in range(6):
             t = lam * a[:, k] - b[k]
@@ -231,7 +231,7 @@ def edge_points_along(gray, polys, n=90, R=20, win=(3, 13, 34)):
         base = _resample(poly, n)
         tan = np.gradient(base, axis=0)
         tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-9)
-        nrm = np.c_[-tan[:, 1], tan[:, 0]]
+        nrm = np.c_[-tan[:, 1].copy(), tan[:, 0]]
         if np.mean((ctr - base) * nrm) < 0:
             nrm = -nrm
         tt = np.linspace(0.0, 1.0, n)
@@ -292,7 +292,7 @@ def outline(gray, quad, edges=None, n=8, R=None, win=None, passes=2, deg=3):
             base = _resample(polys[i], m)
             tan = np.gradient(base, axis=0)
             tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-9)
-            nrm = np.c_[-tan[:, 1], tan[:, 0]]
+            nrm = np.c_[-tan[:, 1].copy(), tan[:, 0]]
             if np.mean((ctr - base) * nrm) < 0:
                 nrm = -nrm
             tt = np.linspace(0.0, 1.0, m)

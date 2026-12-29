@@ -539,7 +539,7 @@ def _quad_scores(qs, gx, gy, L, sw, sh, n=50):
     a, b = qs, nxt                                                   # (Q,4,2) 변 i: a→b
     dvec = b - a
     d = dvec / (np.linalg.norm(dvec, axis=-1, keepdims=True) + 1e-6)
-    nrm = np.stack([-d[..., 1], d[..., 0]], -1)
+    nrm = np.stack([-d[..., 1].copy(), d[..., 0]], -1)
     flip = ((ctr[:, None] - a) * nrm).sum(-1) < 0
     nrm = np.where(flip[..., None], -nrm, nrm)
     ts = np.linspace(0.05, 0.95, n, dtype=np.float32).astype(np.float64)
@@ -8223,7 +8223,7 @@ def _tile_shifts(R, G, tile, xs, ys, win, min_std=0.15, min_resp=0.3):
 
 def _fill_field(f):
     """빈 칸(nan)은 이웃의 가중 평균으로 메우고, 있는 칸도 이웃과 반씩 섞어 매끈하게."""
-    m = ~np.isnan(f[..., 0])
+    m = ~np.isnan(f[..., 0].copy())
     den = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 1.5)
     out = np.zeros_like(f)
     for c in range(2):
@@ -8274,7 +8274,7 @@ def _align_frame(Rh, Gh):
     for it in range(2):
         gw = cv2.warpPerspective(Gh, H, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
         sh = _tile_shifts(Rh, gw, T, xs, ys, win)
-        ok = ~np.isnan(sh[..., 0])
+        ok = ~np.isnan(sh[..., 0].copy())
         if ok.sum() < 10:
             return None
         src = np.c_[cx[ok], cy[ok]]
@@ -8950,7 +8950,7 @@ def _quad_inside_paper(img, quad):
         if ok.sum() < 25:
             continue
         d = lab[I[ok, 1], I[ok, 0]] - lab[O[ok, 1], O[ok, 0]]
-        same += int(np.mean((np.abs(d[:, 0]) < 6) & (np.hypot(d[:, 1], d[:, 2]) < 5)) > 0.7)
+        same += int(np.mean((np.abs(d[:, 0].copy()) < 6) & (np.hypot(d[:, 1], d[:, 2]) < 5)) > 0.7)
     return same >= 2 and _ink_outside(img, quad) > 0.06
 
 
@@ -9554,7 +9554,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 (_, _), (p_, r_), _ = cv2.minAreaRect(q_[:, ::-1].astype(np.float32))
                 if max(p_, r_) + 1 >= 3 * (min(p_, r_) + 1):
                     d_ = q_ - q_.mean(0)
-                    t2_ = math.atan2(2 * float((d_[:, 0] * d_[:, 1]).sum()), float((d_[:, 1] ** 2).sum() - (d_[:, 0] ** 2).sum()))
+                    t2_ = math.atan2(2 * float((d_[:, 0] * d_[:, 1]).sum()), float((d_[:, 1].copy() ** 2).sum() - (d_[:, 0].copy() ** 2).sum()))
                     if abs(math.sin(t2_)) > 0.45:   # 곧추선 것은 괄호·'1'이다('토의 등)')
                         slants[i_] = (x_ + w_ / 2, y_ + h_ / 2, math.hypot(w_, h_), 0.5 * t2_)
         return slants[i_]

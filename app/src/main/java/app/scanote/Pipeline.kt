@@ -271,12 +271,18 @@ object Engine {
         // 업데이트를 설치하면 변환하던 앱이 꺼진다. 그건 멈춘 것이 아니므로 새 버전으로 처음 켰을 때는 세지 않는다
         val pref = ctx.getSharedPreferences("engine", Context.MODE_PRIVATE)
         val updated = pref.getInt("version", 0) != BuildConfig.VERSION_CODE
-        if (updated) pref.edit().putInt("version", BuildConfig.VERSION_CODE).apply()
+        if (updated) pref.edit().putInt("version", BuildConfig.VERSION_CODE).putInt("quick_bad", 0).apply()
+        // 바로 스캔을 하다 앱이 꺼졌다면 표시가 남아 있다. 거듭되면 이 기기에서는 바로 스캔을 쓰지 않는다(변환 때 나오는 스캔으로 본다)
+        val left = quickMark(ctx)
+        if (left.exists()) {
+            left.delete()
+            if (!updated) pref.edit().putInt("quick_bad", pref.getInt("quick_bad", 0) + 1).apply()
+        }
         // 변환하다 끊긴 쪽(시작한 적이 있는 쪽)은 맨 뒤로: 그 쪽이 문제였다면 나머지부터 끝낸다
         val rest = Store.all(ctx).flatMap { d -> d.pages.map { d to it } }.sortedBy { (_, p) -> if (p.tries > 0) 1 else 0 }
         for ((d, p) in rest) {
             if (p.status != Page.STATUS_QUEUED && p.status != Page.STATUS_RUNNING) continue
-            if (updated) p.tries = 0
+            if (updated) { p.tries = 0; p.quickTried = false }
             // 변환하다 앱이 두 번 멈춘 쪽은 다시 돌리지 않는다(열 때마다 다시 멈추는 일을 막는다)
             if (p.tries >= 2) {
                 p.status = Page.STATUS_FAILED
@@ -293,11 +299,22 @@ object Engine {
     private val quickPool = Executors.newSingleThreadExecutor()
     private val quickJobs = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<*>>()
 
+    /** 바로 스캔을 하는 동안만 있는 파일: 그림 처리 코드가 앱째 꺼뜨리면 남는다 */
+    fun quickMark(ctx: Context) = File(ctx.filesDir, "quick_running.txt")
+
     private fun quick(app: Context, doc: Doc, page: Page) {
-        if (page.kind != Page.KIND_PHOTO || page.scannable) return
+        if (page.kind != Page.KIND_PHOTO || page.scannable || page.quickTried) return
+        val pref = app.getSharedPreferences("engine", Context.MODE_PRIVATE)
+        if (pref.getInt("quick_bad", 0) >= 2) return
         val key = doc.id + "/" + page.id
         quickJobs[key] = quickPool.submit {
+            page.quickTried = true          // 여기서 앱이 꺼지면 다음에 열 때 이 쪽의 바로 스캔은 건너뛴다(열 때마다 다시 꺼지던 것)
+            Store.save(doc)
+            try { quickMark(app).writeText("바로 스캔: ${doc.pages.indexOf(page) + 1}쪽 (사진 ${page.src(doc).length() / 1024}KB)") } catch (_: Exception) {}
             val wh = Pipeline.quickScan(app, page.src(doc), page.dir(doc), page.flat)
+            quickMark(app).delete()
+            page.quickTried = false
+            if (pref.getInt("quick_bad", 0) != 0) pref.edit().putInt("quick_bad", 0).apply()
             if (wh != null && wh.spread > 0 && !page.spreadAsked) page.spread = wh.spread   // 변환 차례가 오기 전에 알아야 한다
             if (wh != null) main.post {
                 if (Store.get(app, doc.id)?.page(page.id) != null && !page.scanReady && !page.done) {

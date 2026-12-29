@@ -167,7 +167,7 @@ def band(P, sw, closed=False):
         P = P[:-1]
     d = np.diff(np.vstack([P, P[:1]]) if closed else P, axis=0)
     d /= np.linalg.norm(d, axis=1, keepdims=True)
-    n = np.c_[-d[:, 1], d[:, 0]]
+    n = np.c_[-d[:, 1].copy(), d[:, 0]]
     a, b = (np.roll(n, 1, 0), n) if closed else (np.vstack([n[:1], n]), np.vstack([n, n[-1:]]))
     m = a + b
     m /= np.maximum(1e-6, np.linalg.norm(m, axis=1, keepdims=True))
@@ -843,7 +843,7 @@ def graphs(flat, u, S, log=lambda *_: None, rounds=None):
             d = np.diff(s["P"], axis=0)
             ln = np.linalg.norm(d, axis=1)
             tot += ln.sum()
-            slant += ln[np.minimum(np.abs(d[:, 0]), np.abs(d[:, 1])) > 0.06 * ln].sum()
+            slant += ln[np.minimum(np.abs(d[:, 0].copy()), np.abs(d[:, 1].copy())) > 0.06 * ln].sum()
             if ln.sum() < 14 * u:
                 short += 1
         if rounds is not None and len(res[1]) == 1 and res[1][0]["closed"] and not res[1][0].get("ell") and slant < 0.3 * tot and min(w, h) > 24 * u:

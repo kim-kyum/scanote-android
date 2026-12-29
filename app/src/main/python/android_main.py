@@ -130,6 +130,8 @@ def quick_scan(image_path, page_dir, flat=False, opts="", bridge=None, model_dir
     try:
         import time as _t
         import quick
+        if cache_dir:
+            _fault_on(cache_dir)
         t0 = _t.time()
         try:
             a4 = bool(json.loads(str(opts)).get("paper_a4", True)) if opts else True
