@@ -762,7 +762,7 @@ def _ended_short(prev, L, right):
 
 
 def _paragraphs(els, left=None, right=None):
-    """글자 요소들 → 문단(줄 목록)들. left/right: 글상자의 왼쪽·오른쪽 끝(없으면 이 줄들로)."""
+    """글자 요소들 → 문단(줄 목록)들. left/right: 글상자의 왼쪽·오른쪽 끝(없으면 이 줄들로). right는 줄을 받아 그 줄의 끝을 주는 함수여도 된다."""
     lines = _line_groups(els)
     if not lines:
         return []
@@ -779,7 +779,7 @@ def _paragraphs(els, left=None, right=None):
         new = pa != pb if pa and pb else (       # 앱에서 놓은 문단은 표가 있다
             # 들여쓴 첫 줄(앞 줄이 문단의 첫 줄이면 '내어쓰기'의 둘째 줄로 본다)
             (L[0]["x"] > prev[0]["x"] + 0.9 * sz and len(cur) > 1)
-            or _ended_short(prev, L, right)                      # 앞 줄이 일부러 끝났다(다음 줄 첫 낱말이 들어갈 자리가 남음)
+            or _ended_short(prev, L, right(prev) if callable(right) else right)                      # 앞 줄이 일부러 끝났다(다음 줄 첫 낱말이 들어갈 자리가 남음)
             or gap > 1.45 * pitch                               # 문단 사이 빈 줄
             or abs(sz - psz) > 0.15 * max(sz, psz)              # 글자 크기가 다르다
             or bool(_BULLET.match(" ".join(e["text"] for e in L) + " "))  # 글머리로 시작

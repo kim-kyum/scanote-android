@@ -7826,6 +7826,67 @@ def script_tex(tex, n_sym):
     return all(tex.count(a) == tex.count(b) for a, b in ("()", "[]"))
 
 
+def without_josa(flat, box, u):
+    """수식 상자에서 바로 붙은 한글을 떼어 낸다: '…dx의', '…= 0은', '…+ b일 때', 'ㄱ. lim …'. 인쇄에서는 수식 뒤에 틈 없이 조사가 와서
+    찾기 모델의 상자가 한글까지 물고, 읽기 모델은 '의'를 o|나 91로 지어내거나 수식이 통째로 버려졌다(수학 시험지 두 장에서 11개, 1060). (x1, y1, x2, y2)"""
+    x1, y1, x2, y2 = box
+    H, W = flat.shape[:2]
+
+    def read(a, t, b, d):
+        a, t, b, d = max(0, int(a)), max(0, int(t)), min(W, int(math.ceil(b))), min(H, int(math.ceil(d)))
+        g = cv2.cvtColor(flat[t:d, a:b], cv2.COLOR_BGR2GRAY)
+        g = cv2.copyMakeBorder(g, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=int(np.percentile(g, 90))).astype(np.float32)
+        hi = float(np.percentile(g, 90)) - 6
+        ink = np.clip((hi - g) / max(20.0, hi - float(np.percentile(g, 1))), 0, 1)
+        v = LINE_READER.read(ink)
+        return v["chars"], v["probs"], ink[8:-8].sum(0)[8:-8], a, ink[8:-8, 8:-8]
+
+    def gap(col, a, b, want):
+        """a~b 사이에서 가장 빈 칸(여럿이면 want에 가까운 것)"""
+        a, b = max(0, int(a)), min(len(col) - 1, int(b))
+        if b <= a:
+            return want
+        k = np.arange(a, b + 1)
+        return int(k[np.argmin(np.round(np.maximum(col[k] - 0.3, 0), 1) * 100 + np.abs(k - want))])
+
+    def tail(c, p, least):
+        dot = int(len(c) > 1 and c[-1][0] in ".,?")         # '…이다.'
+        n = dot
+        while n < min(3 + dot, len(c)) and _is_hangul(c[-1 - n][0]):
+            n += 1
+        q = p[len(p) - n:len(p) - dot]
+        return n if n > dot and n <= len(c) - 2 and max(q) >= least and np.mean(q) >= least - 0.15 else 0
+    try:
+        c, p, col, a, ink = read(x1 - 2, y1 - 2, x2 + 2, y2 + 2)
+        n = tail(c, p, 0.5)
+        if not n:                                          # 적분·분수처럼 키 큰 수식: 오른쪽 끝만 다시
+            w = min(x2 - x1, 110 * u)
+            tight = ink[:, :np.nonzero(ink.sum(0) > 0.5)[0].max() + 1] if (ink.sum(0) > 0.5).any() else ink
+            rows = np.nonzero(tight[:, -max(4, int(30 * u)):].sum(1) > 0.5)[0]
+            if y2 - y1 > 50 * u and len(rows) > 6:
+                t = max(0, int(y1) - 2)
+                c, p, col, a, ink = read(x2 + 2 - w, t + rows[0] - 4 * u, x2 + 2, t + rows[-1] + 4 * u)
+                n = tail(c, p, 0.8)
+        if n:
+            mid = lambda q: 0.5 * (q[1] + q[2]) - 8
+            x2 = a + gap(col, mid(c[-n - 1]), mid(c[-n]), c[-n][1] - 8) + 0.5
+        c, p, col, a, ink = read(x1 - 2, y1 - 2, x2, y2 + 2)
+        if len(c) > 4 and c[0][0] in "ㄱㄴㄷㄹㅁ" and c[1][0] in ".,)·" and p[0] >= 0.25:     # 보기 기호
+            on = np.nonzero(col > 0.5)[0]                  # 점 뒤의 첫 빈틈까지(lim을 건너뛰고 f부터 읽기도 해서 글자 자리는 못 믿는다)
+            st = [int(on[0])] + [int(q) for i, q in zip(on, on[1:]) if q - i > 2 * u] if len(on) else []
+            en = [int(i) for i, q in zip(on, on[1:]) if q - i > 2 * u] + [int(on[-1])] if len(on) else []
+            dot = next((i for i in range(1, min(4, len(st) - 1)) if en[i] - st[i] < 8 * u), None)
+            if dot is not None:
+                x1 = a + st[dot + 1] - 1.0
+            c, p = c[2:], p[2:]
+        k = next((i for i, (q, r) in enumerate(zip(c, p)) if _is_hangul(q[0]) and r >= 0.8), None)
+        if k is not None and k >= 3:                       # 'f(x)는 x = 1': 한글 앞까지만 수식
+            x2 = a + gap(col, 0.5 * (c[k - 1][1] + c[k - 1][2]) - 8, 0.5 * (c[k][1] + c[k][2]) - 8, c[k][1] - 8) + 0.5
+    except Exception as e:
+        log(f"    (수식 끝 한글 떼기 실패: {type(e).__name__}: {e})")
+    return x1, y1, x2, y2
+
+
 def place_formulas(flat, labels, u, stats):
     """수식을 찾아 LaTeX로 읽고, 다시 그려 원본 잉크와 겹쳐 본 뒤 잘 맞는 것만 채택한다.
     채택한 수식의 잉크는 labels에서 지운다(글자 줄·도형으로 다시 다루지 않게). 돌려주는 값: 수식 요소 목록"""
@@ -7877,6 +7938,13 @@ def place_formulas(flat, labels, u, stats):
             t1 = t1 or time.time()
             if time.time() - t1 > SCRIPT_BUDGET or (n_scr >= 12 and got_scr == 0):    # 시간의 한도. 열두 개를 읽어 하나도 못 건지면 첨자가 없는 쪽이다
                 break
+        cut_ = (0.0, float(W))
+        if kind != "script" and LINE_READER is not None:
+            b_ = without_josa(flat, (x1, y1, x2, y2), u)
+            if b_[0] > x1 + 1 or b_[2] < x2 - 1:
+                stats["josa_cut"] = stats.get("josa_cut", 0) + 1
+                cut_ = (b_[0] if b_[0] > x1 + 1 else 0.0, b_[2] if b_[2] < x2 - 1 else float(W))
+                x1, x2 = b_[0], b_[2]
         # 상자 둘레를 넉넉히 잡고, 상자 안에 주로 들어 있는 잉크 덩어리만 수식으로 본다
         # (상자에 걸친 모눈 조각·옆 글자를 넣으면 크기 맞춤이 틀어지고, 지울 때 남의 것까지 지운다)
         m_ = int(12 * u)
@@ -7891,7 +7959,7 @@ def place_formulas(flat, labels, u, stats):
         for c_ in range(1, n_):
             area_ = st_[c_, 4]
             inside_ = int(((cc_ == c_) & (inner_ > 0)).sum())
-            keep_[c_] = inside_ >= 0.7 * area_
+            keep_[c_] = inside_ >= 0.7 * area_ and cut_[0] <= X0 + st_[c_, 0] + 0.5 * st_[c_, 2] <= cut_[1]
         ink = keep_[cc_]
         if ink.sum() < 15 * u * u:
             continue
