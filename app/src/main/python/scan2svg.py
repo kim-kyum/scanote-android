@@ -11156,11 +11156,18 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 밑줄 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
-        n_ = ranked.kin(texts, shapes, u)
+        n_ = ranked.kin(texts, shapes + illus, u)
         if any(n_):
             log(f"    같은 급끼리 맞춤: 제목 {n_[0]}개, 빠진 도 기호 {n_[1]}개, 막대 모서리 {n_[2]}개")
     except Exception as e:
         log(f"    ! 같은 급 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        fl_ = [q for e in shapes + illus for q in (e["items"] if e["type"] == "group" else [e])]
+        n_ = (ranked.minus(texts), ranked.leads(texts), ranked.lost_marks(texts, unread, W, H), ranked.heavier(texts, fl_, stats.get("_bold") or ()))
+        if any(n_):
+            log(f"    같은 구실로 고침: 빼기표 {n_[0]}개, 줄에 붙은 문항 번호 {n_[1]}개, 못 읽은 선지 번호 {n_[2]}개, 굵은 숫자 {n_[3]}개")
+    except Exception as e:
+        log(f"    ! 빼기표·번호 고치기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         n_ = ranked.close(texts, [unread, shapes, illus], W, H, sys.modules[__name__])
         if any(n_):
@@ -11199,6 +11206,18 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    옅게 인쇄된 선 {n_}개의 진하기를 스캔대로")
     except Exception as e:
         log(f"    ! 선 진하기 재기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = ranked.ghosts(texts, (illus, unread, shapes), W, H)
+        if n_:
+            log(f"    글자 자리에 겹쳐 남은 획 {n_}개를 뺌")
+    except Exception as e:
+        log(f"    ! 겹친 획 빼기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = ranked.inks(texts)
+        if n_:
+            log(f"    옅게 찍힌 본문 {n_}줄을 검정으로")
+    except Exception as e:
+        log(f"    ! 옅은 글자색 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     # 6) 출력 + 검증
     grid = [dict(type="group", id="rules", items=rules)] if rules else []
     layers = [("images", "이미지 조각(벡터화 안 함)", images), ("rules", "옅은 선·모눈", grid), ("shapes", "도형", shapes),

@@ -218,6 +218,16 @@ def lines(fits_all, comps, doc, ok, hand, stats):
             _give(f, g, comps)
             g.salvaged = g.result is not None
             out.append(g)
+        lead = f.text.strip()[:1]
+        g = parts[0]
+        if lead and "①" <= lead <= "⑳" and g.result and g.text[:1] != lead:      # '⑤ 다른'이 '3°다른'으로: 또렷한 번호는 지킨다
+            old, r0 = list(g.words), g.result
+            g.set_words((lead + " " + re.sub(r"^[^가-힣A-Za-z]{1,3}", "", g.text)).split(" "))
+            r1 = g.fine(r0["face"])
+            if r1 is not None and r1["score"] > r0["score"] - 0.12:
+                g.result = r1
+            else:
+                g.set_words(old)
         n += 1
         S.log("    낱말 살림: " + f.text + " → " + " | ".join((g.text if g.result else "×" + g.text + (f"({g.tried:.2f})" if getattr(g, "tried", None) else "")) for g in parts))
     if n:

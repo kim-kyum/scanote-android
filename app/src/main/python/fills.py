@@ -699,25 +699,47 @@ def tone(els, texts, flat, u, S):
 def give_up(shapes, illus, unread, texts, flat, u, S):
     """도형으로 바꿔 봤지만 스캔과 다른 그림은 반듯이 편 스캔에서 그 자리를 오려 사진으로 넣는다
     (사용자, 1060: "SVG 형태로 변환을 해보다가 안 될 것 같으면 딱 펴진 사진을 좀 넣어버렸으면"). 새 사진 상자들 [(x, y, w, h)]"""
+    import edit                      # 묶음의 자리는 edit.bbox로 잰다(S.el_bbox는 묶음이면 쪽 전체를 돌려줘 이 규칙이 한 번도 안 걸렸다)
     H, W = flat.shape[:2]
     cand = []
     for g in illus:
-        if g["type"] != "group" or len(g["items"]) < 12:
+        if g["type"] != "group":
             continue
-        x0, y0, x1, y1 = [int(v) for v in S.el_bbox(g, W, H)]
-        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
-        if min(x1 - x0, y1 - y0) >= 80 * u and (flat[y0:y1, x0:x1].min(2) < 225).mean() > 0.5:
-            cand.append((g, x0, y0, x1, y1))
+        x0, y0, x1, y1 = [int(v) for v in edit.bbox(g, W, H)]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1 + 1), min(H, y1 + 1)
+        if min(x1 - x0, y1 - y0) >= 80 * u:
+            cand.append((g, x0, y0, x1, y1, len(g["items"]) >= 12 and (flat[y0:y1, x0:x1].min(2) < 225).mean() > 0.5))
     if not cand:
         return []
+    cand.sort(key=lambda c: -(c[3] - c[1]) * (c[4] - c[2]))
     pic = S.render(shapes + illus + unread + texts, W, H)[..., :3]
     out = []
-    for g, x0, y0, x1, y1 in cand:
+
+    def off(x0, y0, x1, y1):
+        """색이 틀린 만큼: 스캔이나 그린 것에 색이 있는 자리 가운데 색조가 크게 다른 몫과 넓이.
+        벌집 무늬 위의 붉은 화살표와 글자가 무늬 색으로 칠해졌다(0.12~0.23). 제대로 된 그림은 모두 0.03 아래(그림 110개)"""
+        a, b = (cv2.cvtColor(cv2.GaussianBlur(q[y0:y1, x0:x1], (0, 0), 1.2 * u).astype(np.float32) / 255, cv2.COLOR_BGR2LAB) for q in (flat, pic))
+        ca, cb = np.hypot(a[..., 1], a[..., 2]), np.hypot(b[..., 1], b[..., 2])
+        bad = (np.maximum(ca, cb) > 25) & (np.hypot(a[..., 1] - b[..., 1], a[..., 2] - b[..., 2]) > 22)
+        return bad.sum() / max(1, ((a[..., 0] < 85) | (ca > 14) | (b[..., 0] < 85)).sum()), bad.sum() / u / u
+    for g, x0, y0, x1, y1, dense in cand:
+        if any(x0 >= q[0] - 3 and y0 >= q[1] - 3 and x1 <= q[0] + q[2] + 3 and y1 <= q[1] + q[3] + 3 for q in out):
+            continue
+        k, area = off(x0, y0, x1, y1)
+        if not (k > 0.07 and area > 300) and not dense:
+            continue
         a, b = (cv2.GaussianBlur(q[y0:y1, x0:x1], (0, 0), 1.6 * u).astype(np.float32).mean(2) for q in (flat, pic))
         ink = (a < 235) | (b < 235)
-        if a[ink].std() < 2 or b[ink].std() > 2 and np.corrcoef(a[ink], b[ink])[0, 1] > 0.6:
+        if not (k > 0.07 and area > 300) and (a[ink].std() < 2 or b[ink].std() > 2 and np.corrcoef(a[ink], b[ink])[0, 1] > 0.6):
             continue
-        inside = lambda e: (lambda q: q[0] >= x0 - 3 and q[1] >= y0 - 3 and q[2] <= x1 + 3 and q[3] <= y1 + 3)(S.el_bbox(e, W, H))
+        for q in shapes:                                       # 그림의 테두리 상자까지 사진에
+            if q["type"] == "rect" and q.get("stroke"):
+                b = edit.bbox(q, W, H)
+                m = 0.05 * max(x1 - x0, y1 - y0)
+                if b[0] <= x0 + 3 and b[1] <= y0 + 3 and b[2] >= x1 - 3 and b[3] >= y1 - 3 and x0 - b[0] < m and y0 - b[1] < m and b[2] - x1 < m and b[3] - y1 < m:
+                    x0, y0, x1, y1 = max(0, int(b[0]) - 1), max(0, int(b[1]) - 1), min(W, int(b[2]) + 2), min(H, int(b[3]) + 2)
+                    break
+        inside = lambda e: (lambda q: q[0] >= x0 - 3 and q[1] >= y0 - 3 and q[2] <= x1 + 3 and q[3] <= y1 + 3)(edit.bbox(e, W, H))
         for pool in (shapes, illus, unread, texts):
             pool[:] = [e for e in pool if e is not g and ("table" in e or not inside(e))]
         out.append((x0, y0, x1 - x0, y1 - y0))

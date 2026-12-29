@@ -55,6 +55,9 @@ object PenStore {
         pal("밝은 색", 0xFF6B6B, 0xFF922B, 0xA0C334, 0x69B34C, 0x20C997, 0x1C9CD8, 0x4C8DFF, 0xE64980),
         pal("연한 색", 0xF783AC, 0xC49A6C, 0x66D9E8, 0xB197FC, 0xE599F7, 0xCED4DA, 0xFFFFFF, 0x8B5A2B))
 
+    /** 1056까지 한 벌에 들어 있던 색들: 이것 말고 직접 넣은 색만 이어 쓴다 */
+    private val before = pal("", 0x000000, 0x495057, 0x868E96, 0xCED4DA, 0xFFFFFF, 0x5C3A1E, 0x8B5A2B, 0xC49A6C, 0x8C1C13, 0xD62828, 0xFF6B6B, 0xE64980, 0xF783AC, 0xE8590C, 0xFF922B, 0xF5B800, 0x1B5E20, 0x2B8A3E, 0x69B34C, 0xA0C334, 0x0C8599, 0x20C997, 0x66D9E8, 0x1C9CD8, 0x1B2A6B, 0x1A4FD6, 0x4C8DFF, 0x3B2E8C, 0x7048E8, 0xB197FC, 0x9C36B5, 0xE599F7).colors.toSet()
+
     /** 색을 열 개씩으로: 넘치면 다음 팔레트로 나누고, 모자라면 기본 색으로 채운다 */
     private fun fit(p: Palette, hl: Boolean): List<Palette> = p.colors.distinct().ifEmpty { listOf(Color.BLACK) }.chunked(SIZE).mapIndexed { k, c ->
         Palette(if (k == 0) p.name else "${p.name} ${k + 1}", (c + builtin(hl)[0].colors.filter { it !in c }).take(SIZE).toMutableList())
@@ -69,7 +72,10 @@ object PenStore {
         read(prefs(c).getString(if (hl) "tenHl" else "ten", null))?.let { l -> if (l.all { it.colors.size == SIZE }) return l }
         val mine = ArrayList<Palette>()
         prefs(c).getString(if (hl) "palHl" else "pal", null)?.let { s ->      // 1056까지 쓰던 한 벌짜리
-            try { mine += Palette("내 팔레트", JSONArray(s).let { a -> MutableList(a.length()) { a.getInt(it) } }) } catch (_: Exception) {}
+            try {
+                val own = JSONArray(s).let { a -> List(a.length()) { a.getInt(it) } }.filter { it !in before && builtin(hl).none { b -> it in b.colors } && old.none { b -> it in b.colors } }
+                if (own.isNotEmpty()) mine += Palette("내 팔레트", own.toMutableList())
+            } catch (_: Exception) {}
         }
         read(prefs(c).getString(if (hl) "setsHl" else "sets", null))?.let { l ->
             mine.clear(); mine += l.filter { p -> old.none { it.name == p.name && it.colors == p.colors } }

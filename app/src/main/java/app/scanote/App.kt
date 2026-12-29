@@ -90,7 +90,8 @@ object CrashLog {
                         ApplicationExitInfo.REASON_CRASH -> if (parts.isNotEmpty()) null else "앱 오류로 종료"
                         ApplicationExitInfo.REASON_CRASH_NATIVE -> "네이티브 코드 오류로 종료(파이썬·그림 처리 쪽)"
                         ApplicationExitInfo.REASON_ANR -> "앱이 응답하지 않아 종료"
-                        ApplicationExitInfo.REASON_LOW_MEMORY -> "기기 메모리가 모자라 종료"
+                        // 뒤에 있던 앱을 안드로이드가 정리한 것은 오류가 아니다. 쓰는 중이거나 변환하던 때만 적는다
+                        ApplicationExitInfo.REASON_LOW_MEMORY -> if (x.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) "기기 메모리가 모자라 종료" else null
                         ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "자원을 너무 많이 써서 종료"
                         ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "앱 시작 실패"
                         else -> null
@@ -100,7 +101,7 @@ object CrashLog {
                         extra = try { x.traceInputStream?.use { val b = it.readBytes(); crashFrames(b).ifEmpty { nativeFrames(b) } } ?: "" } catch (_: Exception) { "" }
                     }
                     parts += "${stamp(x.timestamp)}  $why\n" + info(ctx) +
-                        "기록: ${x.description ?: "-"} (상태 ${x.status}, 메모리 ${x.pss / 1024}MB)" +
+                        "기록: ${x.description ?: "-"} (상태 ${x.status}, 메모리 ${x.pss / 1024}MB, 중요도 ${x.importance})" +
                         (if (extra.isNotEmpty()) "\n$extra" else "")
                 }
                 if (newest > seen) prefs(ctx).edit().putLong("exit_seen", newest).apply()

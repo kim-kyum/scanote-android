@@ -247,7 +247,8 @@ def hold(fits, L):
         old = f.text
         f.set_words("".join(t).split(" "))
         rr = f.refit(r["face"], r["s"], r["d"])
-        if rr is None or rr["score"] < r["score"] - 0.04:
+        sure = min(c[1] for c in cand) >= 0.985            # 두 글자 낱말은 한 획 차이로도 점수가 크게 갈린다('동사'를 '농사'로)
+        if rr is None or rr["score"] < r["score"] - (0.04 * min(2.5, max(1.0, 5 / len(now))) if sure else 0.04):
             f.set_words(old.split(" "))
             continue
         f.result = rr
@@ -273,7 +274,7 @@ def symbols(fits):
             ref = "".join(z[0] for z in cand)
             if now != ref:
                 break
-            opt = [a for a, q in al[:5] if a != c and q > 0.01 and not _hangul(a) and a not in CIRC]
+            opt = [a for a, q in al[:5] if a != c and q > 0.01 and not _hangul(a) and a not in CIRC and a.lower() != c.lower()]      # W·w는 모양으로 못 가린다
             for s in LOOKS:
                 if c in s:
                     opt += [a for a in s if a != c and a not in opt]
@@ -694,10 +695,10 @@ def heads(fits, nums):
             if not has and (twin or r["score"] < 0.75):
                 n += _try(f, [(f.text[m.end():], r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.1 if twin else 0.0, free=True)
                 r = f.result
-        m = re.match(r"([①-⑤])\s*(\S)\s+(?=\S)", f.text)
-        if m and m.group(2) in _ECHO[m.group(1)] and len(f.text) > m.end() + 3:
+        m = re.match(r"([①-⑤])\s*(\S)\s+(?=\S)", f.text) or re.match(r"([①-⑤])\s*(\d)(?=[가-힣])", f.text)      # '③ 3똑바로'
+        if m and (m.group(2) in _ECHO[m.group(1)] or m.group(2) == "3" and r["score"] < 0.9) and len(f.text) > m.end() + 3:
             t = f.text[m.end():]
-            n += _try(f, [(m.group(1) + " " + t, r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.0, free=True)
+            n += _try(f, [(m.group(1) + " " + t, r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.03, free=True)
             r = f.result
         t = re.sub(r"(?<![\w])([1-9])(?=\s?[~∼-]\s?[①-⑨])", lambda q: CIRC[int(q.group(1)) - 1], f.text)
         t = re.sub(r"(?<=[①-⑨][~∼-])([1-9])(?!\d)", lambda q: CIRC[int(q.group(1)) - 1], t)
@@ -742,11 +743,349 @@ def number_faces(nums, texts, S):
     return n
 
 
+def _cut(f, a, b, t):
+    """줄 그림의 a~b 토막만의 LineFit(줄이 갖던 것을 물려받는다)"""
+    import salvage
+    g = salvage._child(f, a, b, t.split(" "))
+    if g is not None:
+        xa, xb, ya, yb = g.cut
+        for k, v in f.__dict__.items():
+            if k not in g.__dict__:
+                g.__dict__[k] = v
+        if getattr(f, "mask", None) is not None:
+            g.mask = f.mask[ya:yb, xa:xb]
+    return g
+
+
+def _put(e, f, r, t=None):
+    if t is not None:
+        e["text"] = t
+    f.result = r
+    e.update(fit=f, face=r["face"], size=r["size"], x=r["x"], y=r["y"], wsp=r["wsp"], score=r["score"])
+
+
+def _tone(e):
+    """(무채색인가, 검정인가)"""
+    b = np.asarray(e["bgr"], int)
+    return int(b.max() - b.min()) < 18, int(b.max()) < 60
+
+
+def inks(texts, maths=()):
+    """인쇄가 옅게 나온 자리는 몇 줄만 회색이 된다(토너가 모자라 오른쪽이 흐린 시험지의 '(단, …)', ②③④⑤). 뜻이 있는 회색은
+    글꼴이나 크기도 다르다(줄 번호·부제목·그림 이름표) → 본문과 글꼴·크기가 같으면 본문의 검정으로, 같은 표·같은 줄도 마찬가지로. 바꾼 수"""
+    import edit
+    T = [e for e in texts if not e.get("_rev") and _tone(e)[0] and int(np.asarray(e["bgr"], int).max()) < 215]
+    dark, gray = [e for e in T if _tone(e)[1]], [e for e in T if not _tone(e)[1]]
+    n, black = 0, np.array([0, 0, 0], np.uint8)
+    size = lambda L: sum(len(e["text"]) for e in L)
+
+    def ink(e):
+        nonlocal n
+        e["bgr"] = black.copy()
+        dark.append(e)
+        n += 1
+    for e in list(gray):
+        like = lambda q: q["face"] is e["face"] and abs(q["size"] / e["size"] - 1) < 0.07
+        K = [q for q in dark if like(q)]
+        G = [q for q in gray if like(q)]
+        k = e.get("kin")
+        mine = lambda q: isinstance(q.get("kin"), tuple) and q["kin"][:2] == k[:2]
+        cell = isinstance(k, tuple) and [q for q in K if mine(q)]
+        if isinstance(k, tuple):                          # 성도처럼 회색 이름이 여럿인 표는 뜻이 있는 회색이다
+            some = sum(mine(q) for q in gray) <= 0.25 * sum(mine(q) for q in dark)
+        else:
+            some = True
+        if some and (size(K) >= 60 and size(G) < 0.5 * size(K) or cell and len(cell) >= 3 and size(cell) >= 2 * size(G)):
+            ink(e)
+    for _ in range(3):                                    # 한 줄의 토막은 같은 잉크다
+        for e in gray:
+            if _tone(e)[1]:
+                continue
+            x0, x1 = e["x"], edit._right(e)
+            if any(abs(q["y"] - e["y"]) < 0.35 * e["size"] and abs(q["size"] / e["size"] - 1) < 0.15
+                   and max(q["x"] - x1, x0 - edit._right(q)) < (1.2 if len(q["text"]) >= 2 else 0.6) * e["size"] for q in dark):
+                ink(e)
+    return n
+
+
+def minus(texts):
+    """수식의 빼기표(−)는 하이픈보다 길다. 하이픈·물결로 읽힌 '① -2', '② ~1'을 −로도 그려 보고 더 맞으면 바꾼다"""
+    n = 0
+    for e in texts:
+        f = e.get("fit")
+        if f is None or f.result is None or f.text != e["text"] or e.get("wrap"):
+            continue
+        t = re.sub(r"(^|[①-⑳]\s?|[=(<>+,]\s?)[-–~](?=\s?\d)", "\\1−", e["text"])
+        if t == e["text"] or not e["face"].supports("−"):
+            continue
+        old, r0 = list(f.words), f.fine(e["face"])
+        f.set_words(t.split(" "))
+        r = f.fine(e["face"])
+        if r is not None and r["score"] >= (r0 or f.result)["score"] + 0.01 and abs(r["size"] / e["size"] - 1) < 0.3:
+            _put(e, f, r, t)
+            n += 1
+        else:
+            f.set_words(old)
+    return n
+
+
+def leads(texts):
+    """'1.', '2.'는 굵은 번호로 따로 섰는데 '3. 다음은 …'은 번호가 줄에 붙어 본문 글꼴이 됐다 → 떼어서 같은 번호 글꼴로"""
+    import edit
+    no = [e for e in texts if re.fullmatch(r"\d{1,2}\.", e["text"].strip()) and e.get("fit") is not None and e["fit"].result is not None]
+    n = 0
+    if len(no) >= 3:                                      # 따로 선 번호끼리 먼저 한 글꼴로(합쳐서 가장 잘 맞는 것)
+        best = None
+        for fc in {id(e["face"]): e["face"] for e in no}.values():
+            R = [e["fit"].fine(fc) for e in no]
+            if all(R):
+                size = float(np.median([r["size"] for r in R]))
+                v = sum(r["score"] - 0.5 * e["fit"].mass_off(r) - (0.2 if abs(r["size"] / size - 1) > 0.15 else 0) for e, r in zip(no, R))
+                if best is None or v > best[0]:
+                    best = (v, fc, R, size)
+        if best:
+            for e, r in zip(no, best[2]):
+                if e["face"] is not best[1] and r["score"] > e["score"] - 0.1 and abs(r["size"] / best[3] - 1) < 0.15:
+                    _put(e, e["fit"], r)
+                    n += 1
+    used = {int(re.match(r"\d+", e["text"]).group()) for e in no}
+    for e in list(texts):
+        f, m = e.get("fit"), re.match(r"(\d{1,2}\.)\s*(?=[가-힣A-Z])", e["text"])
+        if not m or f is None or f.result is None or len(e["text"]) < m.end() + 2:
+            continue
+        P = [q for q in no if abs(q["x"] - e["x"]) < 0.6 * e["size"] or abs(edit._right(q) - edit.char_layout(e)[0][m.end(1) - 1][1]) < 0.5 * e["size"]]
+        if len(P) < 2 and len(no) >= 3 and int(m.group(1)[:-1]) not in used:      # 이 단에는 따로 선 번호가 없다: 쪽 전체의 번호로 본다
+            P = no
+        use = {}
+        for q in P:
+            use[q["face"]] = use.get(q["face"], 0) + 1
+        fc = max(use, key=use.get) if use else None
+        if len(P) < 2 or use[fc] < 0.6 * len(P) or fc is e["face"]:
+            continue
+        right = max(edit._right(q) - q["x"] for q in P)
+        ink = f.soft.max(0)
+        a, b = int(0.6 * right), int(min(len(ink) - 1, right + 1.3 * e["size"]))
+        gap, k = None, a
+        while k < b:                                      # 번호 뒤의 빈틈: 번호 끝 근처에서 가장 넓은 것
+            j = k
+            while j < b and ink[j] < 0.12:
+                j += 1
+            if j - k >= 0.12 * e["size"] and (gap is None or j - k > gap[1] - gap[0]):
+                gap = (k, j)
+            k = max(j, k + 1)
+        if gap is None:
+            continue
+        A, B = _cut(f, 0, gap[0], m.group(1)), _cut(f, gap[1], f.W, e["text"][m.end():])
+        ra, rb = (A.fine(fc) if A else None), (B.fine(e["face"]) if B else None)
+        size = sorted(q["size"] for q in P)[len(P) // 2]
+        if ra is None or rb is None or ra["score"] < 0.6 or abs(ra["size"] / size - 1) > 0.2 or rb["score"] < e["score"] - 0.08:
+            continue
+        q = dict(e)
+        _put(q, A, ra, m.group(1))
+        _put(e, B, rb, e["text"][m.end():])
+        texts.insert(next(i for i, v in enumerate(texts) if v is e), q)
+        n += 1
+    return n
+
+
+def lost_marks(texts, unread, W, H):
+    """선지 번호 ①~⑤ 가운데 못 읽어 획으로 남은 것: 차례에서 무엇인지 알 수 있다(①과 ③ 사이, ③ 다음 줄의 ④) → 다른 번호와 같은 글꼴의 글자로"""
+    import edit
+    M = [dict(k=CIRC.index(e["text"][0]) + 1, e=e, x=edit.char_layout(e)[0][0], y=e["y"]) for e in texts if e["text"][:1] and e["text"][0] in CIRC[:5]]
+    if len(M) < 4:
+        return 0
+    use = {}
+    for m in M:
+        use[m["e"]["face"]] = use.get(m["e"]["face"], 0) + 1
+    face = max(use, key=use.get)
+    s = float(np.median([m["e"]["size"] for m in M]))
+    gb = face.pil(200).getbbox(CIRC[0], anchor="ls")
+    gx0, gy0, gx1, gy1 = [v * s / 200 for v in gb]
+    R = []
+    for g in unread:
+        if g["type"] != "group":
+            continue
+        B = [(q, edit.bbox(q, W, H)) for q in g["items"]]
+        for q, b in B:
+            w, h = b[2] - b[0], b[3] - b[1]
+            if q["type"] != "path" or len(q["subpaths"]) < 2 or not (0.75 < w / (gx1 - gx0) < 1.3 and 0.75 < h / (gy1 - gy0) < 1.3 and 0.8 < w / h < 1.25):
+                continue
+            if any(abs(r["cx"] - (b[0] + b[2]) / 2) < 0.4 * s and abs(r["b"] - b[3]) < 0.4 * s for r in R):
+                continue
+            R.append(dict(k=0, g=g, b=b[3], cx=(b[0] + b[2]) / 2, x=((b[0] + b[2]) / 2 - s / 2, 0), y=b[3] - gy1,
+                          it=[p for p, c in B if b[0] - 2 <= (c[0] + c[2]) / 2 <= b[2] + 2 and b[1] - 2 <= (c[1] + c[3]) / 2 <= b[3] + 2]))
+    if not R:
+        return 0
+    A = M + R
+    row = lambda m: sorted((q for q in A if abs(q["y"] - m["y"]) < 0.4 * s), key=lambda q: q["x"][0])
+
+    def chain(m):
+        """m과 한 줄에 이어 선 번호들(사이가 10글자 안쪽)"""
+        L = row(m)
+        i = next(i for i, q in enumerate(L) if q is m)
+        a = b = i
+        while a > 0 and L[a]["x"][0] - L[a - 1]["x"][0] < 10 * s and L[a]["k"] != 1:
+            a -= 1
+        while b + 1 < len(L) and L[b + 1]["x"][0] - L[b]["x"][0] < 10 * s and L[b + 1]["k"] != 1:
+            b += 1
+        return L[a:b + 1], i - a
+    n = 0
+    for _ in range(3):
+        for r in R:
+            if r["k"]:
+                continue
+            L, i = chain(r)
+            kn = [(j, q["k"]) for j, q in enumerate(L) if q["k"]]
+            c = {k - (j - i) for j, k in kn}
+            if not kn:                                     # 윗줄의 번호에 이어진다
+                up = [q for q in A if q["k"] and 0.8 * s < r["y"] - q["y"] < 2.6 * s and abs(q["x"][0] - L[0]["x"][0]) < s]
+                if up:
+                    Z = chain(max(up, key=lambda q: q["y"]))[0]
+                    if Z[-1]["k"]:
+                        c = {Z[-1]["k"] + 1 + i}
+            if len(c) == 1 and 1 <= next(iter(c)) <= 5 and len(L) <= 5:
+                r["k"] = next(iter(c))
+    for r in R:
+        if not r["k"]:
+            continue
+        near = [m["y"] for m in M if abs(m["y"] - r["y"]) < 0.2 * s]
+        ref = min((m["e"] for m in M if m["e"]["face"] is face), key=lambda e: abs(e["y"] - r["y"]))
+        e = {k: v for k, v in ref.items() if k not in ("id", "fit", "wrap", "px", "py")}
+        e.update(text=CIRC[r["k"] - 1], face=face, size=s, x=r["cx"] - (gx0 + gx1) / 2, y=near[0] if near else r["y"], wsp=0.0, score=0.8, fit=None)
+        texts.append(e)
+        drop = {id(p) for p in r["it"]}
+        r["g"]["items"] = [p for p in r["g"]["items"] if id(p) not in drop]
+        n += 1
+    unread[:] = [g for g in unread if g["type"] != "group" or g["items"]]
+    return n
+
+
+def ghosts(texts, pools, W, H):
+    """글자로 되살린 자리에 그 글자의 획이 그림으로도 남아 두 번 찍힌 것('햇별'의 별, '한겨울'의 울)을 뺀다"""
+    import edit
+    n = 0
+    L = [(e, edit.bbox(e, W, H)) for e in texts if e.get("score", 0) >= 0.7 and _tone(e)[0]]
+    for pool in pools:
+        for g in list(pool):
+            it = g["items"] if g["type"] == "group" else [g]
+            if not it or len(it) > 4 or any(q["type"] != "path" or not _tone(q)[0] or int(np.asarray(q["bgr"]).max()) > 110 for q in it):
+                continue
+            b = edit.bbox(g, W, H)
+            w, h, cx, cy = b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            for e, t in L:
+                s = e["size"]
+                if not (t[0] < cx < t[2] and e["y"] - 0.9 * s < cy < e["y"] + 0.12 * s and w < 1.15 * s and 0.2 * s < h < 1.1 * s):
+                    continue
+                c = next((ch for ch, x in zip(e["text"], edit.char_layout(e)[0]) if x[0] <= cx < x[1]), " ")
+                A = edit._el_alpha(e, W, H) if c.strip() else None
+                if A is None:
+                    continue
+                x0, y0, a = A
+                on = np.zeros((H, W), np.uint8)
+                on[y0:y0 + a.shape[0], x0:x0 + a.shape[1]] = a > 0.4
+                k = 2 * max(1, int(round(0.09 * s))) + 1
+                import cv2
+                on = cv2.dilate(on, np.ones((k, k), np.uint8))
+                hit = tot = 0
+                for q in it:
+                    B = edit._el_alpha(q, W, H)
+                    if B is not None:
+                        m = B[2] > 0.4
+                        tot += int(m.sum())
+                        hit += int((m & (on[B[1]:B[1] + m.shape[0], B[0]:B[0] + m.shape[1]] > 0)).sum())
+                if tot and hit >= 0.65 * tot:
+                    pool[:] = [q for q in pool if q is not g]
+                    n += 1
+                    break
+    return n
+
+
+def heavier(texts, shapes, extra=()):
+    """표의 '평균' 열, 막대 위의 값처럼 한 무리가 통째로 굵은 것: 한 칸씩 보면 두 글자라 보통 굵기와 비긴다.
+    무리의 평균을 이 쪽의 다른 숫자들과 견줘 정한다"""
+    import edit
+    N = [e for e in texts if re.fullmatch(r"[\d.,%]{1,6}", e["text"]) and e.get("fit") is not None and e["fit"].result is not None]
+    if len(N) < 8:
+        return 0
+    mid = lambda e: 0.5 * (e["x"] + edit._right(e))
+    use = {}
+    for e in N:
+        use[e["face"]] = use.get(e["face"], 0) + 1
+    base = max(use, key=use.get)
+    H = {}
+    for fc in list(extra) + [e["face"] for e in texts]:
+        if fc.family == base.family and fc.italic == base.italic and fc.weight > base.weight:
+            H[fc.weight] = fc
+    if not H:
+        return 0
+
+    def val(e, fc):
+        r = e["fit"].fine(fc)
+        return None if r is None else (r["score"] - 0.5 * e["fit"].mass_off(r), r)
+    V = {id(e): {w: val(e, fc) for w, fc in [(0, base)] + list(H.items())} for e in N}
+    G, left = [], list(N)
+    while left:
+        z = left[0]
+        g = [e for e in left if abs(mid(e) - mid(z)) < 0.4 * z["size"] and abs(e["size"] / z["size"] - 1) < 0.25]
+        left = [e for e in left if not any(e is q for q in g)]
+        G.append(g)
+    bars = [q for q in shapes if q["type"] == "rect" and q["h"] > 0.5 * q["w"]]
+    top = [e for e in N if any(abs(mid(e) - q["x"] - q["w"] / 2) < 0.4 * e["size"] and 0 <= q["y"] - e["y"] < 1.2 * e["size"] for q in bars)]
+    if len(top) >= 3:
+        G = [[e for e in g if not any(e is q for q in top)] for g in G] + [top]
+    n = 0
+    for g in G:
+        if len(g) < 3:
+            continue
+        rest = [e for e in N if not any(e is q for q in g)]
+        best = None
+        for w in H:
+            d = lambda L: [V[id(e)][w][0] - V[id(e)][0][0] for e in L if V[id(e)][w] and V[id(e)][0]]
+            a, b = d(g), d(rest)
+            if len(a) == len(g) and len(b) >= 4 and np.mean(a) > -0.02 and np.mean(a) - np.median(b) > 0.05 and (best is None or np.mean(a) > best[0]):
+                best = (float(np.mean(a)), w)
+        if best:
+            for e in g:
+                if e["face"] is not H[best[1]]:
+                    _put(e, e["fit"], V[id(e)][best[1]][1])
+                    n += 1
+    return n
+
+
 def kin(texts, shapes, u):
-    """같은 급끼리 맞춘다: 번호 붙은 제목('1. 목적', '2. 준비물')의 글꼴, 빠진 도 기호('20 C' → '20 °C'), 나란히 선 막대의 모서리.
+    """같은 급끼리 맞춘다: 번호 붙은 제목('1. 목적', '2. 준비물')의 글꼴, 빠진 도 기호('20 C' → '20 °C'), 나란히 선 막대의 모서리, 같은 크기 동그라미의 테두리.
     (제목 수, 도 기호 수, 막대 수)"""
     import edit
     a = b = c = 0
+
+    def flat(l):
+        for e in l:
+            if e["type"] == "group":
+                yield from flat(e["items"])
+            else:
+                yield e
+    shapes = list(flat(shapes))
+    # 제목 옆의 굵은 막대는 도형으로 이미 있는데 글자 '|'로도 읽혔다('|1.목적') → 글자에서 뗀다
+    for e in texts:
+        f = e.get("fit")
+        if f is None or f.result is None or not re.match(r"[|ㅣIl\[]\s?(\d{1,2}\s?\.|[가-힣])", e["text"]):
+            continue
+        x0, x1 = edit.char_layout(e)[0][0]
+        q = next((q for q in shapes if q["type"] == "rect" and q["w"] < 0.5 * e["size"] and q["h"] > 0.8 * e["size"]
+                  and q["x"] < x1 and q["x"] + q["w"] > x0 and q["y"] < e["y"] - 0.3 * e["size"] < q["y"] + q["h"]), None)
+        t = re.sub(r"^(\d{1,2}\s?\.)(?=[가-힣])", r"\1 ", e["text"][1:].lstrip())
+        g = None
+        if q:
+            ink = f.soft.max(0)
+            k = max(0, int(q["x"] + q["w"] - f.x0))
+            stop = k + int(0.3 * e["size"])
+            while k < min(stop, len(ink) - 1) and ink[k] > 0.12:      # 막대의 번진 가장자리까지 지난다
+                k += 1
+            g = _cut(f, k, f.W, t)
+        r = g.fine(e["face"]) if g is not None else None
+        if r is not None and r["score"] > e["score"] - 0.1:
+            g.result = r
+            e.update(text=t, fit=g, size=r["size"], x=r["x"], y=r["y"], wsp=r["wsp"], score=r["score"])
     H = [e for e in texts if re.match(r"\d{1,2}\s?\.\s*[가-힣]", e["text"]) and len(e["text"]) <= 16 and e.get("fit") is not None and e["fit"].result is not None]
     H = [e for e in H if not any(q is not e and abs(q["y"] - e["y"]) < 0.4 * e["size"] and 0 <= q["x"] - edit._right(e) < 3 * e["size"] for q in texts)]
     while H:
@@ -789,10 +1128,21 @@ def kin(texts, shapes, u):
         g = [e for e in bars if abs(e["w"] - z["w"]) < 0.06 * z["w"] and abs(e["y"] + e["h"] - z["y"] - z["h"]) < 0.25 * u]
         bars = [e for e in bars if not any(e is q for q in g)]
         if len(g) >= 3:
-            r = float(np.median([e.get("rx", 0.0) for e in g]))
+            r = float(np.percentile([e.get("rx", 0.0) for e in g], 25))     # 모서리가 번져 둥글어 보인 것이 섞인다: 거의 다 둥글 때만 둥글다
             for e in g:
                 if abs(e.get("rx", 0.0) - r) > 1.5:
                     e["rx"] = r
+                    c += 1
+    rounds = [e for e in shapes if e["type"] == "ellipse" and e.get("stroke") is not None and e.get("sw") and abs(e["rx"] - e["ry"]) < 0.08 * e["rx"] and e["rx"] > 0.5 * u]
+    while rounds:                                         # 크기가 같은 동그라미들: 하나만 테두리가 두꺼운 것(색 칠과 붙어 재졌다)
+        z = rounds[0]
+        g = [e for e in rounds if abs(e["rx"] + e["sw"] / 2 - z["rx"] - z["sw"] / 2) < 0.1 * z["rx"]]
+        rounds = [e for e in rounds if not any(e is q for q in g)]
+        if len(g) >= 3:
+            sw, r = float(np.median([e["sw"] for e in g])), float(np.median([e["rx"] for e in g]))
+            for e in g:
+                if e["sw"] > 1.6 * sw:
+                    e.update(sw=sw, rx=r, ry=r)
                     c += 1
     return a, b, c
 

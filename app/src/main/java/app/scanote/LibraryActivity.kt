@@ -233,7 +233,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         val i = Updater.info
         updBar.visibility = if (i == null) View.GONE else View.VISIBLE
         if (i == null) return
-        updText.text = "새 버전 ${i.name} (${i.size / 1_000_000}MB)"
+        updText.text = "새 버전 ${i.code} (${i.size / 1_000_000}MB)"
         updBtn.text = Updater.label
         updBtn.isEnabled = Updater.percent < 0
     }

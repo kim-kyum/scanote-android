@@ -61,18 +61,18 @@ class SettingsActivity : Activity() {
         row("저장 위치", Saver.WHERE, null) {}
         if (Updater.available) {
             val t = Ui.text(a, "업데이트 확인", 14f, bold = true)
-            row("버전 ${BuildConfig.VERSION_NAME}", "", t) {
+            row("버전 ${BuildConfig.VERSION_CODE}", "", t) {
                 t.text = "확인하고 있어요"
                 Updater.check(a, force = true) { r ->
                     t.text = "업데이트 확인"
                     Ui.toast(a, when (r) {
-                        true -> "새 버전이 있어요(${Updater.info?.name}). 첫 화면 위의 '업데이트'를 누르세요"
+                        true -> "새 버전이 있어요(${Updater.info?.code}). 첫 화면 위의 '업데이트'를 누르세요"
                         false -> "지금 최신 버전이에요"
                         null -> "지금은 확인할 수 없어요. 잠시 뒤 다시 해 보세요"
                     })
                 }
             }
-        } else row("버전 ${BuildConfig.VERSION_NAME}", "", null) {}
+        } else row("버전 ${BuildConfig.VERSION_CODE}", "", null) {}
 
         val sc = android.widget.ScrollView(a).apply { isVerticalScrollBarEnabled = false; addView(box) }
         val top = Ui.row(a).apply {
