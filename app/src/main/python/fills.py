@@ -492,12 +492,12 @@ def _spot(t):
     return None
 
 
-def _missed(R, G, shapes, gray, e0, e1, m, tone, u):
+def _missed(R, G, near, shapes, gray, e0, e1, m, u):
     """같은 세로줄에서 모양으로 잡히지 못한 짝(글자로 보고 떼어 낸 막대·딱지)을 스캔에서 찾아 R에 넣고 그 번호들을 돌려준다"""
     t = max(2, int(0.12 * (e1 - e0)))
     xs = [(int(e0) + 2, int(e0) + 2 + t), (int(e1) - 2 - t, int(e1) - 2)]
     # 이미 찾은 짝의 밝기를 기준으로(요소의 색은 잉크색으로 바뀌어 있을 수 있다)
-    ref = float(np.median([gray[int(R[j][3]) + 4:int(R[j][5]) - 4, a:b].mean() for j in G for a, b in xs]))
+    ref = float(np.median([gray[int(R[j][3]) + 4:int(R[j][5]) - 4, a:b].mean() for j in near for a, b in xs]))
     if ref > 205:
         return []
     out, H = [], gray.shape[0]
@@ -514,9 +514,9 @@ def _missed(R, G, shapes, gray, e0, e1, m, tone, u):
             side = [gray[y0:y1, max(0, int(e0 + dx - 9 * u)):max(1, int(e0 + dx - 6 * u))], gray[y0:y1, int(e1 + dx + 6 * u):int(e1 + dx + 9 * u)]]
             if any(s_.size == 0 or np.median(s_) < 215 for s_ in side):
                 continue
-            q = dict(type="rect", x=e0, y=float(y0), w=e1 - e0, h=float(y1 - y0), rx=0.0, bgr=R[G[0]][1]["bgr"])
+            q = dict(type="rect", x=e0, y=float(y0), w=e1 - e0, h=float(y1 - y0), rx=0.0, bgr=R[near[0]][1]["bgr"])
             shapes.append(q)
-            R.append([shapes, q, e0, float(y0), e1, float(y1), R[G[0]][6], True])
+            R.append([shapes, q, e0, float(y0), e1, float(y1), R[near[0]][6], True])
             out.append(len(R) - 1)
     return out
 
@@ -563,10 +563,9 @@ def alike(shapes, illus, unread, texts, flat, u, S):
                 continue
             a = R[i]
             p, o = 2 + ax, 3 - ax                         # 맞닿아야 할 변의 자리 / 크기가 흔들리는 쪽
-            G = [j for j, b in enumerate(R) if j not in used and b[7] == a[7] and abs(b[p] - a[p]) < 6 * u and abs(b[p + 2] - a[p + 2]) < 6 * u
-                 and np.linalg.norm(b[6] - a[6]) < 16]
-            # 왼쪽(위)만 맞고 크기가 다른 같은 색 개체가 있으면 막대그래프일 수 있다
-            odd = [j for j, b in enumerate(R) if j not in G and b[7] == a[7] and np.linalg.norm(b[6] - a[6]) < 16 and
+            G = [j for j, b in enumerate(R) if j not in used and b[7] == a[7] and abs(b[p] - a[p]) < 6 * u and abs(b[p + 2] - a[p + 2]) < 6 * u]
+            # 왼쪽(위)만 맞고 크기가 다른 개체가 있으면 막대그래프일 수 있다(막대마다 색이 다르기도 하다)
+            odd = [j for j, b in enumerate(R) if j not in G and b[7] == a[7] and
                    (abs(b[p] - a[p]) < 6 * u or abs(b[p + 2] - a[p + 2]) < 6 * u) and
                    abs((b[o + 2] - b[o]) - (a[o + 2] - a[o])) < 0.15 * (a[o + 2] - a[o])]
             if len(G) < 2 or odd:
@@ -583,20 +582,33 @@ def alike(shapes, illus, unread, texts, flat, u, S):
             if ax == 1 and z.max() > 1.12 * z.min():
                 continue
             e0, e1 = float(np.median([R[j][p] for j in G])), float(np.median([R[j][p + 2] for j in G]))
-            col = None
+            # 색: 안의 글자가 다르듯 색도 다를 수 있다(사용자: "색 차이가 규칙적이고 크면 인정해야지"). 인쇄·그늘로 생긴 작은 차이만
+            # 하나로 모으고, 뚜렷이 다른 색은 그 색끼리 모아 그대로 둔다
+            tone, col = {}, {}
             if a[7]:
-                col = S.lab_to_bgr(np.median([R[j][6] for j in G], 0))
+                left = sorted(G, key=lambda j: R[j][6][0])
+                while left:
+                    c_ = np.median([R[j][6] for j in left], 0)
+                    c_ = R[min(left, key=lambda j: np.linalg.norm(R[j][6] - c_))][6]
+                    near = [j for j in left if np.linalg.norm(R[j][6] - c_) < 16]
+                    left = [j for j in left if j not in near]
+                    c_ = S.lab_to_bgr(np.median([R[j][6] for j in near], 0))
+                    col.update({j: c_ for j in near})
+                    tone[near[0]] = near
             same = [R[j][1] for j in G if R[j][1]["type"] == "rect"]
             rx = float(np.median([q.get("rx", 0) for q in same])) if same else 0.0
             sw = float(np.median([q["sw"] for q in same])) if same and not a[7] else None
             if ax == 0 and a[7] and len(G) > 2 and e1 - e0 >= 7 * u:
-                G = G + _missed(R, G, shapes, gray, e0, e1, m, float(_lum(col)), u)
+                for near in tone.values():
+                    new = _missed(R, G, near, shapes, gray, e0, e1, m, u) if len(near) > 1 else []
+                    col.update({j: col[near[0]] for j in new})
+                    G = G + new
             for j in G:
                 L, q, x0, y0, x1, y1 = R[j][:6]
                 was_path = q["type"] == "path"
                 c = 0.5 * ((y0 + y1) if ax == 0 else (x0 + x1))
                 b = (e0, c - m / 2, e1, c + m / 2) if ax == 0 else (c - m / 2, e0, c + m / 2, e1)
-                new = dict(type="rect", x=round(b[0], 2), y=round(b[1], 2), w=round(b[2] - b[0], 2), h=round(b[3] - b[1], 2), rx=rx, bgr=q["bgr"] if col is None else col)
+                new = dict(type="rect", x=round(b[0], 2), y=round(b[1], 2), w=round(b[2] - b[0], 2), h=round(b[3] - b[1], 2), rx=rx, bgr=col.get(j, q["bgr"]))
                 keep = {k: v for k, v in q.items() if k not in ("type", "subpaths", "x", "y", "w", "h", "rx", "bgr", "cx", "cy")}
                 if sw is not None:
                     keep["sw"] = sw

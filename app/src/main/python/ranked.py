@@ -277,10 +277,12 @@ def symbols(fits):
             for s in LOOKS:
                 if c in s:
                     opt += [a for a in s if a != c and a not in opt]
+            old, k, best = f.text, _at(f.text)[j], None
+            if c.isascii() and c.isalpha() and (re.match("[a-z]", old[k + 1:k + 2]) or re.match("[a-zA-Z]", old[max(0, k - 1):k])):
+                opt = [a for a in opt if a.isascii() and a.isalpha()]      # 영어 낱말의 글자는 글자끼리만('She' → '8he')
             if not opt:
                 continue
             done += 1
-            old, k, best = f.text, _at(f.text)[j], None
             for a in opt[:7]:
                 if not r["face"].supports(a):
                     continue
@@ -337,12 +339,18 @@ def circled(fits):
     n = 0
     for f in fits:
         r = getattr(f, "result", None)
-        if r is None or r["score"] < 0.55 or not re.search("[가-힣]", f.text):
+        if r is None or r["score"] < 0.35 or not re.search("[가-힣]", f.text):
             continue
         at = [m.start() for m in _SUS.finditer(f.text)]
         if not at:
             continue
-        ring = rings(f.mask)
+        # 가는 동그라미는 옅게 찍혀 끊어져 보인다 → 옅은 잉크까지 넣어 가며 찾는다
+        ring = []
+        for m_ in (f.mask, f.soft > 0.4, f.soft > 0.25, f.soft > 0.15):
+            for g in rings(np.asarray(m_).astype(np.uint8)):
+                if not any(abs(g[0] - q[0]) < 0.4 * f.H for q in ring):
+                    ring.append(g)
+        ring.sort()
         done = [i for i, c in enumerate(f.text) if c in CIRC or c in HANC or 0x24D0 <= ord(c) <= 0x24E9]
         # 동그라미가 줄의 어디쯤인지로 글자와 짝짓는다
         W, L = f.mask.shape[1], max(1, len(f.text))
@@ -497,3 +505,141 @@ def trims(p, comps, cmap, u):
             if z["soft"].shape == m.shape:
                 out.append(z)
     return out
+
+
+def _try(f, cands, r, least, free=False):
+    """줄의 글을 cands로 바꿔 그려 보고 가장 잘 맞는 것으로. least: 지금 점수보다 이만큼은 낮아도 된다. 바꿨으면 True"""
+    old, best = f.text, None
+    for c, face, s, d in cands:
+        if not all(face.supports(ch) for ch in c if ch != " "):
+            continue
+        f.set_words(c.split(" "))
+        for rr in (f.refit(face, s, d), f.fine(face) if free else None):       # free: 글자 수가 달라져 크기도 다시 재야 할 때
+            if rr is not None and (best is None or rr["score"] > best[0]):
+                best = (rr["score"], c, rr)
+    if best and best[0] > r["score"] - least:
+        f.set_words(best[1].split(" "))
+        f.result = best[2]
+        return best[1] != old or best[2]["face"] is not r["face"] or abs(best[2]["s"] / r["s"] - 1) > 0.02
+    f.set_words(old.split(" "))
+    return False
+
+
+_CH = re.compile(r"([①-⑤])\s*([-−–]?\s?\d{1,3})?")
+_QN = re.compile(r"(\d{1,2})\s?\.")
+
+
+def choices(fits):
+    """되풀이되는 번호는 한 글꼴·한 크기·한 높이로(사용자: "동일 내지 유사한 개체일 경우 같은 크기", "1 2 3 4 5 더 뒤죽박죽"):
+    짧은 보기(① 1  ② 2 …)끼리, 문제 번호(1.  2. …)끼리. 사이의 빈칸을 놓치고 읽은 것은 글자를 크게 부풀려 맞춰 하나만 컸다"""
+    return _same(fits, _CH, 5) + _same(fits, _QN, 3)
+
+
+def _same(fits, pat, least_n):
+    G = [(f, pat.fullmatch(f.text.strip())) for f in fits if getattr(f, "result", None)]
+    G = [(f, m) for f, m in G if m]
+    if len(G) < least_n:
+        return 0
+    if pat is _QN:                                        # 문제 번호는 왼쪽 끝이 맞는 것들만(단마다)
+        G = [(f, m) for f, m in G if sum(abs(g.x0 - f.x0) < 0.8 * g.H for g, _ in G) >= 2]
+        if len(G) < least_n:
+            return 0
+    # 글꼴은 점수를 모아 가장 많은 것, 크기는 그 글꼴로 맞춘 것들의 가운데 값(튄 크기는 빼고)
+    H0 = float(np.median([f.result["size"] for f, _ in G]))
+    vote = {}
+    for f, _ in G:
+        r = f.result
+        if abs(r["size"] / H0 - 1) < 0.15:
+            v = vote.setdefault(id(r["face"]), [0.0, []])
+            v[0] += max(0.02, r["score"] - 0.6)
+            v[1].append(r)
+    if not vote:
+        return 0
+    top = max(vote.values(), key=lambda v: v[0])
+    if len(top[1]) < 2:
+        return 0
+    face, s, n = top[1][0]["face"], float(np.median([r["s"] for r in top[1]])), 0
+    ds = sorted({round(q["d"], 2) for q in top[1]})[:3]
+    done = []
+    for f, m in G:
+        r = f.result
+        if r["face"] is not face or abs(r["s"] / s - 1) > 0.01:
+            a, b = m.group(1), re.sub(r"[−–]\s?|-\s", "-", m.group(2) or "") if pat is _CH else ""
+            c = [a + "."] if pat is _QN else [a + " " + b, a + b] if b else [a]
+            n += _try(f, [(t, face, s, d) for t in c for d in ds], r, 0.14 if r["score"] < 0.8 or abs(r["s"] / s - 1) > 0.1 else 0.1)
+        if f.result["face"] is face and abs(f.result["s"] / s - 1) < 0.01:
+            done.append(f)
+    # 나란한 것은 한 높이로
+    done.sort(key=lambda f: f.result["y"])
+    k = 0
+    while k < len(done):
+        e = k + 1
+        while e < len(done) and done[e].result["y"] - done[k].result["y"] < 0.25 * done[k].H:
+            e += 1
+        if e - k > 1:
+            y = float(np.median([f.result["y"] for f in done[k:e]]))
+            for f in done[k:e]:
+                f.result = dict(f.result, y=y)
+        k = e
+    return n
+
+
+def exam(fits):
+    """시험지에서 정해진 꼴을 잘못 읽은 것: '13점]' → '[3점]', 식 뒤의 '0|' → '의', 보기의 '1.'·'L.' → 'ㄱ.'·'ㄴ.', '7,L,C' → 'ㄱ, ㄴ, ㄷ',
+    상자 테두리를 '|'로 읽은 것. 늘 그려 보고 잉크가 맞을 때만 바꾼다"""
+    n = 0
+    ok = [f for f in fits if getattr(f, "result", None)]
+    dots = [f for f in ok if re.match(r"[ㄴㄷ]\s?\.", f.text)]
+    for f in ok:
+        t, r, new, least = f.text, f.result, [], 0.04
+        if re.search(r"(^|\s)[1lI|](\d\s?점\s?\])", t) and not re.search(r"\[\s?1?\d\s?점", t):
+            new.append(re.sub(r"(^|\s)[1lI|](\d\s?점\s?\])", r"\1[\2", t))
+        if re.search(r"(^|[0-9A-Za-z)])\s?[0Oo으]\s?[|l](?=\s|$)", t):
+            new.append(re.sub(r"(^|[0-9A-Za-z)])\s?[0Oo으]\s?[|l](?=\s|$)", r"\1의", t))
+        m = re.fullmatch(r"([①-⑤]\s?)[7ㄱ1]\s?,\s?[LlㄴI]\s?(?:,\s?[Ccㄷ])?", t)
+        if m:
+            least = 0.2                                   # 이 꼴로 찍힌 글은 자모뿐이다
+            new += [m.group(1) + q for q in (("ㄱ, ㄴ, ㄷ", "ㄱ,ㄴ,ㄷ") if t.count(",") > 1 else ("ㄱ, ㄴ", "ㄱ,ㄴ"))]
+        m = re.match(r"[71lIL|]\s?\.", t)
+        if m and any(abs(g.x0 - f.x0) < 0.6 * g.H and g.y0 > f.y0 for g in dots):
+            least = 0.2                                   # 아래에 ㄴ.·ㄷ.이 나란히 있다
+            new += [q + t[m.end():] for q in ("ㄱ.", "ㄴ.")]
+        if re.search(r"[가-힣0-9]\s?\|$", t) and len(t) <= 9:
+            new.append(re.sub(r"\s?\|$", "", t))
+        m = re.search(r"(?<=학)\s?[ⅢⅡⅠIl1|]{1,4}$", t)
+        if m and t[m.start():].strip() not in ("Ⅱ", "Ⅰ"):
+            least = 0.15
+            new += [t[:m.start()] + q for q in ("Ⅱ", " Ⅱ", "II", " II")]
+        if new:
+            n += _try(f, [(q, r["face"], r["s"], d) for q in new for d in {r["d"], 0.0}], r, least, free=True)
+    return n
+
+
+_SHORT = set("""a i an am as at be by do go he if in is it me my no of oh ok on or so to up us we act add age ago air all and any are arm art ask
+bad bag bar bat bed bee big bit box boy bus but buy can car cat cry cup cut day did die dog dry due ear eat egg end eye far few fit fix fly for fox
+fun gas get god got gun guy had has hat her hey him his hit hot how ice ill its job key kid law lay led leg let lie lot low man map may men met mix
+mom mud net new nor not now nut odd off oil old one our out own pay pen per pet pie pig put ran raw red rid row run sad sat saw say sea see set sex
+she sir sit six sky son sun tax tea ten the tie tip too top toy try two use van via war was way web wet who why win won yes yet you""".split())
+
+
+def gaps(fits):
+    """영어 줄에서 낱말 가운데가 띄어진 것('fl ies', 'flow ers'): 짧은 쪽이 낱말이 아니면 붙여서 그려 보고 더 잘 맞으면 붙인다"""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        if r is None or r["score"] < 0.5 or len(re.findall("[a-z]", f.text)) < 12:
+            continue
+        for _ in range(3):
+            w = f.text.split(" ")
+            at = [j for j in range(len(w) - 1) if re.fullmatch("[A-Za-z]?[a-z]+", w[j]) and re.fullmatch(r"[a-z]+[.,;:?!]?", w[j + 1])
+                  and any(len(q) <= 3 and q.lower() not in _SHORT for q in (w[j], w[j + 1].rstrip(".,;:?!")))]
+            hit = False
+            for j in at:
+                t = " ".join(w[:j] + [w[j] + w[j + 1]] + w[j + 2:])
+                if _try(f, [(t, r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.0, free=True):
+                    r, hit = f.result, True
+                    n += 1
+                    break
+            if not hit:
+                break
+    return n

@@ -795,6 +795,24 @@ def _fills(q, crop, sw, u, S, x, y):
     return els, mask
 
 
+def _square(q, P, u, rx, sw):
+    """상자 선 마스크 q의 모서리가 각졌나: 두 변을 모서리까지 늘려 만나는 자리에 잉크가 있으면 각진 것이다(셋 이상)"""
+    lo, hi, k, n = P.min(0), P.max(0), int(max(18 * u, 1.3 * rx + 4)), 0
+    for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+        cx, cy = lo[0] if sx > 0 else hi[0], lo[1] if sy > 0 else hi[1]
+        m = int(4 * u) + 3
+        xs = (np.arange(-m, k) * sx + int(round(cx))).clip(0, q.shape[1] - 1)
+        ys = (np.arange(-m, k) * sy + int(round(cy))).clip(0, q.shape[0] - 1)
+        R = q[np.ix_(ys, xs)] > 0
+        far = slice(m + 2 * k // 3 - m // 2, None)
+        c, r_ = R[far].mean(0), R[:, far].mean(1)
+        if c.max() < 0.6 or r_.max() < 0.6:
+            continue
+        x, y = int(np.median(np.flatnonzero(c > 0.6 * c.max()))), int(np.median(np.flatnonzero(r_ > 0.6 * r_.max())))
+        n += bool(R[max(0, y - 1):y + 2, max(0, x - 1):x + 2].any())
+    return n >= 3
+
+
 def graphs(flat, u, S, log=lambda *_: None, rounds=None):
     """그래프처럼 이어진 큰 선 그림을 선 찾기보다 먼저 떼어 낸다 → (묶음들, 비운 그림, 자리 마스크).
     가로·세로 선만으로 된 것(표, 상자)은 표를 읽는 단계에 맡긴다."""
@@ -855,6 +873,8 @@ def graphs(flat, u, S, log=lambda *_: None, rounds=None):
             # 변이 살짝 휘면 넓이로 잰 반지름이 크게 나온다 → 몇 가지로 그려 보고 가장 잘 겹치는 것
             best = max((_agree([dict(e, rx=rx * k)], q, x, y, S, 5), rx * k) for k in (0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1))
             e["rx"] = rx = best[1]
+            if _square(q, P, u, rx, res[0]):              # 변이 살짝 휜 각진 상자(1060)
+                continue
             if 3 * u + 1 < rx < 0.45 * min(w, h) and _agree([e], q, x, y, S, 9) > 0.93:
                 rounds.append((e, q, x, y))
                 continue

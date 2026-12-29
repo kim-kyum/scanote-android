@@ -10109,7 +10109,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if LINE_READER is not None:
         try:
             import ranked
-            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits) + ranked.circled(fits)
+            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits) + ranked.circled(fits) + ranked.gaps(fits) + ranked.exam(fits) + ranked.choices(fits)
             if a_ or b_:
                 log(f"    또렷이 읽은 글자 {a_}개 되돌림, 기호 {b_}개를 그려 보고 바꿈")
         except Exception as e:
@@ -10213,6 +10213,21 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 마침표 채우기 실패({type(e).__name__}: {str(e)[:80]})")
     if stats.get("wordy"):
         log(f"    낱말마다 자리를 맞춘 줄 {sum(f.wordy for f in fits)}개(통째로는 맞지 않던 줄)")
+    # 글을 고치면서 글꼴에 없는 글자가 들어온 줄(④가 빈 네모로 찍혔다, 1060): 그 글자가 있는 글꼴 가운데 가장 잘 맞는 것으로
+    n_ = 0
+    for f in fits:
+        need = [ch for ch in f.text if not ch.isspace()]
+        if f.result is None or all(f.result["face"].supports(ch) for ch in need):
+            continue
+        was = f.result["face"]
+        alt = doc_faces + [default_face(faces, was, weight=w) for w in (400, 500, 700)] + [default_face(faces, None, weight=400)]
+        alt = [fc for i_, fc in enumerate(alt) if fc is not None and fc not in alt[:i_] and all(fc.supports(ch) for ch in need)]
+        got = [rr for rr in (f.fine(fc) for fc in alt) if rr is not None]
+        if got:
+            f.result = max(got, key=lambda rr: rr["score"] - 0.0001 * abs(rr["face"].weight - was.weight))
+            n_ += 1
+    if n_:
+        log(f"    글꼴에 없는 글자가 든 줄 {n_}개의 글꼴을 바꿈")
     for f in fits:
         r = f.result
         n_ch = len(f.text.replace(" ", ""))
@@ -10904,6 +10919,23 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    번진 윤곽으로 남은 획 {n_}개를 깨끗한 선으로")
     except Exception as e:
         log(f"    ! 획 정리 실패({type(e).__name__}: {str(e)[:80]})")
+    for e_ in heads:   # 화살표 하나 = 선 + 화살촉(양끝이면 둘). 한 묶음이라 함께 눌리고 움직인다
+        for L_ in (shapes, rules):
+            k_ = next((i for i, s_ in enumerate(L_) if s_.get("_arrow") == e_["_arrow"]), None)
+            if k_ is not None:
+                e_["items"].insert(0, {a: b for a, b in L_.pop(k_).items() if a not in ("rule", "shape", "_arrow", "_fk")})
+                break
+        e_.pop("_arrow")
+    illus += heads
+    for n_ in nums:   # 번호는 바로 오른쪽 줄과 같은 글상자
+        cy_ = n_["y"] - 0.35 * n_["size"]
+        near = [el for el in texts if el.get("fit") is not None and el["fit"].y0 - 4 <= cy_ <= el["fit"].y0 + el["fit"].H + 4
+                and 0 < el["fit"].x0 - n_["x"] < 4 * n_["size"]]
+        n_["blk"] = min(near, key=lambda el: el["fit"].x0).get("blk") if near else None
+        texts.append(n_)
+    if figs or nums:
+        illus += figs
+        flat = np.where(fig_at[..., None], fig_src, flat)
     try:
         n_ = fills.regions(shapes, illus, rules, tables, flat, u, sys.modules[__name__])
         if n_:
@@ -10922,23 +10954,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    되풀이된 같은 모양 {n_}개의 크기를 맞춤")
     except Exception as e:
         log(f"    ! 같은 모양 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
-    for e_ in heads:   # 화살표 하나 = 선 + 화살촉(양끝이면 둘). 한 묶음이라 함께 눌리고 움직인다
-        for L_ in (shapes, rules):
-            k_ = next((i for i, s_ in enumerate(L_) if s_.get("_arrow") == e_["_arrow"]), None)
-            if k_ is not None:
-                e_["items"].insert(0, {a: b for a, b in L_.pop(k_).items() if a not in ("rule", "shape", "_arrow", "_fk")})
-                break
-        e_.pop("_arrow")
-    illus += heads
-    for n_ in nums:   # 번호는 바로 오른쪽 줄과 같은 글상자
-        cy_ = n_["y"] - 0.35 * n_["size"]
-        near = [el for el in texts if el.get("fit") is not None and el["fit"].y0 - 4 <= cy_ <= el["fit"].y0 + el["fit"].H + 4
-                and 0 < el["fit"].x0 - n_["x"] < 4 * n_["size"]]
-        n_["blk"] = min(near, key=lambda el: el["fit"].x0).get("blk") if near else None
-        texts.append(n_)
-    if figs or nums:
-        illus += figs
-        flat = np.where(fig_at[..., None], fig_src, flat)
+    try:
+        import linetone
+        n_ = linetone.underlines(texts, rules + shapes + illus + unread, flat, u, sys.modules[__name__])
+        if n_:
+            shapes += n_
+            log(f"    글자에 붙은 밑줄 {len(n_)}개를 되살림")
+    except Exception as e:
+        log(f"    ! 밑줄 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     images = []
     for i, (x, y, w, h) in enumerate(photos, 1):
         images.append(dict(type="image", id=f"photo-{i}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(),

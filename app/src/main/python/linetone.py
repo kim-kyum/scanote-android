@@ -125,3 +125,65 @@ def fix(lists, texts, flat, sigma, u, S):
             el["bgr"] = np.clip(np.round(to), 0, 255).astype(np.uint8)
         i = j
     return len(todo)
+
+
+def underlines(texts, others, flat, u, S):
+    """글자 아래쪽에 붙어 찍힌 밑줄(옳지 '않은' 것은?): 글자의 일부로 보여 글로 바뀔 때 사라졌다(1060). 글줄 밑을 따라 끊김 없이 이어진
+    잉크가 있는데 우리가 그린 글자에는 없으면 밑줄이다. 새 선 요소들을 돌려준다"""
+    H, W = flat.shape[:2]
+    gray, out, seen = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), [], None
+    for el in texts:
+        z = float(el.get("size", 0))
+        if z < 12 * u or len(el.get("text", "").replace(" ", "")) < 2 or np.mean(el["bgr"]) > 200:
+            continue
+        f = el.get("fit")
+        if f is not None:
+            x0, x1 = f.x0, f.x0 + f.W
+        else:
+            m = S.render([el], W, H).min(2) < 160
+            xs = np.flatnonzero(m.any(0))
+            if not len(xs):
+                continue
+            x0, x1 = xs[0], xs[-1] + 1
+        x0, x1 = max(0, int(x0) - 3), min(W, int(x1) + 4)
+        y0, y1 = max(0, int(el["y"] - 0.06 * z)), min(H, int(el["y"] + 0.32 * z) + 1)
+        if x1 - x0 < 1.3 * z or y1 - y0 < 3:
+            continue
+        g = gray[y0:y1, x0:x1]
+        ink = float(np.percentile(gray[max(0, int(el["y"] - 0.8 * z)):y1, x0:x1], 4))
+        D = g < ink + 0.5 * (250 - ink)
+        best = None
+        for i in range(D.shape[0]):
+            d = np.flatnonzero(np.diff(np.r_[0, D[i].astype(np.int8), 0]))
+            for a, b in zip(d[::2], d[1::2]):
+                if b - a >= 1.35 * z and (best is None or b - a > best[1] - best[0]):
+                    best = (a, b, i)
+        if best is None:
+            continue
+        a, b, i = best
+        rows = [j for j in range(D.shape[0]) if D[j, a:b].mean() > 0.9]
+        lo = hi = i
+        while lo - 1 in rows:
+            lo -= 1
+        while hi + 1 in rows:
+            hi += 1
+        t = hi - lo + 1
+        if t > max(4 * u, 0.14 * z):                      # 칠한 면·굵은 띠
+            continue
+        # 줄 바로 아래는 비어 있어야 한다
+        if gray[min(H - 1, y0 + hi + 3):min(H, y0 + hi + 5), x0 + a:x0 + b].min(0).mean() < 200:
+            continue
+        # 글 폭보다 더 길게 이어지면 표·상자의 선이다
+        L_, R_ = max(0, x0 + a - 12), min(W, x0 + b + 12)
+        if (gray[y0 + i, L_:x0 + a - 2] < 150).mean() > 0.6 and a <= 3 or (gray[y0 + i, x0 + b + 2:R_] < 150).mean() > 0.6 and b >= x1 - x0 - 3:
+            continue
+        if seen is None:
+            seen = S.render(list(others) + list(texts), W, H).min(2)
+        if (seen[y0 + max(0, lo - 3):y0 + hi + 4, x0 + a:x0 + b].min(0) < 170).mean() > 0.8:      # 이미 그려져 있다(괘선, ㅡ로 끝나는 글자)
+            continue
+        # 굵기는 이웃한 칸의 옅기까지 넣어 잰다
+        p = 255.0 - np.median(gray[y0 + max(0, lo - 2):y0 + hi + 3, x0 + a:x0 + b], 1)
+        sw = float(np.clip(p.sum() / max(1.0, 255.0 - ink), 1.0, 5 * u))
+        y = y0 + max(0, lo - 2) + float((p * np.arange(len(p))).sum() / max(1.0, p.sum())) + 0.5
+        out.append(dict(type="line", x1=float(x0 + a), y1=round(y, 2), x2=float(x0 + b), y2=round(y, 2), sw=round(sw, 2), stroke=1, bgr=el["bgr"]))
+    return out
