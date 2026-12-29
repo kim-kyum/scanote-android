@@ -409,6 +409,17 @@ def export_pdf(spec_json, out_pdf, font_dirs, cache_dir):
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)
 
 
+def export_docx(spec_json, out_docx, font_dirs, cache_dir):
+    """여러 쪽을 워드 문서 하나로. spec_json: {"title": "...", "pages": [wordfile.pages_to_docx의 쪽, ...]}"""
+    try:
+        import wordfile
+        spec = json.loads(str(spec_json))
+        info = wordfile.pages_to_docx(spec["pages"], str(out_docx), _faces(font_dirs, cache_dir), spec.get("title"))
+        return json.dumps(dict(ok=True, info=info), ensure_ascii=False)
+    except BaseException as e:
+        return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)
+
+
 def find_quad_nv21(data, w, h):
     """스캔 카메라용: 작은 미리보기 한 장(NV21 바이트)에서 엔진과 같은 방법으로 종이 네 모서리를 찾는다.
     돌려주는 값: "x0,y0,x1,y1,x2,y2,x3,y3"(0..1, TL TR BR BL) 또는 ""(못 찾음)."""

@@ -2045,9 +2045,8 @@ def _load(page_dir):
     return pickle.loads(_LOADED[key])
 
 
-def apply_edits(page_dir, edits, faces=None):
-    """원본 요소에 작업 목록을 차례로 적용해 result.svg·page.pdf·elements.json을 다시 만든다.
-    돌려주는 값: {"applied": n, "failed": [작업 번호…]}"""
+def edited(page_dir, edits, faces=None):
+    """원본 요소에 작업 목록을 차례로 적용한 쪽. 돌려주는 값: (쪽, 못 한 작업 번호들)"""
     page = _load(page_dir)
     pg = _Page(page, faces or [], page_dir)
     failed = []
@@ -2064,9 +2063,17 @@ def apply_edits(page_dir, edits, faces=None):
         for e in els:
             if e["type"] == "group":
                 e["items"] = [x for x in e["items"] if not x.get("deleted")]
+    return dict(page, layers=layers), failed
+
+
+def apply_edits(page_dir, edits, faces=None):
+    """원본 요소에 작업 목록을 차례로 적용해 result.svg·page.pdf·elements.json을 다시 만든다.
+    돌려주는 값: {"applied": n, "failed": [작업 번호…]}"""
+    page, failed = edited(page_dir, edits, faces)
+    layers = page["layers"]
     svg = os.path.join(page_dir, "result.svg")
     S.write_svg(svg, page["W"], page["H"], page["page_mm"], layers, None, page.get("review"))
-    write_index(page_dir, dict(page, layers=layers))
+    write_index(page_dir, page)
     import svg2pdf
     svg2pdf.svg_to_pdf(svg, os.path.join(page_dir, "page.pdf"), faces or [])
     return {"applied": len(edits or []) - len(failed), "failed": failed}

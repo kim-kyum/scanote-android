@@ -654,3 +654,71 @@ def alike(shapes, illus, unread, texts, flat, u, S):
     for L_ in (illus, unread):
         L_[:] = [t for t in L_ if t["type"] != "group" or t["items"]]
     return n
+
+
+def tone(els, texts, flat, u, S):
+    """까맣게 눌린 넓은 칠의 제 색(1060: 진회색 달·남색 제목 띠가 새까맣게 되었다).
+    인쇄 탓인지 진짜 색인지는 그 쪽의 글자 잉크와 견주어 가른다: 글자도 똑같이 옅거나 푸르면 인쇄(토너) 탓이니 검정 그대로,
+    칠의 속 색이 글자 잉크보다 뚜렷이 밝거나 색 기운이 다르고 고르면(표준 편차가 작으면) 진짜 색이다. 바꾼 개수"""
+    H, W = flat.shape[:2]
+    dark = [e["fit"] for e in texts if e.get("fit") is not None and int(np.asarray(e["bgr"]).sum()) < 60]
+    pix = []
+    for f in dark:
+        g = flat[int(f.y0):int(f.y0 + f.H), int(f.x0):int(f.x0 + f.W)].reshape(-1, 3)
+        if len(g) > 50:
+            v = g.astype(np.int32).sum(1)
+            pix.append(np.median(g[v <= np.percentile(v, 3)], axis=0))      # 획 한가운데의 색
+    if len(pix) < 5:
+        return 0
+    ref = np.percentile(np.array(pix), 25, axis=0)
+    lr = S.to_lab(np.uint8([[ref]]))[0, 0]
+    n = 0
+    for el in [x for e in els for x in (e["items"] if e["type"] == "group" else [e])]:
+        if el.get("bgr") is None or el.get("stroke") or el["type"] not in ("path", "rect", "ellipse", "circle", "polygon") or int(np.asarray(el["bgr"]).sum()) > 60:
+            continue
+        x0, y0, x1, y1 = [int(v) for v in S.el_bbox(el, W, H)]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+        if min(x1 - x0, y1 - y0) < 14 * u:
+            continue
+        m = (S.shape_mask(el, (y1 - y0, x1 - x0), x0, y0) > 128).astype(np.uint8)
+        k = 2 * max(2, int(round(3 * u))) + 1
+        m = cv2.erode(cv2.copyMakeBorder(m, 1, 1, 1, 1, cv2.BORDER_CONSTANT), np.ones((k, k), np.uint8))[1:-1, 1:-1]
+        p = flat[y0:y1, x0:x1][m > 0]
+        if len(p) < 120 * u * u:
+            continue
+        c = np.median(p, axis=0)
+        sd = float(np.median(np.abs(p.astype(np.float32).mean(1) - c.mean()))) * 1.48
+        lc = S.to_lab(np.uint8([[c]]))[0, 0]
+        if sd > 16 or not (lc[0] - lr[0] > 9 or math.hypot(lc[1] - lr[1], lc[2] - lr[2]) > 8):
+            continue
+        el["bgr"] = np.clip((c - ref) * 255.0 / (255.0 - ref), 0, 255).round().astype(np.uint8)       # 이 쪽의 '검정'을 0으로 놓고 편다
+        n += 1
+    return n
+
+
+def give_up(shapes, illus, unread, texts, flat, u, S):
+    """도형으로 바꿔 봤지만 스캔과 다른 그림은 반듯이 편 스캔에서 그 자리를 오려 사진으로 넣는다
+    (사용자, 1060: "SVG 형태로 변환을 해보다가 안 될 것 같으면 딱 펴진 사진을 좀 넣어버렸으면"). 새 사진 상자들 [(x, y, w, h)]"""
+    H, W = flat.shape[:2]
+    cand = []
+    for g in illus:
+        if g["type"] != "group" or len(g["items"]) < 12:
+            continue
+        x0, y0, x1, y1 = [int(v) for v in S.el_bbox(g, W, H)]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+        if min(x1 - x0, y1 - y0) >= 80 * u and (flat[y0:y1, x0:x1].min(2) < 225).mean() > 0.5:
+            cand.append((g, x0, y0, x1, y1))
+    if not cand:
+        return []
+    pic = S.render(shapes + illus + unread + texts, W, H)[..., :3]
+    out = []
+    for g, x0, y0, x1, y1 in cand:
+        a, b = (cv2.GaussianBlur(q[y0:y1, x0:x1], (0, 0), 1.6 * u).astype(np.float32).mean(2) for q in (flat, pic))
+        ink = (a < 235) | (b < 235)
+        if a[ink].std() < 2 or b[ink].std() > 2 and np.corrcoef(a[ink], b[ink])[0, 1] > 0.6:
+            continue
+        inside = lambda e: (lambda q: q[0] >= x0 - 3 and q[1] >= y0 - 3 and q[2] <= x1 + 3 and q[3] <= y1 + 3)(S.el_bbox(e, W, H))
+        for pool in (shapes, illus, unread, texts):
+            pool[:] = [e for e in pool if e is not g and ("table" in e or not inside(e))]
+        out.append((x0, y0, x1 - x0, y1 - y0))
+    return out

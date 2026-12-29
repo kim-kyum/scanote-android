@@ -604,6 +604,14 @@ def exam(fits):
         if m and any(abs(g.x0 - f.x0) < 0.6 * g.H and g.y0 > f.y0 for g in dots):
             least = 0.2                                   # 아래에 ㄴ.·ㄷ.이 나란히 있다
             new += [q + t[m.end():] for q in ("ㄱ.", "ㄴ.")]
+        if "()" in t and re.search(r"[가-힣]\s?\(\)", t):      # '제1학년 (   )반': 빈칸을 놓치고 괄호를 붙여 읽었다
+            new += [t.replace("()", "(" + " " * k + ")") for k in range(1, 8)]
+        if t.count("(") > t.count(")") and re.search(r"\([^()]*[}\]]", t) and "{" not in t and "[" not in t:
+            least = 0.12                                  # 연 괄호와 같은 꼴로 닫는다: '(1}' → '(1)'
+            new.append(re.sub(r"(\([^()]*)[}\]]", r"\1)", t))
+        if re.search(r"\[\s?1?\d\s?점\s?[|1lI)}]?$", t):
+            least = 0.12                                  # '[4점' → '[4점]'
+            new.append(re.sub(r"\s?[|1lI)}]?$", "", t) + "]")
         if re.search(r"[가-힣0-9]\s?\|$", t) and len(t) <= 9:
             new.append(re.sub(r"\s?\|$", "", t))
         m = re.search(r"(?<=학)\s?[ⅢⅡⅠIl1|]{1,4}$", t)
@@ -711,3 +719,73 @@ def number_faces(nums, texts, S):
         q["size"], q["face"] = z * k, face
         n += 1
     return n
+
+
+def close(texts, pools, W, H, S):
+    """글로서 말이 되게 마무리한다(사용자: "괄호를 열었으면 닫는다. 문장 뒤에는 마침표가 온다").
+    괄호: 짝이 없는 괄호와 같은 줄에 가는 세로 조각이 도형·못 읽은 글자로 남아 있으면('이름 (      |') 그것이 짝이다 → 같은 글꼴의 괄호로.
+    마침표: 이 쪽의 문장들이 마침표로 끝나는데 하나만 빠졌으면 채운다. (괄호 수, 마침표 수)를 돌려준다"""
+    import edit
+    n = m = 0
+    done = set()
+    for el in sorted(texts, key=lambda e: e["x"]):
+        if id(el) in done:
+            continue
+        row = sorted((e for e in texts if abs(e["y"] - el["y"]) < 0.4 * max(e["size"], el["size"])), key=lambda e: e["x"])
+        done |= {id(e) for e in row}
+        open_, lone = [], []
+        for e in row:
+            xs = edit.char_layout(e)[0]
+            for i, c in enumerate(e["text"]):
+                if c == "(":
+                    open_.append((e, xs[i]))
+                elif c == ")":
+                    if open_:
+                        open_.pop()
+                    elif not re.match(r"\s*(\d{1,2}|[가-하])\)", e["text"]):
+                        lone.append((e, xs[i]))
+        for (e, at), ch in [(q, ")") for q in open_] + [(q, "(") for q in lone]:
+            z, best = e["size"], None
+            other = [x for r in row for x, c in zip(edit.char_layout(r)[0], r["text"]) if c.strip() and x is not at]
+            lo = at[1] if ch == ")" else max([x[1] for x in other if x[1] <= at[0] + 1] + [0.0]) - 0.1 * z
+            hi = at[0] if ch == "(" else min([x[0] for x in other if x[0] >= at[1] - 1] + [float(W)]) + 0.1 * z
+            if ch == "(":                                 # 여는 괄호는 앞 글자 바로 뒤에 온다
+                hi = min(hi, at[0])
+            for pool in pools:
+                for g in pool:
+                    for q in ([g] + (g["items"] if g["type"] == "group" and "table" not in g else [])):
+                        if q["type"] not in ("path", "line", "group", "rect") or "table" in q:
+                            continue
+                        b = edit.bbox(q, W, H)
+                        w, h, cy = b[2] - b[0], b[3] - b[1], 0.5 * (b[1] + b[3])
+                        if w < 0.42 * z and 0.6 * z < h < 1.35 * z and abs(cy - (e["y"] - 0.33 * z)) < 0.3 * z and lo - 2 <= b[0] and b[2] <= hi + 2:
+                            d = b[0] - at[1] if ch == ")" else at[0] - b[2]
+                            if best is None or d < best[0]:
+                                best = (d, pool, g, q, b)
+            if best is None:
+                continue
+            _, pool, g, q, b = best
+            if q is g:
+                pool[:] = [v for v in pool if v is not g]
+            else:
+                g["items"] = [v for v in g["items"] if v is not q]
+                if not g["items"]:
+                    pool[:] = [v for v in pool if v is not g]
+            new = dict(e, text=ch, wsp=0.0, ctx=[], alts=[])
+            new.pop("fit", None)
+            new["x"] = 0.0
+            x = edit.char_layout(new)[0][0]
+            new["x"] = 0.5 * (b[0] + b[2]) - 0.5 * (x[0] + x[1])
+            texts.append(new)
+            n += 1
+    ends = [e for e in texts if re.search(r"[가-힣]{2}(다|시오|세요)[.]?$", e["text"])]
+    full = [e for e in ends if e["text"].endswith(".")]
+    if len(full) >= 3 and len(full) >= 0.7 * len(ends):
+        z = float(np.median([e["size"] for e in full]))
+        for e in ends:
+            right = edit._right(e)
+            alone = not any(q is not e and abs(q["y"] - e["y"]) < 0.4 * z and 0 <= q["x"] - right < 1.2 * z for q in texts)
+            if not e["text"].endswith(".") and alone and abs(e["size"] / z - 1) < 0.12 and len(e["text"]) > 5:
+                e["text"] += "."
+                m += 1
+    return n, m

@@ -32,52 +32,58 @@ object PenStore {
 
     private fun prefs(c: Context) = c.getSharedPreferences("pens", Context.MODE_PRIVATE)
 
-    /** 팔레트 한 벌: 이름과 색들. 여러 벌을 두고 하나만 펜 상자에 보인다 */
+    /** 팔레트 한 벌: 이름과 색 열 개. 개수는 늘 같고 색만 바꾼다(사용자: "한 팔레트 안에 있는 색의 개수는 고정하고 거기서 수정") */
     class Palette(var name: String, val colors: MutableList<Int>)
+    const val SIZE = 10
 
     private fun pal(name: String, vararg c: Long) = Palette(name, c.map { (0xFF000000L or it).toInt() }.toMutableList())
 
     /** 처음부터 들어 있는 팔레트 */
     fun builtin(hl: Boolean): MutableList<Palette> = if (hl) mutableListOf(
+        pal("기본", 0xFFD400, 0xFF922B, 0xFFA8A8, 0xFF6FB5, 0xD0BFFF, 0x8CE99A, 0x63E6BE, 0x66D9E8, 0x74C0FC, 0xCED4DA),
+    ) else mutableListOf(
+        pal("기본", 0x000000, 0x868E96, 0xD62828, 0xE8590C, 0xF5B800, 0x2B8A3E, 0x1C9CD8, 0x1A4FD6, 0x7048E8, 0x8B5A2B),
+        pal("파스텔", 0x495057, 0xADB5BD, 0xFF8787, 0xFFA94D, 0xFFD43B, 0x8CE99A, 0x63E6BE, 0x74C0FC, 0xB197FC, 0xF783AC),
+    )
+
+    /** 1059까지 들어 있던 여덟 색짜리들. 손대지 않은 것은 새것으로 갈고, 고쳐 쓴 것만 이어 쓴다 */
+    private val old = listOf(
         pal("기본", 0xFFD400, 0xFF922B, 0xFF6FB5, 0x8CE99A, 0x66D9E8, 0x74C0FC, 0xD0BFFF, 0xCED4DA),
         pal("연한 색", 0xFFE066, 0xFFC078, 0xFFA8A8, 0xFFA8D8, 0xB2F24B, 0x63E6BE, 0x91A7FF, 0xD9C7A3),
-    ) else mutableListOf(
         pal("기본", 0x000000, 0x868E96, 0xD62828, 0xE8590C, 0xF5B800, 0x2B8A3E, 0x1A4FD6, 0x7048E8),
         pal("진한 색", 0x495057, 0x5C3A1E, 0x8C1C13, 0x1B5E20, 0x0C8599, 0x1B2A6B, 0x3B2E8C, 0x9C36B5),
         pal("밝은 색", 0xFF6B6B, 0xFF922B, 0xA0C334, 0x69B34C, 0x20C997, 0x1C9CD8, 0x4C8DFF, 0xE64980),
-        pal("연한 색", 0xF783AC, 0xC49A6C, 0x66D9E8, 0xB197FC, 0xE599F7, 0xCED4DA, 0xFFFFFF, 0x8B5A2B),
-    )
+        pal("연한 색", 0xF783AC, 0xC49A6C, 0x66D9E8, 0xB197FC, 0xE599F7, 0xCED4DA, 0xFFFFFF, 0x8B5A2B))
+
+    /** 색을 열 개씩으로: 넘치면 다음 팔레트로 나누고, 모자라면 기본 색으로 채운다 */
+    private fun fit(p: Palette, hl: Boolean): List<Palette> = p.colors.distinct().ifEmpty { listOf(Color.BLACK) }.chunked(SIZE).mapIndexed { k, c ->
+        Palette(if (k == 0) p.name else "${p.name} ${k + 1}", (c + builtin(hl)[0].colors.filter { it !in c }).take(SIZE).toMutableList())
+    }
+
+    private fun read(s: String?): MutableList<Palette>? = try {
+        s?.let { JSONArray(it) }?.let { a -> MutableList(a.length()) { i -> a.getJSONObject(i).let { o ->
+            Palette(o.getString("n"), o.getJSONArray("c").let { q -> MutableList(q.length()) { q.getInt(it) } }) } } }?.ifEmpty { null }
+    } catch (_: Exception) { null }
 
     fun palettes(c: Context, hl: Boolean): MutableList<Palette> {
-        prefs(c).getString(if (hl) "setsHl" else "sets", null)?.let { s ->
-            try {
-                val a = JSONArray(s)
-                val l = MutableList(a.length()) { i -> a.getJSONObject(i).let { o ->
-                    Palette(o.getString("n"), o.getJSONArray("c").let { q -> MutableList(q.length()) { q.getInt(it) } }) } }
-                if (l.isNotEmpty()) return l
-            } catch (_: Exception) {}
+        read(prefs(c).getString(if (hl) "tenHl" else "ten", null))?.let { l -> if (l.all { it.colors.size == SIZE }) return l }
+        val mine = ArrayList<Palette>()
+        prefs(c).getString(if (hl) "palHl" else "pal", null)?.let { s ->      // 1056까지 쓰던 한 벌짜리
+            try { mine += Palette("내 팔레트", JSONArray(s).let { a -> MutableList(a.length()) { a.getInt(it) } }) } catch (_: Exception) {}
+        }
+        read(prefs(c).getString(if (hl) "setsHl" else "sets", null))?.let { l ->
+            mine.clear(); mine += l.filter { p -> old.none { it.name == p.name && it.colors == p.colors } }
         }
         val l = builtin(hl)
-        // 1056까지 쓰던 한 벌짜리 팔레트를 고쳐 두었으면 '내 팔레트'로 이어 쓴다
-        prefs(c).getString(if (hl) "palHl" else "pal", null)?.let { s ->
-            try { l.add(0, Palette("내 팔레트", JSONArray(s).let { a -> MutableList(a.length()) { a.getInt(it) } })) } catch (_: Exception) {}
-        }
+        for (p in mine.flatMap { fit(it, hl) }) l += Palette(if (l.any { it.name == p.name }) "내 " + p.name else p.name, p.colors)
+        savePalettes(c, hl, l); setActive(c, hl, 0)
         return l
     }
-    fun active(c: Context, hl: Boolean) = prefs(c).getInt(if (hl) "onHl" else "on", 0).coerceIn(0, palettes(c, hl).size - 1)
+    fun active(c: Context, hl: Boolean) = palettes(c, hl).size.let { n -> prefs(c).getInt(if (hl) "onHl" else "on", 0).coerceIn(0, n - 1) }
     fun setActive(c: Context, hl: Boolean, i: Int) = prefs(c).edit().putInt(if (hl) "onHl" else "on", i).apply()
-    fun savePalettes(c: Context, hl: Boolean, l: List<Palette>) = prefs(c).edit().putString(if (hl) "setsHl" else "sets", JSONArray().apply {
+    fun savePalettes(c: Context, hl: Boolean, l: List<Palette>) = prefs(c).edit().putString(if (hl) "tenHl" else "ten", JSONArray().apply {
         for (p in l) put(JSONObject().put("n", p.name).put("c", JSONArray(p.colors)))
     }.toString()).apply()
-
-    /** 지금 보이는 팔레트의 색들 */
-    fun palette(c: Context, hl: Boolean): MutableList<Int> = palettes(c, hl)[active(c, hl)].colors
-    fun savePalette(c: Context, hl: Boolean, l: List<Int>) {
-        val all = palettes(c, hl)
-        val i = active(c, hl)
-        all[i] = Palette(all[i].name, l.toMutableList())
-        savePalettes(c, hl, all)
-    }
 
     fun favorites(c: Context): MutableList<Pen> = try {
         val a = JSONArray(prefs(c).getString("fav", "[]"))
@@ -235,48 +241,36 @@ object ColorPicker {
 
 /** 펜 상자: 즐겨찾기 · 종류 · 굵기 · 팔레트 */
 object PenBox {
-    /** 한 줄에 여덟 칸씩 팔레트. 색을 길게 누르면 바꾸거나 뺀다. 맨 끝 +는 색 만들기 */
+    /** 색을 고치는 중인가: 켜면 색을 눌렀을 때 고르는 대신 다른 색으로 바꾼다 */
+    private var editing = false
+
+    /** 색 열 개(다섯씩 두 줄). 연필을 누르거나 색을 길게 누르면 그 자리의 색을 바꾼다 */
     fun palette(a: Activity, hl: Boolean, cur: Int?, changed: () -> Unit, pick: (Int) -> Unit): View {
         val col = Ui.col(a)
-        // 이름 줄: ◂ 이름 ▸ — 이름을 누르면 고르기·만들기·이름 바꾸기·지우기
         val all = PenStore.palettes(a, hl)
         val on = PenStore.active(a, hl)
-        fun go(i: Int) { PenStore.setActive(a, hl, (i + all.size) % all.size); changed() }
         val top = Ui.row(a)
-        if (all.size > 1) top.addView(Ui.icon(a, R.drawable.ic_chevron_left, "앞 팔레트", 36) { go(on - 1) })
         top.addView(Ui.press(Ui.row(a, Gravity.CENTER)).apply {
             background = Ui.round(Ui.SURFACE2, Ui.dp(a, 12f))
             addView(Ui.text(a, all[on].name, 14f, bold = true).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END })
             addView(android.widget.ImageView(a).apply { setImageResource(R.drawable.ic_expand_more); imageTintList = android.content.res.ColorStateList.valueOf(Ui.ON) },
                 LinearLayout.LayoutParams(Ui.dpi(a, 18), Ui.dpi(a, 18)).apply { marginStart = Ui.dpi(a, 4) })
-            contentDescription = "팔레트 ${all[on].name}: 고르기와 만들기"
-            setOnClickListener { menu(a, hl, cur, changed) }
-        }, LinearLayout.LayoutParams(Ui.dpi(a, if (all.size > 1) 224 else 296), Ui.dpi(a, 34)).apply { val q = Ui.dpi(a, 2); setMargins(q, q, q, q) })
-        if (all.size > 1) top.addView(Ui.icon(a, R.drawable.ic_chevron_right, "다음 팔레트", 36) { go(on + 1) })
+            contentDescription = "팔레트 ${all[on].name}, 다른 팔레트 고르기"
+            setOnClickListener { menu(a, hl, changed) }
+        }, LinearLayout.LayoutParams(Ui.dpi(a, 204), Ui.dpi(a, 40)).apply { val q = Ui.dpi(a, 2); setMargins(q, q, q, q) })
+        top.addView(Ui.button(a, if (editing) "다 했어요" else "색 바꾸기", if (editing) 0 else 1) { editing = !editing; changed() },
+            LinearLayout.LayoutParams(Ui.dpi(a, 92), Ui.dpi(a, 40)).apply { marginStart = Ui.dpi(a, 2) })
         col.addView(top)
-        val list = all[on].colors
-        val cells = ArrayList<View>()
-        for ((i, c) in list.withIndex()) cells += Ui.swatch(a, c, cur != null && (c or 0xFF000000.toInt()) == (cur or 0xFF000000.toInt())) { pick(c) }.apply {
-            setOnLongClickListener {
-                Ui.sheet(a, PenStore.hex(c), listOf(
-                    Triple(R.drawable.ic_palette, "다른 색으로 바꾸기") {
-                        ColorPicker.show(a, c, "팔레트 색 바꾸기", "바꾸기") { v ->
-                            val l = PenStore.palette(a, hl); if (i < l.size) { l[i] = v; PenStore.savePalette(a, hl, l) }; changed() } },
-                    Triple(R.drawable.ic_arrow_upward, "맨 앞으로") {
-                        val l = PenStore.palette(a, hl); if (i < l.size) { l.add(0, l.removeAt(i)); PenStore.savePalette(a, hl, l) }; changed() },
-                    Triple(R.drawable.ic_delete, "팔레트에서 빼기") {
-                        val l = PenStore.palette(a, hl); if (i < l.size && l.size > 1) { l.removeAt(i); PenStore.savePalette(a, hl, l) }; changed() }))
-                true
-            }
+        if (editing) col.addView(Ui.text(a, "바꿀 색을 누르세요", 13f, Ui.DIM).apply { setPadding(Ui.dpi(a, 4), Ui.dpi(a, 4), 0, 0) })
+        fun swap(i: Int) = ColorPicker.show(a, all[on].colors[i], "색 바꾸기", "바꾸기") { v ->
+            all[on].colors[i] = v; PenStore.savePalettes(a, hl, all); changed()
         }
-        cells += Ui.icon(a, R.drawable.ic_add, "색 만들기") {
-            ColorPicker.show(a, cur ?: Color.BLACK, extra = "팔레트에 넣기" to { v: Int ->
-                val l = PenStore.palette(a, hl); if (v !in l) l.add(v); PenStore.savePalette(a, hl, l); pick(v); changed()
-            }) { v -> pick(v); changed() }
-        }.apply { background = Ui.round(Ui.SURFACE2, Ui.dp(a, 12f)) }
-        for (chunk in cells.chunked(8)) {
+        for (row in all[on].colors.withIndex().chunked(5)) {
             val r = Ui.row(a)
-            for (v in chunk) r.addView(v, LinearLayout.LayoutParams(Ui.dpi(a, 32), Ui.dpi(a, 32)).apply { val q = Ui.dpi(a, 3); setMargins(q, q, q, q) })
+            for ((i, c) in row) r.addView(Ui.swatch(a, c, !editing && cur != null && (c or 0xFF000000.toInt()) == (cur or 0xFF000000.toInt())) {
+                if (editing) swap(i) else pick(c)
+            }.apply { setOnLongClickListener { swap(i); true } },
+                LinearLayout.LayoutParams(Ui.dpi(a, 40), Ui.dpi(a, 40)).apply { val q = Ui.dpi(a, 10); setMargins(q, Ui.dpi(a, 5), q, Ui.dpi(a, 5)) })
             col.addView(r)
         }
         return col
@@ -290,29 +284,25 @@ object PenBox {
     }
 
     /** 팔레트 고르기·만들기·이름 바꾸기·지우기 */
-    private fun menu(a: Activity, hl: Boolean, cur: Int?, changed: () -> Unit) {
+    private fun menu(a: Activity, hl: Boolean, changed: () -> Unit) {
         val all = PenStore.palettes(a, hl)
         val on = PenStore.active(a, hl)
         val items = all.withIndex().map { (i, p) ->
-            Triple(if (i == on) R.drawable.ic_check else R.drawable.ic_palette, "${p.name} (${p.colors.size}색)") { PenStore.setActive(a, hl, i); changed() }
+            Triple(if (i == on) R.drawable.ic_check else R.drawable.ic_palette, p.name) { editing = false; PenStore.setActive(a, hl, i); changed() }
         }.toMutableList()
-        items += Triple(R.drawable.ic_add, "새 팔레트 만들기") {
-            askName(a, "새 팔레트", "내 팔레트 ${all.size + 1}", "만들기") { n ->
-                all.add(PenStore.Palette(n, mutableListOf((cur ?: Color.BLACK) or 0xFF000000.toInt())))
-                PenStore.savePalettes(a, hl, all); PenStore.setActive(a, hl, all.size - 1); changed()
-                Ui.toast(a, "+를 눌러 색을 넣어 주세요")
+        items += Triple(R.drawable.ic_add, "새 팔레트") {
+            askName(a, "새 팔레트", "내 팔레트 ${all.size}", "만들기") { n ->      // 지금 팔레트의 색으로 시작해 바꿔 나간다
+                all.add(PenStore.Palette(n, all[on].colors.toMutableList()))
+                PenStore.savePalettes(a, hl, all); PenStore.setActive(a, hl, all.size - 1); editing = true; changed()
             }
         }
         items += Triple(R.drawable.ic_edit, "이름 바꾸기") {
             askName(a, "팔레트 이름", all[on].name, "바꾸기") { n -> all[on].name = n; PenStore.savePalettes(a, hl, all); changed() }
         }
-        items += Triple(R.drawable.ic_content_copy, "이 팔레트 복제") {
-            all.add(on + 1, PenStore.Palette(all[on].name + " 사본", all[on].colors.toMutableList()))
-            PenStore.savePalettes(a, hl, all); PenStore.setActive(a, hl, on + 1); changed()
-        }
-        if (all.size > 1) items += Triple(R.drawable.ic_delete, "이 팔레트 지우기") {
+        if (all.size > 1) items += Triple(R.drawable.ic_delete, "'${all[on].name}' 지우기") {
             android.app.AlertDialog.Builder(a).setMessage("'${all[on].name}' 팔레트를 지울까요? 이미 쓴 필기는 그대로 있어요.")
                 .setPositiveButton("지우기") { _, _ ->
+                    editing = false
                     all.removeAt(on); PenStore.savePalettes(a, hl, all); PenStore.setActive(a, hl, on.coerceAtMost(all.size - 1)); changed()
                 }.setNegativeButton("취소", null).show()
         }
@@ -329,13 +319,14 @@ object PenBox {
 
     /** [get]은 지금 펜, [set]은 고른 펜(종류가 형광펜이면 도구도 바뀐다). */
     fun show(a: Activity, anchor: View, get: () -> Pen, set: (Pen) -> Unit) {
+        editing = false
         val box = Ui.col(a).apply { val p = Ui.dpi(a, 4); setPadding(p, 0, p, p) }
         var pw: android.widget.PopupWindow? = null
         fun build() {
             box.removeAllViews()
             val pen = get()
             val hl = pen.type == Stroke.TOOL_HL
-            val w304 = Ui.dpi(a, 304)     // 색 여덟 칸의 너비에 맞춘다(좁은 폰에서도 들어간다)
+            val w304 = Ui.dpi(a, 304)     // 색 다섯 칸의 너비에 맞춘다(좁은 폰에서도 들어간다)
             fun change(p: Pen) { set(p); build(); pw?.let { Ui.fitPopup(it, anchor) } }
 
             // 즐겨찾기
@@ -405,7 +396,7 @@ object PenBox {
             }, LinearLayout.LayoutParams(w304, -2))
 
             // 색
-            box.addView(head(a, "색", "길게 누르면 바꾸거나 빼요"), LinearLayout.LayoutParams(w304, -2))
+            box.addView(head(a, "색"), LinearLayout.LayoutParams(w304, -2))
             box.addView(palette(a, hl, pen.color, { build(); pw?.let { if (it.isShowing) Ui.fitPopup(it, anchor) } }) { c -> change(get().copy(color = c)) })
         }
         build()
