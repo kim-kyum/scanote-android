@@ -1495,9 +1495,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                     uris.firstOrNull()?.let { displayName(this, it) }?.substringBeforeLast('.')?.trim()
                         ?.takeIf { it.isNotEmpty() }?.let { doc.title = it; Store.save(doc); titleView.text = it }
                 }
-                for (u in uris) importUri(this, doc, u)
-                refreshStrip()
-                showPage(doc.pages.size - 1)
+                importUris(this, doc, uris) {
+                    if (doc.pages.isEmpty()) dropIfEmpty() else if (!isDestroyed) { refreshStrip(); showPage(doc.pages.size - 1) }
+                }
             }
         }
     }
@@ -1634,19 +1634,32 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         const val START_PDF = "pdf"
         const val START_NOTE = "note"
 
-        /** 다른 앱이 준 사진(content://)을 새 쪽으로 넣고 변환 대기열에 올린다. */
-        fun importUri(ctx: Context, doc: Doc, u: Uri) {
-            val tmp = File(File(ctx.cacheDir, "import").apply { mkdirs() }, "in_${System.currentTimeMillis()}.jpg")
-            try {
-                ctx.contentResolver.openInputStream(u)?.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-                if (tmp.length() > 0) {
-                    val p = Store.addPage(doc, tmp)
-                    Engine.enqueue(ctx, doc, p)
+        /** 다른 앱이 준 사진들(content://)을 새 쪽으로 넣고 변환 대기열에 올린다. 사진은 뒤에서 받는다:
+         *  화면 스레드에서 받으면 여러 장일 때 앱이 멈춘 것으로 보여 꺼지고, 클라우드에 있는 사진은 더 오래 걸린다 */
+        fun importUris(a: Activity, doc: Doc, uris: List<Uri>, done: () -> Unit) {
+            val app = a.applicationContext
+            val dlg = AlertDialog.Builder(a).setMessage("사진 불러오는 중…").setCancelable(false).show()
+            Engine.background({
+                val dir = File(app.cacheDir, "import").apply { mkdirs() }
+                val got = ArrayList<File>()
+                for ((k, u) in uris.withIndex()) {
+                    if (uris.size > 1) a.runOnUiThread { if (dlg.isShowing) dlg.setMessage("사진 불러오는 중… ${k + 1} / ${uris.size}장") }
+                    val tmp = File(dir, "in_${System.currentTimeMillis()}_$k.jpg")
+                    try {
+                        a.contentResolver.openInputStream(u)?.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 16) } }
+                    } catch (e: Exception) {
+                        android.util.Log.w(Pipeline.TAG, "사진 읽기 실패 $u", e)
+                        tmp.delete()
+                    }
+                    if (tmp.length() > 0) got.add(tmp)
                 }
-            } catch (e: Exception) {
-                Ui.toast(ctx, "사진을 읽지 못했어요: $e")
-            } finally {
-                tmp.delete()
+                got
+            }) { got ->
+                try { if (!a.isDestroyed) dlg.dismiss() } catch (_: Exception) {}
+                val ps = got.map { Store.movePage(doc, it) }
+                ps.forEach { Engine.enqueue(app, doc, it) }
+                if (got.size < uris.size) Ui.toast(app, "사진 ${uris.size - got.size}장을 읽지 못했어요")
+                done()
             }
         }
 

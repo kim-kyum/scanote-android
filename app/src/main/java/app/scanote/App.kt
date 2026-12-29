@@ -99,7 +99,7 @@ object CrashLog {
                     } ?: continue
                     var extra = ""
                     if (x.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && Build.VERSION.SDK_INT >= 31) {
-                        extra = try { x.traceInputStream?.use { nativeFrames(it.readBytes()) } ?: "" } catch (_: Exception) { "" }
+                        extra = try { x.traceInputStream?.use { val b = it.readBytes(); crashFrames(b).ifEmpty { nativeFrames(b) } } ?: "" } catch (_: Exception) { "" }
                     }
                     parts += "${stamp(x.timestamp)}  $why\n" + info(ctx) +
                         "기록: ${x.description ?: "-"} (상태 ${x.status}, 메모리 ${x.pss / 1024}MB)" +
@@ -112,12 +112,59 @@ object CrashLog {
         }
         if (parts.isNotEmpty()) {
             doingFile(ctx).takeIf { it.exists() }?.let { parts += "멈출 때 하던 일: " + it.readText(); it.delete() }
+            Engine.quickMark(ctx).takeIf { it.exists() }?.let { parts += "멈출 때 하던 일: " + it.readText() }   // 지우기는 Engine.resume이
             pyFault(ctx).takeIf { it.exists() && it.length() > 0 }?.let {
                 parts += "파이썬 위치:\n" + it.readText().take(6000)
                 it.writeText("")
             }
         }
-        return if (parts.isEmpty()) null else parts.joinToString("\n\n")
+        if (parts.isEmpty()) return null
+        val txt = parts.joinToString("\n\n")
+        Outbox.addCrash(ctx, txt)
+        return txt
+    }
+
+    /** 네이티브 멈춤 기록(tombstone, protobuf)에서 꺼진 스레드의 이름·신호·호출 자리만 꺼낸다 */
+    private fun crashFrames(b: ByteArray): String {
+        class R(val a: ByteArray, var p: Int, val end: Int) {
+            fun varint(): Long { var r = 0L; var s = 0; while (p < end) { val c = a[p++].toInt(); r = r or ((c and 0x7F).toLong() shl s); if (c >= 0) break; s += 7 }; return r }
+            /** 칸마다 (번호, 값 또는 0, 속 내용 또는 null) */
+            fun each(f: (Int, Long, R?) -> Unit) {
+                while (p < end) {
+                    val t = varint().toInt()
+                    when (t and 7) {
+                        0 -> f(t shr 3, varint(), null)
+                        1 -> { p += 8 }
+                        5 -> { p += 4 }
+                        2 -> { val n = varint().toInt(); if (n < 0 || p + n > end) return; val q = R(a, p, p + n); p += n; f(t shr 3, 0, q) }
+                        else -> return
+                    }
+                }
+            }
+            fun str() = String(a, p, end - p, Charsets.UTF_8)
+        }
+        var tid = 0L; var sig = ""; var abort = ""
+        val threads = HashMap<Long, R>()
+        R(b, 0, b.size).each { n, v, r ->
+            when (n) {
+                6 -> tid = v
+                10 -> r?.each { k, x, q -> when (k) { 2 -> sig += q?.str() ?: ""; 4 -> sig += " " + (q?.str() ?: ""); 9 -> sig += " 주소 0x" + java.lang.Long.toHexString(x) } }
+                14 -> abort = r?.str() ?: ""
+                16 -> { var id = 0L; var th: R? = null; r?.each { k, x, q -> if (k == 1) id = x else if (k == 2) th = q }; th?.let { threads[id] = it } }
+            }
+        }
+        val th = threads[tid] ?: return ""
+        val o = StringBuilder()
+        var name = ""; var i = 0
+        th.each { n, _, r ->
+            if (n == 2) name = r?.str() ?: ""
+            if (n == 4 && r != null && i < 40) {
+                var pc = 0L; var fn = ""; var off = 0L; var file = ""
+                r.each { k, x, q -> when (k) { 1 -> pc = x; 4 -> fn = q?.str() ?: ""; 5 -> off = x; 6 -> file = q?.str() ?: "" } }
+                o.append("  #%02d %s+0x%x %s\n".format(i++, file.substringAfterLast('/'), pc, if (fn.isEmpty()) "" else "$fn+$off"))
+            }
+        }
+        return "꺼진 스레드 $name · $sig ${abort.take(300)}\n$o"
     }
 
     /** 네이티브 멈춤 기록(tombstone, protobuf)에서 읽을 수 있는 라이브러리·함수 이름만 뽑는다 */

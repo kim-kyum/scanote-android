@@ -298,8 +298,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         i.action = null
         if (uris.isEmpty()) return
         val d = Store.create(this)
-        for (u in uris) DocActivity.importUri(this, d, u)
-        openDoc(d.id)
+        DocActivity.importUris(this, d, uris) { if (d.pages.isEmpty()) Store.delete(this, d) else if (!isDestroyed) openDoc(d.id) }
     }
 
     // ───────────── 고르기 ─────────────

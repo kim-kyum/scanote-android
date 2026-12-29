@@ -52,6 +52,25 @@ object Outbox {
         }
     }
 
+    /** 앱이 꺼진 기록을 같은 길로 보낸다(1059: 폰에서만 꺼지는 문제를 PC에서 볼 길이 없었다). 문서 이름은 뺀다 */
+    fun addCrash(ctx: Context, text: String) {
+        if (!available || !Settings.sendScans(ctx)) return
+        val app = ctx.applicationContext
+        worker.execute {
+            try {
+                val t = text.replace(Regex("변환: .*? / 쪽"), "변환: 쪽")
+                val tmp = File(dir(app), "crash.tmp")
+                java.util.zip.ZipOutputStream(tmp.outputStream()).use { z ->
+                    z.putNextEntry(java.util.zip.ZipEntry("crash.txt")); z.write(t.toByteArray()); z.closeEntry()
+                }
+                tmp.renameTo(File(dir(app), "crash-${System.currentTimeMillis() / 1000}.zip"))
+                kick(app)
+            } catch (e: Throwable) {
+                Log.w(Pipeline.TAG, "멈춘 기록 묶기 실패", e)
+            }
+        }
+    }
+
     fun clear(ctx: Context) {
         ctx.getSystemService(JobScheduler::class.java).cancel(JOB)
         waiting(ctx).forEach { it.delete() }

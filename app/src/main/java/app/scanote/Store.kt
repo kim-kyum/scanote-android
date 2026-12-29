@@ -40,6 +40,7 @@ class Page(
     var quickH: Int = 0,
     var onQuick: Boolean = false,         // 지금 스캔 보기와 필기가 빠른 스캔의 좌표다(다듬은 스캔으로 아직 옮기지 않음)
     var inkOnScan: Boolean = false,       // 변환이 끝난 뒤에도 스캔 보기에 필기를 보인다(더 보기에서 켠다)
+    var quickTried: Boolean = false,      // 바로 스캔을 시작했는데 끝을 못 봤다(그 사이 앱이 꺼졌다) → 다시 돌리지 않는다
     var flat: Boolean = false,            // 이미 편 그림(두 쪽 나누기로 생긴 반쪽): 다시 종이를 찾아 펴지 않는다(안쪽 상자를 종이로 잡아 바깥이 잘리던 것)
 ) {
     /** 변환하지 않고 그대로 쓰는 쪽(불러온 PDF, 빈 노트) */
@@ -70,7 +71,7 @@ class Page(
         .put("w", widthPx).put("h", heightPx).put("sec", seconds).put("lines", textLines).put("tries", tries).put("scan", scanReady)
         .put("kind", kind).put("paper", paper).put("pdf", pdfName).put("pi", pdfIndex)
         .put("spread", spread).put("spreadAsked", spreadAsked).put("flat", flat)
-        .put("qw", quickW).put("qh", quickH).put("onQuick", onQuick).put("inkOnScan", inkOnScan)
+        .put("qw", quickW).put("qh", quickH).put("onQuick", onQuick).put("inkOnScan", inkOnScan).put("qt", quickTried)
 
     companion object {
         const val STATUS_QUEUED = "queued"
@@ -90,7 +91,7 @@ class Page(
             o.optString("message"), o.optInt("w"), o.optInt("h"), o.optDouble("sec", 0.0), o.optInt("lines"), o.optInt("tries"), o.optBoolean("scan"),
             o.optString("kind", KIND_PHOTO), o.optString("paper"), o.optString("pdf"), o.optInt("pi"),
             o.optDouble("spread", 0.0), o.optBoolean("spreadAsked"),
-            o.optInt("qw"), o.optInt("qh"), o.optBoolean("onQuick"), o.optBoolean("inkOnScan"), o.optBoolean("flat"),
+            o.optInt("qw"), o.optInt("qh"), o.optBoolean("onQuick"), o.optBoolean("inkOnScan"), o.optBoolean("qt"), o.optBoolean("flat"),
         )
     }
 }
@@ -164,13 +165,23 @@ object Store {
     }
 
     /** 사진 파일을 새 쪽으로 넣는다(복사). 변환은 Engine이 따로 한다. */
-    fun addPage(doc: Doc, photo: File, at: Int = -1): Page = synchronized(lock) {
+    fun addPage(doc: Doc, photo: File, at: Int = -1): Page {
         val p = Page(newId())
         p.dir(doc).mkdirs()
-        photo.copyTo(p.src(doc), overwrite = true)
-        if (at in 0..doc.pages.size) doc.pages.add(at, p) else doc.pages.add(p)
-        doc.save()
-        p
+        photo.copyTo(p.src(doc), overwrite = true)   // 큰 사진을 옮기는 동안 다른 일이 기다리지 않게 잠그기 전에
+        return synchronized(lock) {
+            if (at in 0..doc.pages.size) doc.pages.add(at, p) else doc.pages.add(p)
+            doc.save()
+            p
+        }
+    }
+
+    /** 앱 안에 이미 받아 둔 임시 파일을 새 쪽으로(복사하지 않고 옮긴다: 큰 사진 여러 장도 화면이 멈추지 않는다) */
+    fun movePage(doc: Doc, photo: File): Page {
+        val p = Page(newId())
+        p.dir(doc).mkdirs()
+        if (!photo.renameTo(p.src(doc))) photo.copyTo(p.src(doc), overwrite = true)
+        return synchronized(lock) { doc.pages.add(p); doc.save(); p }
     }
 
     /** 빈 노트 쪽(A4 비율). 내보내기용 result.svg에 속지 줄을 그려 둔다. */

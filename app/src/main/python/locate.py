@@ -31,7 +31,7 @@ def edge_score(lab, k, G, reach=(0.010, 0.022), sides=None):
         t = np.linspace(0.04, 0.96, 48) * s[-1]
         p = np.stack([np.interp(t, s, e[:, i]) for i in (0, 1)], 1)
         d = np.gradient(p, axis=0)
-        n = np.stack([d[:, 1], -d[:, 0]], 1) / np.maximum(1e-6, np.linalg.norm(d, axis=1))[:, None]   # 바깥쪽
+        n = np.stack([d[:, 1], -d[:, 0].copy()], 1) / np.maximum(1e-6, np.linalg.norm(d, axis=1))[:, None]   # 바깥쪽
         ok = np.zeros(48)
         see = np.zeros(48, bool)
         best = np.zeros(48)
@@ -51,7 +51,9 @@ def _starts(img, lab, k):
     속이 꽉 찬 덩어리부터, 마지막은 사진 전체"""
     h, w = img.shape[:2]
     o = []
-    for a in (-lab[..., 2], -np.hypot(lab[..., 1], lab[..., 2]), lab[..., 0]):
+    # .copy(): 폰(arm64)의 numpy 1.26은 칸을 건너뛰며 놓인 float32의 부호를 바꿀 때 배열 끝을 넘겨 읽는다. 배열이 메모리 구역의
+    # 맨 끝에 놓이면 앱째 꺼진다(1058, 폴드7). -x·abs·sqrt·isnan·**2에 x[..., k]를 바로 넣지 않는다 — dev/tests/strided.py가 찾는다
+    for a in (-lab[..., 2].copy(), -np.hypot(lab[..., 1], lab[..., 2]), lab[..., 0]):
         a = cv2.GaussianBlur(a, (0, 0), 2)
         p, q = np.percentile(a, (1, 99))
         if q - p < 3:
@@ -162,7 +164,7 @@ def _snap(lab, k, e, D):
     t = np.linspace(0.01, 0.99, 80) * s[-1]
     p = np.stack([np.interp(t, s, e[:, i]) for i in (0, 1)], 1) * k
     d = cv2.GaussianBlur(np.gradient(p, axis=0), (0, 0), 3, borderType=cv2.BORDER_REPLICATE)
-    n = np.stack([d[:, 1], -d[:, 0]], 1) / np.maximum(1e-6, np.linalg.norm(d, axis=1))[:, None]
+    n = np.stack([d[:, 1], -d[:, 0].copy()], 1) / np.maximum(1e-6, np.linalg.norm(d, axis=1))[:, None]
     r = 0.022 * D
     o = np.arange(-r - 2, r + 2.01, 0.5)
     q = p[:, None] + n[:, None] * o[None, :, None]
@@ -393,7 +395,7 @@ def _strip(lab, k, sides):
     for e in sides:
         e = np.asarray(e) * k
         d = np.gradient(e, axis=0)
-        n = np.stack([-d[:, 1], d[:, 0]], 1) / np.maximum(1e-6, np.linalg.norm(d, axis=1))[:, None]     # 안쪽
+        n = np.stack([-d[:, 1].copy(), d[:, 0]], 1) / np.maximum(1e-6, np.linalg.norm(d, axis=1))[:, None]     # 안쪽
         n = n if ((c - e) * n).sum(1).mean() > 0 else -n
         a = e[3:-3] + n[3:-3] * 0.012 * D
         on = (a[:, 0] >= 0) & (a[:, 1] >= 0) & (a[:, 0] < W - 1) & (a[:, 1] < H - 1)
