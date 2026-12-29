@@ -256,6 +256,8 @@ def push_below(pg, y, x0, x1, dy, skip=()):
     """(x0..x1)과 겹치는 것 가운데 y보다 아래에 있는 것을 dy만큼 옮긴다"""
     W, H = pg.p["W"], pg.p["H"]
     gone = {id(e) for e in skip}
+    x0, x1, stay = edit.column(pg.p, y - 3, x0, x1, gone)
+    gone |= stay
     for lid, _, L in pg.p["layers"]:
         for e in L:
             if id(e) in gone or e.get("deleted"):
@@ -742,6 +744,25 @@ def op_new(pg, op):
 
 
 # ───────────── 글자처럼 취급
+BIG = 4.0       # 글자 크기의 이 배수보다 높은 그림은 글줄에 끼우지 않는다. 앱의 Editor.canInline과 같은 값
+
+
+def op_align(pg, op):
+    """{"op":"align","ids":[…],"to":"left"|"center"|"right"}  제 줄에 따로 놓인 그림·표를 단의 왼쪽·가운데·오른쪽에 맞춘다"""
+    W, H = pg.p["W"], pg.p["H"]
+    refs = [e for e in (pg.get(i) for i in op.get("ids", []) if i in pg.index and pg.parent(i) is None) if not e.get("deleted")]
+    if not refs:
+        return False
+    bs = [edit.bbox(e, W, H) for e in refs]
+    b = (min(q[0] for q in bs), min(q[1] for q in bs), max(q[2] for q in bs), max(q[3] for q in bs))
+    x0, x1, _ = edit.column(pg.p, b[1] - 0.12 * H, b[0], b[2], {id(e) for e in refs})
+    dx = {"left": x0 - b[0], "right": x1 - b[2]}.get(op.get("to"), 0.5 * (x0 + x1 - b[0] - b[2]))
+    for e in refs:
+        _shift(pg, e, dx, 0.0)
+    pg._reindex()
+    return True
+
+
 def op_inline(pg, op):
     """{"op":"inline","ids":[…],"at":{"ids":[줄의 조각 id…],"pos":n}?}  그림·도형·수식을 글자 하나처럼 글 속에 넣는다. at이 없으면 가장 가까운 줄에"""
     W, H = pg.p["W"], pg.p["H"]
@@ -762,8 +783,8 @@ def op_inline(pg, op):
     if not line:
         cy = 0.5 * (b[1] + b[3])
         a = min(T, key=lambda e: abs(e["y"] - 0.35 * e["size"] - cy) + 0.25 * max(0.0, e["x"] - b[2], b[0] - edit._right(e)), default=None)
-        if a is None:
-            return False
+        if a is None or abs(a["y"] - 0.35 * a["size"] - cy) > 0.5 * (b[3] - b[1]) + 2.5 * a["size"] or b[3] - b[1] > BIG * a["size"]:
+            return False                        # 곁에 글줄이 없거나 글줄에 넣기에는 큰 그림(op_align으로 자리를 맞춘다)
         line = [e for L in edit._line_groups([e for e in T if abs(e["y"] - a["y"]) < 0.35 * a["size"] and abs(e["x"] - a["x"]) < 0.5 * W]) for e in L]
         bid = edit._block_of(pg.p, a["id"])
         if bid:

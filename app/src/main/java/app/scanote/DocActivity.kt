@@ -944,6 +944,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private var busyMsg: String? = null
     private var statusSeen = ""
+    private val tipSeen = HashSet<String>()          // 한 번 보여 준 안내는 고칠 때마다 다시 띄우지 않는다
     private val hideStatus = Runnable { statusBox.visibility = View.GONE }
 
     private fun updateStatus() {
@@ -966,7 +967,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val stay = busyMsg != null || p == null || p.status == Page.STATUS_FAILED || p.status == Page.STATUS_ASK
         val key = "${p?.id} $text"
         main.removeCallbacks(hideStatus)
-        if (text.isEmpty()) { statusBox.visibility = View.GONE; statusSeen = key }
+        if (text.isEmpty() || !stay && key != statusSeen && !tipSeen.add(key)) { statusBox.visibility = View.GONE; statusSeen = key }
         else if (stay || key != statusSeen) {
             status.text = text
             statusBox.visibility = View.VISIBLE

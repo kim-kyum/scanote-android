@@ -1,0 +1,406 @@
+"""줄 읽기를 순위로 정한다(1060, 사용자: "기호를 1순위 2순위 3순위 이런 식으로 보고 보정하는 방식을 사용하고 있나?").
+인쇄한 예시 13장을 원본과 맞대 재 보니, 같은 줄을 기기 OCR(ML Kit)은 7.0%, PP-OCRv5에 원본 명암 그대로의 줄 그림을 주면 2.5%를 틀렸다.
+PP-OCR이 틀린 글자의 3분의 2는 2순위에 정답이 있었다. 그래서
+ 1) 한글 줄은 PP-OCR을 으뜸으로 하고, 그 엔진이 모르는 기호(°, ㉠, 첨자 …)만 기기 OCR에서 받는다
+ 2) 확신이 낮은 글자는 2~6순위를 넣어 본 낱말 가운데 사전에 있는 것을 고른다"""
+import difflib
+import re
+
+import cv2
+import numpy as np
+
+CIRC = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+ONLY_DEVICE = set("°℃℉㉠㉡㉢㉣㉤㉮㉯㉰㉱㉲²³¹⁰⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉×÷±≤≥≠≈∴∵→←↑↓⇒⇔∞∠△□○●◎■▲▼◆◇★☆※·•―–—") | set(CIRC)
+NEAR = [("묽", ("염산", "황산", "질산", "용액", "산", "수산화", "식초", "암모니아")), ("옳", ("것", "지", "게", "은"))]     # 다음 낱말로만 가려지는 것
+
+
+def _hangul(c):
+    return "가" <= c <= "힣"
+
+
+def gray_line(gray, box, pad=2):
+    """줄 자리의 명암 그대로 0(종이)..1(잉크)과 그림의 왼쪽 x"""
+    x0, y0, x1, y1 = box
+    X0, Y0 = max(0, x0 - pad), max(0, y0 - pad)
+    im = gray[Y0:y1 + pad, X0:x1 + pad].astype(np.float32)
+    if min(im.shape) < 6:
+        return None, X0
+    hi, lo = float(np.percentile(im, 90)), float(np.percentile(im, 1))
+    if hi - lo < 25:
+        return None, X0
+    return np.clip((hi - 6 - im) / max(20.0, hi - 6 - lo), 0, 1), X0
+
+
+def by_rank(v, L):
+    """확신이 낮은 글자를 순위 안의 다른 글자로 바꿔 아는 낱말이 되면 바꾼다. 바꾼 (전, 후)들"""
+    if L is None or not v.get("alts"):
+        return []
+    done, q = [], 0
+    ch = [c[0] for c in v["chars"]]
+    text, at = "", []                       # 낱말 사이에 빈칸을 둔 글과 글자 번호
+    for w in v["words"]:
+        if text:
+            text += " "
+            at.append(-1)
+        text += w
+        at += list(range(q, q + len(w)))
+        q += len(w)
+    if len(at) != len(text) or q != len(ch):
+        return []
+    runs = [(m.start(), m.end()) for m in re.finditer("[가-힣]+", text)]
+    for k, (a, b) in enumerate(runs):
+        idx = at[a:b]
+        w = "".join(ch[i] for i in idx)
+        nxt = text[runs[k + 1][0]:runs[k + 1][1]] if k + 1 < len(runs) and runs[k + 1][0] - b == 1 else ""
+        low = [i for i in idx if v["probs"][i] < 0.93]
+        if not low or len(w) < 2:
+            continue
+        beam = [(0.0, "")]
+        for i in idx:
+            opt = [(c, p) for c, p in v["alts"][i][:8] if _hangul(c)] if i in low else []
+            opt = opt or [(ch[i], 1.0)]
+            if ch[i] not in [c for c, _ in opt]:
+                opt.append((ch[i], max(0.01, v["probs"][i])))
+            top = max(p for _, p in opt)
+            beam = sorted(((s + float(np.log(max(p, 1e-4) / top)), t + c) for s, t in beam for c, p in opt), reverse=True)[:40]
+
+        def val(s, t):
+            k_ = (3.2 if L.solid(t) else 1.6 if L.known(t) else 0.0)
+            if k_:
+                k_ += 0.12 * float(np.log(1 + L.count(t)))
+            for c, after in NEAR:
+                if t.startswith(c) and any(nxt.startswith(x) for x in after):
+                    k_ += 5.0
+            return s + k_
+        best = max(beam, key=lambda z: val(*z))
+        if best[1] != w and val(*best) > val(0.0, w) + 0.5:
+            for i, c in zip(idx, best[1]):
+                if c != ch[i]:
+                    v["chars"][i] = (c,) + tuple(v["chars"][i][1:])
+                    ch[i] = c
+                    v["probs"][i] = 0.95                # 순위와 사전이 함께 고른 글자
+            done.append((w, best[1]))
+    if done:
+        q, ws = 0, []
+        for w in v["words"]:
+            ws.append("".join(ch[q:q + len(w)]))
+            q += len(w)
+        v["words"] = ws
+    return done
+
+
+_OPT = re.compile(r"[①②③④⑤\d)]*[,.\s7LlㄱㄴㄷㄹI기니디느그드]+$")
+_TO = str.maketrans("7L그기니느lI디드", "ㄱㄴㄱㄱㄴㄴㄴㄴㄷㄷ")
+
+
+def jamo_marks(v):
+    """보기의 자모를 숫자·로마자로 읽은 것: '7.0초부터' → 'ㄱ.0초부터', '⑤7,L,ㄷ' → '⑤ㄱ,ㄴ,ㄷ'. 순위 안에 그 자모가 있을 때만"""
+    s = "".join(c[0] for c in v["chars"])
+    if not v.get("alts") or len(s) != len(v["alts"]):
+        return
+    near = lambda i, c: any(a == c and p > 0.002 for a, p in v["alts"][i][:8])
+    ch = list(s)
+    if len(s) <= 7 and _OPT.match(s) and (s[0] in CIRC or "," in s) and re.search("[7Lㄱㄴㄷ]", s[1:]):
+        for i in range(1 if s[0] in CIRC else 0, len(s)):
+            c = s[i].translate(_TO)
+            if c != s[i] and (near(i, c) or i):
+                ch[i] = c
+    elif re.match(r"[7L1l][,.]", s) and len(s) > 6:
+        c = s[0].translate(_TO) if s[0] in "7L" else ""
+        if c and near(0, c) and (c == "ㄴ" or v["probs"][0] < 0.995):
+            ch[0] = c
+    if "".join(ch) != s:
+        v["chars"] = [(c,) + tuple(o[1:]) for c, o in zip(ch, v["chars"])]
+        q, ws = 0, []
+        for w in v["words"]:
+            ws.append("".join(ch[q:q + len(w)]))
+            q += len(w)
+        v["words"] = ws
+
+
+def _gap(soft, a, b):
+    """두 글자 한가운데 a, b 사이에서 잉크가 없는 가장 넓은 틈(px)"""
+    a, b = int(max(0, a)), int(min(soft.shape[1], b + 1))
+    if b - a < 2:
+        return 0.0
+    e = np.diff(np.r_[0, (soft[:, a:b].max(0) < 0.3).astype(np.int8), 0])
+    s, t = np.nonzero(e == 1)[0], np.nonzero(e == -1)[0]
+    return float((t - s).max()) if len(s) else 0.0
+
+
+def join(ws, v, soft, hints=()):
+    """기기 OCR의 낱말들 ws [{text, x, w, conf}]과 PP-OCR의 답 v를 합친다 → (새 낱말들, 글자마다 (글자, 확신, 순위들)) 또는 (ws, None).
+    soft: 줄의 잉크(왼쪽 끝이 x=0). hints: [(x0, x1, "23.5°")] 수식 읽기가 본 각도"""
+    B, pb, al = [c[0] for c in v["chars"]], v["probs"], v.get("alts") or [[]] * len(v["chars"])
+    if not B:
+        return ws, None
+    H = soft.shape[0]
+    bw, k = set(), 0                       # PP-OCR이 띄어 쓴 자리
+    for w in v["words"][:-1]:
+        k += len(w)
+        bw.add(k)
+    A, ax, aw = [], [], set()
+    for w in ws:
+        n = max(1, len(w["text"]))
+        if A:
+            aw.add(len(A))
+        for i, c in enumerate(w["text"]):
+            A.append(c)
+            ax.append((w["x"] + w["w"] * i / n, w["x"] + w["w"] * (i + 1) / n))
+    han = sum(map(_hangul, B))
+    if A and (v["conf"] < 72 or han < 2 and sum(c.isalpha() and c.isascii() for c in A) >= 4 and v["conf"] < 97):
+        return ws, None
+    mid = [(c[1] + c[2]) / 2 for c in v["chars"]]
+    on = soft.max(0) > 0.4
+
+    def unread(z):
+        """기기만 본 글자의 자리에 PP-OCR이 읽은 글자가 없고 잉크가 있나(φ처럼 모델이 모르는 글자)"""
+        a, b = z[1], z[2]
+        m = 0.15 * (b - a)
+        return z[0].isalnum() and not any(a + m < x < b - m for x in mid) and on[int(max(0, a + m)):int(b - m) + 1].mean() > 0.4 if b - a > 3 else False
+    out = []                                # (글자, x0, x1, 기기가 띄웠나, PP가 띄웠나, 확신, 순위들)
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, A, B, False).get_opcodes() if A else [("insert", 0, 0, 0, len(B))]:
+        old, new = A[i1:i2], B[j1:j2]
+        dev = [(c, ax[i1 + q][0], ax[i1 + q][1], i1 + q in aw, None, 0.5, []) for q, c in enumerate(old)]
+        pp = [(c, v["chars"][j1 + q][1], v["chars"][j1 + q][2], None, j1 + q in bw, pb[j1 + q], al[j1 + q]) for q, c in enumerate(new)]
+        if tag == "equal":
+            out += [z[:3] + (dev[q][3],) + z[4:] for q, z in enumerate(pp)]
+        elif tag == "delete":               # 기기만 본 글자: 기호와 끝의 문장부호, PP-OCR이 건너뛴 잉크
+            keep = [z for z in dev if z[0] in ONLY_DEVICE or unread(z)]
+            if not keep and i2 == len(A) and "".join(old) in (".", ",", "?", ")", "]", ".)"):
+                keep = dev
+            out += keep
+        elif tag == "replace" and any(c in ONLY_DEVICE for c in old) and (not any(c in ONLY_DEVICE for c in new)) and len(old) <= 4 \
+                and not (len(old) == 1 and old[0] in "·•" and new[0] in "ㆍ,"):
+            out += dev
+        else:
+            if tag == "replace" and dev:
+                pp[0] = pp[0][:3] + (dev[0][3],) + pp[0][4:]
+            out += pp
+    for x0, x1, t in hints:                 # 수식 읽기가 각도로 본 자리(23.5°)
+        q = [i for i, z in enumerate(out) if x0 - 0.2 * H < (z[1] + z[2]) / 2 < x1 + 0.1 * H]
+        if q and "°" not in "".join(out[i][0] for i in q) and out[q[-1]][0].isdigit():
+            z = out[q[-1]]
+            out[q[-1]] = (z[0], z[1], max(z[1] + 1, x1 - 0.25 * H)) + z[3:]
+            out.insert(q[-1] + 1, ("°", x1 - 0.25 * H, x1, False, False, 0.9, []))
+        elif not q:
+            i = sum((z[1] + z[2]) / 2 < x0 for z in out)
+            w = (x1 - x0) / len(t)
+            out[i:i] = [(c, x0 + j * w, x0 + (j + 1) * w, j == 0, j == 0, 0.8, []) for j, c in enumerate(t)]
+    if not out:
+        return ws, None
+    # 두 읽기가 엇갈린 띄어쓰기는 잉크의 틈으로 정한다: 함께 띄운 곳과 함께 붙인 곳의 틈 가운데
+    g = [0.0] + [_gap(soft, (p[1] + p[2]) / 2, (q[1] + q[2]) / 2) for p, q in zip(out, out[1:])]
+    yes = [g[i] for i, z in enumerate(out) if i and z[4] and z[3] is not False]
+    no = [g[i] for i, z in enumerate(out) if i and z[4] is False and not z[3] and _hangul(z[0]) and _hangul(out[i - 1][0])]
+    lim = (float(np.median(yes)) + float(np.percentile(no, 80))) / 2 if len(yes) >= 2 and len(no) >= 2 else 0.22 * H
+    if len(yes) < 2 and len(no) >= 4:
+        lim = max(0.16 * H, 1.9 * float(np.percentile(no, 80)))
+    conf, words, cand = float(v["conf"]), [], []
+    for i, z in enumerate(out):
+        c, a, b, d_, p_ = z[:5]
+        cand.append((c, float(z[5]), z[6]))
+        if i and out[i - 1][0].isdigit() and c.isdigit() or i and c in "°.,)" and not (d_ and p_):
+            sp = bool(d_ and p_)
+        elif d_ is not None and p_ is not None and d_ == p_:
+            sp = d_
+        elif d_ is None and p_:             # PP-OCR만 읽은 자리에서 띄웠다고 본 것은 대개 맞다
+            sp = g[i] > 0.6 * lim
+        else:
+            sp = g[i] > lim
+        if words and not sp and i:
+            w = words[-1]
+            w["text"] += c
+            w["w"] = max(w["w"], b - w["x"])
+        else:
+            words.append(dict(text=c, x=float(max(0.0, a)), w=float(b - a), conf=conf))
+    y = [w for w in ws if "y" in w]
+    for w in words:
+        if y:
+            w["y"], w["h"] = y[0]["y"], y[0].get("h", 0.0)
+    return words, cand
+
+
+def _at(text):
+    return [i for i, c in enumerate(text) if c != " "]
+
+
+def hold(fits, L):
+    """문맥 검사가 읽기 모델이 또렷이 읽은 글자를 비슷한 다른 낱말로 바꾼 것(수산화 → 수선화, 지필 → 자필, 수직인 → 수적인)을 되돌린다"""
+    n = 0
+    for f in fits:
+        cand, r = getattr(f, "cand", None), getattr(f, "result", None)
+        if not cand or r is None:
+            continue
+        now, ref = f.text.replace(" ", ""), "".join(c[0] for c in cand)
+        if now == ref:
+            continue
+        pos, t, back = _at(f.text), list(f.text), []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, now, ref, False).get_opcodes():
+            if tag == "replace" and i2 - i1 == j2 - j1:
+                for i, j in zip(range(i1, i2), range(j1, j2)):
+                    if _hangul(ref[j]) and _hangul(now[i]) and cand[j][1] >= 0.9:
+                        t[pos[i]] = ref[j]
+                        back.append((now[i], ref[j]))
+        if not back:
+            continue
+        old = f.text
+        f.set_words("".join(t).split(" "))
+        rr = f.refit(r["face"], r["s"], r["d"])
+        if rr is None or rr["score"] < r["score"] - 0.04:
+            f.set_words(old.split(" "))
+            continue
+        f.result = rr
+        n += len(back)
+    return n
+
+
+LOOKS = ["0φθΦoO", "8δ6Sσ", "7ㄱ", "lI|1", "xX×χ", "uμ", "aα", "Bβ", "wω", "pρ", "-−–~∼", ".·"]
+
+
+def symbols(fits):
+    """확신이 낮은 숫자·로마자·기호를 순위 안의 글자와 닮은 글자로 그려 보고 잉크가 가장 잘 맞는 것으로 바꾼다(적위 8 → δ)"""
+    n = 0
+    for f in fits:
+        cand, r = getattr(f, "cand", None), getattr(f, "result", None)
+        if not cand or r is None or r["score"] < 0.6:
+            continue
+        done = 0
+        for j, (c, p, al) in enumerate(cand):
+            if _hangul(c) or c in CIRC or p >= 0.97 or done >= 4:
+                continue
+            now = f.text.replace(" ", "")
+            ref = "".join(z[0] for z in cand)
+            if now != ref:
+                break
+            opt = [a for a, q in al[:5] if a != c and q > 0.01 and not _hangul(a) and a not in CIRC]
+            for s in LOOKS:
+                if c in s:
+                    opt += [a for a in s if a != c and a not in opt]
+            if not opt:
+                continue
+            done += 1
+            old, k, best = f.text, _at(f.text)[j], None
+            for a in opt[:7]:
+                if not r["face"].supports(a):
+                    continue
+                f.set_words((old[:k] + a + old[k + 1:]).split(" "))
+                rr = f.refit(r["face"], r["s"], r["d"])
+                if rr is not None and rr["score"] > (best[0] if best else r["score"] + 0.004):
+                    best = (rr["score"], a, rr)
+            if best:
+                f.set_words((old[:k] + best[1] + old[k + 1:]).split(" "))
+                f.result = r = best[2]
+                cand[j] = (best[1], 0.9, al)
+                n += 1
+            else:
+                f.set_words(old.split(" "))
+    return n
+
+
+_DIG = {"6": "Sb", "5": "S", "0": "Oo", "1": "lI", "8": "B", "9": "g", "3": "B"}
+_UNIT = re.compile(r"\d+(?:st|nd|rd|th|s|mm|cm|km|kg|mg|ml|mL|min|sec|hr|am|pm|px|nm|kcal|cal|mol|bit|h|m|g)$", re.I)
+
+
+def latin(fits):
+    """영어 낱말에 낀 숫자('6he flies' → 'She')를 닮은 글자로 그려 보고 잉크가 더 맞지 않아도 비슷하면 바꾼다: 그런 영어 낱말은 없다"""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        if r is None or r["score"] < 0.6 or len(re.findall("[a-z]", f.text)) < 8:
+            continue
+        for m in list(re.finditer(r"(?<![\w.])[A-Za-z0-9]+(?![\w])", f.text)):
+            w = m.group()
+            q = re.fullmatch(r"([0-9])([a-z]{2,})|([A-Za-z]?[a-z]+)([0-9])([a-z]+)", w)
+            if not q or _UNIT.match(w):
+                continue
+            k = m.start() + (0 if q.group(1) else len(q.group(3)))
+            old, best = f.text, None
+            for c in _DIG.get(old[k], ""):
+                if not r["face"].supports(c):
+                    continue
+                f.set_words((old[:k] + c + old[k + 1:]).split(" "))
+                rr = f.refit(r["face"], r["s"], r["d"])
+                if rr is not None and (best is None or rr["score"] > best[0]):
+                    best = (rr["score"], c, rr)
+            if best and best[0] > r["score"] - 0.02:
+                f.set_words((old[:k] + best[1] + old[k + 1:]).split(" "))
+                f.result = r = best[2]
+                n += 1
+            else:
+                f.set_words(old.split(" "))
+    return n
+
+
+_ROMAN = re.compile(r"(?<=[가-힣] )(?=[ 1]{0,3}[MmIl|])(?:M ?[Il1|]?|m[Il1|]|[Il1|]{2,3})(?= ?-\d)")
+
+
+def romans(fits):
+    """'그림 Ⅲ-7'의 로마 숫자를 M·MI·II·ml로 읽은 것: Ⅱ·Ⅲ·Ⅳ를 그려 보고 잉크가 가장 잘 맞는 것으로"""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        m = _ROMAN.search(f.text) if r is not None else None
+        if not m:
+            continue
+        old, best = f.text, None
+        for a in ("Ⅱ", "Ⅲ", "Ⅳ", "II", "III", "IV"):
+            if not all(r["face"].supports(c) for c in a):
+                continue
+            f.set_words((old[:m.start()] + a + old[m.end():]).split(" "))
+            rr = f.fine(r["face"])
+            if rr is not None and (best is None or rr["score"] > best[0]):
+                best = (rr["score"], a, rr)
+        if best and best[0] > r["score"] - 0.005:
+            a = {"II": "Ⅱ", "III": "Ⅲ", "IV": "Ⅳ"}.get(best[1], best[1])
+            f.set_words((old[:m.start()] + (a if r["face"].supports(a) else best[1]) + old[m.end():]).split(" "))
+            f.result = f.fine(r["face"]) or best[2]
+            n += 1
+        else:
+            f.set_words(old.split(" "))
+    return n
+
+
+def trims(p, comps, cmap, u):
+    """그림 속 이름표에 별자리 선·축·고리가 딸려 온 줄(M57, 데네브): 글자만 한 조각들만 남긴 줄 후보들. p의 사본을 돌려준다"""
+    ids = np.asarray(p["ids"], np.int64)
+    if not 3 <= len(ids) <= 40:
+        return []
+    b = comps[ids]
+    big = b[:, 4] >= 9 * u
+    if big.sum() < 2:
+        return []
+    out, seen = [], set()
+    for h in sorted({int(np.median(b[big, 4])), int(np.percentile(b[big, 4], 25))}):
+        ok = (np.maximum(b[:, 3], b[:, 4]) <= 1.7 * h) & (b[:, 4] <= 1.45 * h)
+        q = ids[ok][np.argsort(b[ok, 1])]
+        # 옆으로 가까이 이어지고 높이가 겹치는 조각끼리 묶는다
+        runs = []
+        for i in q:
+            x, y, w, t = comps[i, 1:5]
+            for r in runs:
+                if x - r[2] < 0.75 * h and min(y + t, r[3]) - max(y, r[1]) > 0.3 * min(t, r[3] - r[1]) and max(y + t, r[3]) - min(y, r[1]) < 1.6 * h:
+                    r[0].append(i)
+                    r[1], r[2], r[3] = min(r[1], y), max(r[2], x + w), max(r[3], y + t)
+                    break
+            else:
+                runs.append([[i], y, x + w, y + t])
+        for r in runs:
+            k = np.array(r[0], np.int64)
+            key = tuple(sorted(k.tolist()))
+            if len(k) < 2 or len(k) == len(ids) or key in seen:
+                continue
+            seen.add(key)
+            x0, y0 = int(comps[k, 1].min()), int(comps[k, 2].min())
+            x1, y1 = int((comps[k, 1] + comps[k, 3]).max()), int((comps[k, 2] + comps[k, 4]).max())
+            if x1 - x0 < 1.2 * (y1 - y0) or y1 - y0 < 9:
+                continue
+            m = np.isin(cmap[y0:y1, x0:x1], k)
+            a, c = y0 - p["box"][1], x0 - p["box"][0]
+            near = cv2.dilate(m.astype(np.uint8), np.ones((5, 5), np.uint8))
+            z = dict(p, ids=k, box=(x0, y0, x1, y1), mask=m)
+            for f in ("soft", "ocr_img"):
+                z[f] = (p[f][a:a + y1 - y0, c:c + x1 - x0] * near).astype(np.float32)
+            if z["soft"].shape == m.shape:
+                out.append(z)
+    return out

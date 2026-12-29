@@ -275,6 +275,22 @@ def complete(shapes, illus, tables, flat, u, black, S, log=lambda *_: None):
             if on[i] and dist[i] < 4:
                 on[i] = sum(j != i and on[j] and (abs(d[1] - c[1]) < 4 or abs(d[0] - c[0]) < 4) and np.linalg.norm(col[i] - col[j]) < 1.5
                             for j, d in enumerate(cells)) >= 1
+        # 한 줄(머리칸)의 절반 넘게 같은 색인데 한두 칸만 빠졌으면 그 칸도 같은 색이다: 인쇄 망점이 성겨 고르지 않게 재졌을 뿐(1060)
+        for y in sorted({round(c[1]) for c in cells}):
+            row = [i for i, c in enumerate(cells) if abs(c[1] - y) < 4]
+            have = [i for i in row if on[i]]
+            if len(have) < 2 or 2 * len(have) < len(row):
+                continue
+            C = np.median(np.stack([col[i] for i in have]), 0)
+            for i in row:
+                x0, y0, x1, y1 = [int(v) for v in (cells[i][0] + g, cells[i][1] + g, cells[i][2] - g, cells[i][3] - g)]
+                if on[i]:
+                    if np.linalg.norm(col[i] - C) < 5:      # 같은 줄의 칸은 같은 잉크다
+                        col[i] = C
+                elif x1 - x0 > 6 and y1 - y0 > 6:
+                    m = np.median(lab[y0:y1, x0:x1].reshape(-1, 3), 0)
+                    if np.linalg.norm(m - S.WHITE) > 0.35 * np.linalg.norm(C - S.WHITE) and np.linalg.norm(m - C) < 6:
+                        on[i], col[i] = True, C
         if sum(on) == len(cells) and max(d for d in dist if d is not None) < 4:   # 표 전체가 조금 어두운 것은 채움이 아니다
             continue
         runs = []

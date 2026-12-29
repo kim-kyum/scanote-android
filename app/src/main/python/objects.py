@@ -93,7 +93,7 @@ def annotate(page, items):
                     leaf += [(q["id"], by[q["id"]]["bbox"], q) for q in e["items"] if q["id"] in by and not table]
                 else:
                     leaf.append((e["id"], it["bbox"], e))
-            elif lid in ("text", "math"):
+            elif lid in ("text", "math", "unread"):
                 it["role"] = "text"
                 words.append((e["id"], it["bbox"], e))
     for i, _, e in leaf:
@@ -161,6 +161,17 @@ def annotate(page, items):
                 if _cross(b, box) > 0.7 * max(1.0, _area(b)):
                     inside.append(i)
                     box = [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
+            # 바로 바깥에 붙은 짧은 이름표(축 끝의 x·y). 옆에 다른 글이 이어지면 본문이다
+            near, core = 0.014 * W, list(box)
+            for i, b, e in words:
+                if i in used or i in inside or b[2] - b[0] > 0.04 * W or b[3] - b[1] > 0.04 * W or not any(top[k][2]["type"] == "group" for k in g):
+                    continue
+                if max(core[0] - b[2], b[0] - core[2]) > near or max(core[1] - b[3], b[1] - core[3]) > 0.6 * near:
+                    continue
+                if any(j != i and j not in inside and min(q[3], b[3]) - max(q[1], b[1]) > 0.4 * (b[3] - b[1]) and max(q[0] - b[2], b[0] - q[2]) < 0.05 * W for j, q, _ in words):
+                    continue
+                inside.append(i)
+                box = [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
         used |= set(inside)
         if len(ids) + len(inside) < 2:
             continue

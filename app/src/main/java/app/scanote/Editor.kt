@@ -86,7 +86,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             paras = if (pa == null) emptyList() else List(pa.length()) { pa.getJSONObject(it) }
             hasParas = pa != null
             fun list(k: String) = o.optJSONArray(k)?.let { l -> List(l.length()) { l.getJSONObject(it) } }
-            hasLines = o.has("lines") || o.has("lines_error")
+            hasLines = (o.has("lines") || o.has("lines_error")) && o.optInt("ver") >= 60   // edit.INDEX
             lines = list("lines") ?: emptyList()
             cells = list("cells") ?: emptyList()
             objs = list("objs") ?: emptyList()
@@ -838,6 +838,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     fun clear() {
         sel = null
+        inside = ""
         pageView.marks = emptyList()
         pageView.marksMovable = false
         pageView.guides = emptyList()
@@ -1063,7 +1064,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             box.removeAllViews()
             val col = Ui.col(a)
             extra?.let { (t, f) -> col.addView(Ui.chip(a, t, false) { pw?.dismiss(); f() }, Ui.lp().apply { bottomMargin = Ui.dpi(a, 6) }) }
-            col.addView(PenBox.palette(a, hl, cur, { build(); pw?.let { if (it.isShowing) Ui.fitPopup(it, anchor) } }) { pw?.dismiss(); pick(it) })
+            col.addView(PenBox.palette(a, hl, cur, { build(); pw?.let { if (it.isShowing) Ui.fitPopup(it, anchor) } }) { pw?.dismiss(); pick(it) }, Ui.lp())   // 너비는 내용대로(기본값이면 위 단추 너비로 줄어든다)
             box.addView(col)
         }
         build()
@@ -1313,6 +1314,13 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val ids = topIds(s); val want = (0 until ids.length()).map { ids.getString(it) }.toSet()
         for (k in inl.keys()) inl.getJSONObject(k).optJSONArray("ids")?.let { l -> if ((0 until l.length()).any { l.getString(it) in want }) return true }
         return false
+    }
+
+    /** 글줄에 끼워 넣을 만한 크기인가. 큰 그림은 이미 제 줄에 있는 셈이라 '자리 맞춤'만 보인다(hwp.BIG과 같은 값) */
+    private fun canInline(s: JSONObject): Boolean {
+        val b = arr4(s, "bbox") ?: return false
+        val z = items.filter { it.optString("kind") == "text" }.map { it.optDouble("size") }.sorted().let { if (it.isEmpty()) 24.0 else it[it.size / 2] }
+        return b[3] - b[1] <= 4.0 * z
     }
 
     private var imageAt: Triple<Float, Float, JSONObject?>? = null
@@ -1742,15 +1750,22 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             if (kind == "text" && s.optJSONArray("context")?.length() ?: 0 > 0) icon(R.drawable.ic_spellcheck, "문맥 검사") { contextFor(s) }
         } else {
             if (inBlock) chip("글상자", false) { unit = Unit_.BLOCK; reselectBlock() }
-            chip("그림째", groupMode) {
-                groupMode = true; ra = 0; rb = 0
+            chip("그림째", groupMode && inside.isEmpty()) {
+                groupMode = true; inside = ""; ra = 0; rb = 0
                 val one = if (s.has("members")) members(s).firstOrNull { it.optString("kind") != "text" } ?: s else s
                 select(whole(one))
             }
-            chip("조각", !groupMode) { groupMode = false; ra = 0; rb = 0; val q = lastTap; tap(q[0], q[1]) }
+            chip("조각", !groupMode || inside.isNotEmpty()) { groupMode = false; ra = 0; rb = 0; val q = lastTap; tap(q[0], q[1]) }
             if (isTable(s)) chip("칸 고르기", false) { val t = tableId(s); selectCells(t, cellList(t).map { it.optInt("k") }) }
             else holder(s)?.let { c -> chip("글 쓰기", false) { switchTo("cell", c, c.optString("text").length) } }
-            if (kind != "unread" && kind != "hand") { val on = isInline(s); chip("글자처럼", on) { commit(JSONObject().put("op", if (on) "float" else "inline").put("ids", topIds(s))) } }
+            if (kind != "unread" && kind != "hand") {
+                val on = isInline(s)
+                if (on || canInline(s)) chip("글자처럼", on) { commit(JSONObject().put("op", if (on) "float" else "inline").put("ids", topIds(s))) }
+                if (!on && inside.isEmpty()) bar.addView(Ui.chip(a, "자리 맞춤", false) { v ->
+                    fun f(to: String) = { commit(JSONObject().put("op", "align").put("ids", topIds(s)).put("to", to)) }
+                    menu(v, listOf(null to listOf("왼쪽" to f("left"), "가운데" to f("center"), "오른쪽" to f("right"))))
+                }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
+            }
             if (kind == "math") icon(R.drawable.ic_function, "수식 고치기") { editLatex() }
             if (kind == "unread" || kind == "hand") icon(R.drawable.ic_text_fields, "글자로 바꾸기") { toText() }
             icon(R.drawable.ic_palette, "색") { pickColor(it) }

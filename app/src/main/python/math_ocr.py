@@ -36,7 +36,7 @@ class LocalRunner:
         return dict(inputs=[(i.name, i.shape, i.type) for i in s.get_inputs()],
                     outputs=[(o.name, o.shape, o.type) for o in s.get_outputs()])
 
-    def run(self, model, feeds, outputs, keep=None, argmax_last=(), argmax_seq=()):
+    def run(self, model, feeds, outputs, keep=None, argmax_last=(), argmax_seq=(), topk_seq=()):
         s = self._s(model)
         f = {k: (self.kept[v[1]] if isinstance(v, tuple) else v) for k, v in feeds.items()}
         names = [o for o in outputs]
@@ -47,6 +47,9 @@ class LocalRunner:
                 self.kept[keep[n]] = v
             if n in argmax_last:
                 out[n] = int(np.argmax(v[0, -1]))
+            elif n in topk_seq:     # 칸마다 1~8순위 번호와 값
+                k = np.argsort(-v[0], axis=-1)[:, :8]
+                out[n] = (k, np.take_along_axis(v[0], k, -1))
             elif n in argmax_seq:   # 칸마다 으뜸 번호와 그 값(CTC 글자 읽기 — ppocr.py)
                 out[n] = (v[0].argmax(-1), v[0].max(-1))
             else:
@@ -63,7 +66,7 @@ class DeviceRunner:
         os.makedirs(tmp_dir, exist_ok=True)
         self.n = 0
 
-    def run(self, model, feeds, outputs, keep=None, argmax_last=(), argmax_seq=()):
+    def run(self, model, feeds, outputs, keep=None, argmax_last=(), argmax_seq=(), topk_seq=()):
         req = {"model": model, "inputs": {}, "outputs": []}
         for k, v in feeds.items():
             if isinstance(v, tuple):
@@ -86,6 +89,8 @@ class DeviceRunner:
                 o["mode"] = "argmax_last"
             elif n in argmax_seq:
                 o["mode"] = "argmax_seq"
+            elif n in topk_seq:
+                o["mode"] = "topk_seq"
             else:
                 o["file"] = os.path.join(self.tmp, f"out_{n}.bin")
             req["outputs"].append(o)
@@ -98,7 +103,8 @@ class DeviceRunner:
             if "argmax" in r:
                 out[o["name"]] = int(r["argmax"])
             elif "seq" in r:
-                out[o["name"]] = (np.array(r["seq"], np.int64), np.array(r["val"], np.float32))
+                sq, vl = np.array(r["seq"], np.int64), np.array(r["val"], np.float32)
+                out[o["name"]] = (sq.reshape(-1, r["k"]), vl.reshape(-1, r["k"])) if "k" in r else (sq, vl)
             elif "file" in o:
                 out[o["name"]] = np.fromfile(o["file"], dtype=np.float32).reshape(r["shape"])
         return out

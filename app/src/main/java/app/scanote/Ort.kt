@@ -149,6 +149,27 @@ object Ort {
                         }
                         res.put(name, JSONObject().put("argmax", best))
                     }
+                    o.optString("mode") == "topk_seq" -> {  // 칸마다 1~8순위 번호와 값: 1순위가 틀린 글자의 정답은 대개 2~4순위에 있다(1060)
+                        val v = shape[shape.size - 1].toInt()
+                        val n = fb.remaining() / v
+                        val row = FloatArray(v)
+                        val k = minOf(8, v)
+                        val top = IntArray(k)
+                        val seq = JSONArray()
+                        val value = JSONArray()
+                        for (s in 0 until n) {
+                            fb.get(row)
+                            var m = 0
+                            for (j in 0 until v) {
+                                if (m == k && row[j] <= row[top[k - 1]]) continue
+                                var q = if (m < k) m++ else k - 1
+                                while (q > 0 && row[top[q - 1]] < row[j]) { top[q] = top[q - 1]; q-- }
+                                top[q] = j
+                            }
+                            for (q in 0 until k) { seq.put(top[q]); value.put(row[top[q]].toDouble()) }
+                        }
+                        res.put(name, JSONObject().put("seq", seq).put("val", value).put("k", k))
+                    }
                     o.optString("mode") == "argmax_seq" -> {  // 칸마다 으뜸 번호와 값(글자 읽기): 큰 배열을 파일로 넘기지 않게
                         val v = shape[shape.size - 1].toInt()
                         val n = fb.remaining() / v

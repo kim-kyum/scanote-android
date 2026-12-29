@@ -173,6 +173,35 @@ KIND = {"text": "text", "math": "math", "images": "image", "rules": "rule", "sha
         "illustrations": "drawing", "unread": "unread", "hand": "hand"}
 
 
+def column(page, y, x0, x1, gone=()):
+    """y 아래에서 (x0..x1)과 이어지는 단의 너비 (왼, 오른, 그대로 둘 것의 id).
+    가로로 겹치는 것을 따라 넓혀, 한 줄의 선지나 그림의 일부만 밀리지 않게 한다. 옆 단까지 걸친 것(꼬리 선, 쪽 번호 줄)은 움직이지 않는다"""
+    W, H = page["W"], page["H"]
+    B, stay, again = [], set(), True
+    for lid, _, L in page["layers"]:
+        for e in L:
+            if e.get("deleted") or id(e) in gone:
+                continue
+            b = bbox(e, W, H)
+            if b[1] > 0.93 * H and b[2] - b[0] < 0.2 * W and abs(b[0] + b[2] - W) < 0.16 * W:
+                stay.add(id(e))                 # 맨 아래 가운데의 쪽 번호와 그 테두리
+            elif b[1] >= y and not (b[3] - b[1] > 0.3 * H and b[2] - b[0] < 0.02 * W):
+                B.append((b, id(e)))
+    B.sort(key=lambda q: q[0][1])
+    while again:
+        again = False
+        for b, i in B:
+            if i in stay or b[0] >= x0 and b[2] <= x1:
+                continue
+            if min(b[2], x1) - max(b[0], x0) < 0.3 * min(b[2] - b[0] + 1.0, x1 - x0):
+                continue
+            if b[2] - b[0] > 0.6 * W and any(q[1] < b[1] and (q[0] > x1 or q[2] < x0) for q, k in B if k != i):
+                stay.add(i)
+                continue
+            x0, x1, again = min(x0, b[0]), max(x1, b[2]), True
+    return x0, x1, stay
+
+
 def _objects(page, items):
     import objects
     return objects.annotate(page, items)
@@ -183,6 +212,9 @@ def _fmt_of(e):
     q = dict(bold=e["face"].weight >= 600 or bool(e.get("fb")), ital=bool(e["face"].italic) or bool(e.get("sk")), ul=e.get("ul"), st=e.get("st"),
              hl=e.get("hl"), sup=e.get("sup"), al=e.get("al"), lp=e.get("lp"))
     return {k: v for k, v in q.items() if v}
+
+
+INDEX = 60      # elements.json에 적는 목록의 판. 묶는 법이 바뀌면 올린다(앱은 낮은 판이면 처음 누를 때 다시 만든다: Editor.INDEX)
 
 
 def write_index(page_dir, page):
@@ -240,7 +272,7 @@ def write_index(page_dir, page):
     except Exception:
         idmap = None
     with open(os.path.join(page_dir, "elements.json"), "w", encoding="utf-8") as f:
-        f.write(json.dumps(dict(W=W, H=H, items=items, blocks=blocks, paras=paras, idmap=idmap, **more), ensure_ascii=False))   # dump보다 dumps가 몇 배 빠르다
+        f.write(json.dumps(dict(ver=INDEX, W=W, H=H, items=items, blocks=blocks, paras=paras, idmap=idmap, **more), ensure_ascii=False))   # dump보다 dumps가 몇 배 빠르다
 
 
 # ───────────────────────── 요소 지도(누른 곳·끄는 그림) ─────────────────────────
@@ -1831,6 +1863,9 @@ class _Page:
             B = next((b for b in self.p.get("blocks") or [] if b["id"] == bid), None)
             frame = B.get("frame") if B else None
         line_bot = old_last + 0.35 * pitch   # 옛 마지막 줄의 아래
+        if not getattr(self, "legacy", False):
+            left, right, stay = column(self.p, old_last + 0.1 * pitch, left, right, gone)
+            gone |= stay
         # 같은 줄 왼쪽에 따로 있는 조각(내어 쓴 문항 번호 "5.")은 제 줄을 따라간다
         T = [e for lid, _, L in self.p["layers"] if lid == "text" for e in L if id(e) not in gone and not e.get("deleted")]
         moved = [e for e in T if e["y"] > old_last + 0.3 * pitch and min(_right(e), right + 20) - max(e["x"], left - 20) >= 0.3 * (_right(e) - e["x"])]
@@ -1880,7 +1915,7 @@ class _Page:
             return self.cell(op)
         if op.get("op") in ("dup", "insert"):
             return getattr(self, op["op"])(op)
-        if op.get("op") in ("table", "new", "inline", "float", "replace"):
+        if op.get("op") in ("table", "new", "inline", "float", "align", "replace"):
             import hwp
             return getattr(hwp, "op_" + op["op"])(self, op)
         id_ = op.get("id")

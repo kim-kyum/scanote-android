@@ -3570,6 +3570,8 @@ def readable(text):
     - 한글이 주인 줄: 한글 낱말의 60% 이상이 사전에 있고, 두 글자 이상 로마자 덩어리가 한 개 이하
     - 로마자 줄: 낱말의 대부분이 모음을 품은 보통 낱말꼴"""
     t = text.strip()
+    # 시험지의 [3점]과 보기 고르기(ㄱ, ㄴ, ㄷ)·글머리(ㄱ.)는 이상한 기호가 아니다(1060: 멀쩡한 줄이 이것 때문에 윤곽으로 남았다)
+    t = re.sub(r"\[\s*\d+(\.\d+)?\s*점\s*\]|(?<![ㄱ-ㅎ])[ㄱ-ㅎ](?=\s*[.,)]|\s*$)|(?<=\d)\s*%", " ", t).strip() or "가"
     if sum(ch in _ODD for ch in t) >= 2:
         return False
     hang = sum("가" <= ch <= "힣" for ch in t)
@@ -4529,7 +4531,7 @@ class _PreRead:
             for f in self.todo:
                 if self.stop:
                     break
-                v = LINE_READER.read(getattr(f, "ocr_img", f.soft))
+                v = getattr(f, "read1", None) or LINE_READER.read(getattr(f, "ocr_img", f.soft))
                 with self.cv:
                     self.got[id(f)] = v
                     self.cv.notify_all()
@@ -6320,6 +6322,128 @@ def table_lines(items, rows, cols, u, img=None):
     return els
 
 
+def strip_cells(flat, rules, work, u):
+    """낮고 긴 상자(실험 날짜 | … | 모둠 | …)를 위아래로 가르는 짧은 세로선. 글자 높이만 해서 선 찾기의 길이 기준에 못 미쳐
+    조각조각 그려졌다(1060). 상자 안을 빈틈없이 가로지르는 가는 선만 선으로 넣고 그림에서 지운다. 넣은 수를 돌려준다."""
+    gray = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    n = 0
+    for e in [e for e in rules if e["type"] == "rect" and e.get("stroke") is not None and not e.get("rx")]:
+        x, y, w, h, sw = e["x"], e["y"], e["w"], e["h"], float(e.get("sw", 2))
+        if not (22 * u <= h <= 95 * u and w >= 5 * h):
+            continue
+        y0, y1, x0, x1 = int(y + sw + 2), int(y + h - sw - 1), int(x), int(x + w) + 1
+        q = gray[y0:y1, x0:x1]
+        if min(q.shape) < 8:
+            continue
+        paper = float(np.percentile(q, 85))
+        side = paper - float(np.median(gray[int(y) - 1:int(y) + 3, x0:x1].min(0)))      # 테두리 선의 진하기
+        t = paper - max(18.0, 0.4 * side)
+        on = cv2.erode(q, np.ones((1, 3), np.uint8)) < t                       # 1픽셀쯤 기운 것은 봐준다
+        full = on.mean(0) >= 0.96
+        half = (q < t).mean(0)
+        g = int(5 * u) + 2
+        L, i = [], 0
+        while i < len(full):
+            if not full[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(full) and full[j + 1]:
+                j += 1
+            c = 0.5 * (i + j)
+            if j - i + 1 <= 6 * u + 3 and i > 10 * u and j < len(full) - 10 * u and half[max(0, i - g)] < 0.4 and half[min(len(full) - 1, j + g)] < 0.4:
+                L.append(c + x0 + 0.5)
+            i = j + 1
+        if len(L) < 3:
+            continue
+        have = [k for k in rules if k["type"] == "line" and abs(k["x1"] - k["x2"]) < 1.5
+                and min(max(k["y1"], k["y2"]), y + h) - max(min(k["y1"], k["y2"]), y) > 0.6 * h]
+        L = [c for c in L if not any(abs(k["x1"] - c) < 5 * u + 2 for k in have)]      # 여러 줄 표의 세로선은 이미 있다
+        for c in L:
+            rules.append(dict({k: v for k, v in e.items() if k in ("bgr", "sw", "stroke", "rule", "shape")}, type="line",
+                              x1=c, x2=c, y1=y, y2=y + h))
+            work[int(y):int(y + h) + 1, max(0, int(c - 0.5 * sw - 2)):int(c + 0.5 * sw + 3)] = 255
+            n += 1
+        # 테두리 위에 한 번 더 그은 토막은 테두리다
+        rules[:] = [k for k in rules if not (k["type"] == "line" and abs(k["y1"] - k["y2"]) < 1.5 and k["x1"] >= x - 3 and k["x2"] <= x + w + 3
+                                             and min(abs(k["y1"] - y), abs(k["y1"] - y - h)) < 2.5 + sw)]
+    return n
+
+
+def missing_grid(flat, rules, work, u):
+    """그래프의 눈금선처럼 길이가 같고 간격이 일정한 선들 사이에 빠진 것(1060: 종이가 덜 펴져 3픽셀 기운 옅은 눈금선이 토막 났다).
+    있어야 할 자리에 옅은 선이 실제로 보일 때만 넣고 그림에서 지운다. 넣은 수를 돌려준다."""
+    G0 = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    n = 0
+    for hor in (True, False):
+        g = G0 if hor else np.ascontiguousarray(G0.T)
+        wk = work if hor else work.transpose(1, 0, 2)
+        a_, b_, c_ = ("x1", "x2", "y1") if hor else ("y1", "y2", "x1")
+        d_ = "y2" if hor else "x2"
+        L = [(min(e[a_], e[b_]), max(e[a_], e[b_]), 0.5 * (e[c_] + e[d_]), e) for e in rules
+             if e["type"] == "line" and abs(e[c_] - e[d_]) < 2.5 and abs(e[a_] - e[b_]) > 120 * u and not e.get("dash")]
+        used = set()
+        for i, (p0, p1, c0, e0) in enumerate(L):
+            if i in used or _luma(e0["bgr"]) < 150:      # 옅은 눈금선에서 시작한다
+                continue
+            q = [j for j, (a, b, c, e) in enumerate(L) if min(b, p1) - max(a, p0) > 0.9 * max(b - a, p1 - p0)]
+            used |= {j for j in q}
+            cs = sorted(L[j][2] for j in q)
+            if len(cs) < 3:
+                continue
+            gaps = np.diff(cs)
+            d = float(gaps.min())
+            if d < 25 * u:
+                continue
+            k = np.round(gaps / d)
+            if k.max() > 4 or (np.abs(gaps / d - k) > 0.07 * k).any() or k.max() < 2:
+                continue
+            x0, x1 = int(p0), int(p1)
+            tpl = min((L[j] for j in q if _luma(L[j][3]["bgr"]) >= 150), key=lambda t: _luma(t[3]["bgr"]))[3]
+            for c, m in zip(cs, k):
+                for z in range(1, int(m)):
+                    y = c + z * (gaps[cs.index(c)] / m)
+                    r_ = int(6 * u) + 2
+                    y0 = int(y) - r_
+                    if y0 < 4 or y0 + 2 * r_ + 1 >= g.shape[0] - 4:
+                        continue
+                    B = g[y0:y0 + 2 * r_ + 1, x0:x1]
+                    st = max(12, int(16 * u))
+                    at, see, tot = [], 0, 0
+                    for s0 in range(0, B.shape[1] - st, st):
+                        t = B[:, s0:s0 + st].mean(1)
+                        bg = float(np.percentile(t, 80))
+                        if bg < 225:                     # 막대가 덮은 자리
+                            continue
+                        tot += 1
+                        w = int(t.argmin())
+                        if bg - t[w] > 7 and np.median(np.abs(t - bg)) < 4:
+                            see += 1
+                            at.append((s0 + st / 2, w))
+                    if tot < 6 or see < 0.7 * tot:
+                        continue
+                    A = np.array(at, np.float32)
+                    f = np.polyfit(A[:, 0], A[:, 1], 1)
+                    if np.median(np.abs(np.polyval(f, A[:, 0]) - A[:, 1])) > 1.3 or abs(f[0]) > 0.02:
+                        continue
+                    yy = y0 + float(np.median(A[:, 1])) + 0.5
+                    e = dict(tpl)
+                    e[a_], e[b_], e[c_], e[d_] = p0, p1, yy, yy
+                    rules.append(e)
+                    h = 0.5 * float(tpl.get("sw", 2)) + 2.5
+                    for x in range(x0, x1):
+                        t = y0 + float(np.polyval(f, x - x0)) + 0.5
+                        col = slice(max(0, int(t - h)), int(t + h) + 1)
+                        if g[col, x].min() > 175:        # 막대·글자가 지나는 곳은 그대로 둔다
+                            wk[col, x] = 255
+                    n += 1
+    return n
+
+
+def _luma(c):
+    return 0.114 * float(c[0]) + 0.587 * float(c[1]) + 0.299 * float(c[2])
+
+
 def find_tables(rules, u):
     """표 찾기(1035, 사용자: "표는 진짜 표로 인식해서 안에 글상자를"): 선 찾기에서 나온 곧은 가로·세로 선(테두리 상자의 네 변 포함)이
     서로 이어져 격자(가로 경계 3개 이상 × 세로 경계 3개 이상)를 이루는 곳.
@@ -6343,7 +6467,7 @@ def find_tables(rules, u):
             else:
                 hs += [(x, x + w, y, k), (x, x + w, y + h, k)]
                 vs += [(y, y + h, x, k), (y, y + h, x + w, k)]
-    if len(hs) < 3 or len(vs) < 3:
+    if len(hs) < 2 or len(vs) < 3:
         return []
     n = len(hs) + len(vs)
     par = list(range(n))
@@ -6374,7 +6498,7 @@ def find_tables(rules, u):
         H_ = [hs[i] for i in idx if i < len(hs)]
         V_ = [vs[i - len(hs)] for i in idx if i >= len(hs)]
         ys, xs = clus([h[2] for h in H_]), clus([v[2] for v in V_])
-        if len(ys) < 3 or len(xs) < 3:
+        if len(ys) < 3 and not (len(ys) == 2 and 5 <= len(xs) <= 13) or len(xs) < 3:      # 한 줄짜리 표는 칸이 넷은 되어야 한다
             continue
         W_, Ht = xs[-1] - xs[0], ys[-1] - ys[0]
         if W_ < 20 * u or Ht < 10 * u:
@@ -7102,6 +7226,30 @@ def _circle_split(M, u):
     if best is None or best[0] < 0.8:
         return None
     _, cx, cy, r = best
+    # 테두리의 굵기는 테두리에서 잰다: 반쪽을 칠한 달은 칠한 쪽이 '두께'에 섞여 굵은 고리가 됐다(1060)
+    rs_ = np.arange(-0.6 * r, 6 * u + 3, 0.5)
+    X_ = np.clip(np.round(cx + (r + rs_[:, None]) * np.cos(ang)).astype(int), 0, w - 1)
+    Y_ = np.clip(np.round(cy + (r + rs_[:, None]) * np.sin(ang)).astype(int), 0, h - 1)
+    on_ = M[Y_, X_] > 0
+    z_ = int(np.argmin(np.abs(rs_)))
+    run_ = []
+    for k_ in range(on_.shape[1]):
+        c_ = on_[:, k_]
+        j_ = next((z_ + s_ * d_ for d_ in range(5) for s_ in (1, -1) if c_[z_ + s_ * d_]), None)
+        if j_ is None:
+            continue
+        a_ = b_ = j_
+        while a_ > 0 and c_[a_ - 1]:
+            a_ -= 1
+        while b_ + 1 < len(c_) and c_[b_ + 1]:
+            b_ += 1
+        run_.append(((b_ - a_ + 1) * 0.5, 0.5 * (rs_[a_] + rs_[b_])))
+    if len(run_) > 40:
+        run_ = np.array(run_)
+        thin_ = run_[run_[:, 0] <= np.percentile(run_[:, 0], 40)]
+        if float(np.median(thin_[:, 0])) < t:
+            t = float(np.median(thin_[:, 0]))
+            r += float(np.clip(np.median(thin_[:, 1]), -2, 2))
     # 속이 찬 덩어리(색칠한 지구 등)는 테두리 원이 아니다: 두께가 반지름에 가깝거나 안쪽이 대부분 칠해져 있으면
     # 굵은 고리로 맞추지 않는다(교과서 '여름' 지구가 가운데 흰 구멍 난 굵은 고리가 됐다)
     if t > 0.6 * r:
@@ -7119,6 +7267,11 @@ def _circle_split(M, u):
     explained = int((M & cm).sum())
     if explained < 0.25 * M.sum() or rest.sum() < 0.05 * M.sum():
         return None   # 원뿐이거나(이미 위에서 맞췄어야 함) 원이 거의 없는 덩어리
+    # 칠한 반쪽은 테두리에 닿아 있다: 떼어 내며 깎인 가장자리를 원 안에서 되돌린다(1060, 반달과 테두리 사이에 흰 틈)
+    fat = cv2.dilate(cv2.erode(rest, np.ones((5, 5), np.uint8)), np.ones((5, 5), np.uint8)) & rest
+    if fat.any():
+        yy, xx = np.ogrid[:h, :w]
+        rest |= cv2.dilate(fat, np.ones((9, 9), np.uint8)) & M & ((xx - cx) ** 2 + (yy - cy) ** 2 <= (r + 0.2 * t) ** 2).astype(np.uint8)
     out = [circ]
     n, lab, st, _ = cv2.connectedComponentsWithStats(rest, 8)
     for i in range(1, n):
@@ -7650,6 +7803,14 @@ def place_formulas(flat, labels, u, stats):
                 continue
         except Exception:
             pass
+        if kind != "script" and LINE_READER is not None:       # '시간(s)'를 수식 λ|ZI(s)로 읽던 것(1060)
+            try:
+                v_ = LINE_READER.read(np.clip((np.percentile(g_, 90) - 6 - g_.astype(np.float32)) / max(20.0, float(np.percentile(g_, 90) - 6 - np.percentile(g_, 1))), 0, 1))
+                if sum(_is_hangul(c_[0]) and p_ >= 0.9 for c_, p_ in zip(v_["chars"], v_["probs"])) >= 2:
+                    stats.setdefault("math", []).append(dict(latex="(한글2)", det=round(sc, 3), box=[X0, Y0, X1, Y1], accepted=False))
+                    continue
+            except Exception:
+                pass
         try:
             mb.box = (x1, y1, x2, y2)  # (검사용 엔진이 어느 상자인지 알 수 있게)
             crop = flat[Y0:Y1, X0:X1].copy()               # 옆 글자가 같이 들어가면 엉뚱하게 읽는다(K_a → ∂/∂θ K_a, 1053) → 이 수식 것만 남긴다
@@ -7732,6 +7893,11 @@ def place_formulas(flat, labels, u, stats):
             ok = ok and hw < 0.5
         stats.setdefault("math", []).append(dict(latex=tex, score=round(score, 3), fine=round(fine, 3), hand=round(hw, 2), det=round(sc, 3),
                                                  box=[X0, Y0, X1, Y1], accepted=ok))
+        if ok:                                             # 23.5°처럼 숫자와 °뿐이면 글자로 둔다(표 칸에 수식과 글자가 겹쳐 굵어 보였다, 1060)
+            deg = re.fullmatch(r"([+\-]?)(\d+(?:\.\d+)?)\^\\circ", re.sub(r"\\math\w+|[{}\s]", "", tex))
+            if deg:
+                stats.setdefault("degrees", []).append([int(X0 + ix0), int(Y0 + iy0), int(X0 + ix1), int(Y0 + iy1), deg[1] + deg[2] + "°"])
+                ok = stats["math"][-1]["accepted"] = False
         if not ok:
             continue
         got_scr += kind == "script"
@@ -7786,7 +7952,13 @@ def true_ink(els, flat, u, black):
         x0, y0, x1, y1 = [int(v) for v in el_bbox(el, W, H)]
         if x1 - x0 < 1 or y1 - y0 < 1 or max(x1 - x0, y1 - y0) > 90 * u:
             continue
-        p = flat[y0:y1, x0:x1].reshape(-1, 3)
+        # 도형이 실제로 덮은 자리만 잰다: 네모 전체로 재면 옆의 검은 테두리가 잡혀 연노란 달의 밝은 면이 검게 칠해졌다(1060)
+        m = (shape_mask(el, (y1 - y0, x1 - x0), x0, y0) > 128).astype(np.uint8)
+        core_ = cv2.erode(m, np.ones((3, 3), np.uint8))
+        core_ = cv2.erode(core_, np.ones((3, 3), np.uint8)) if core_.sum() > 60 else core_
+        p = flat[y0:y1, x0:x1][(core_ if core_.sum() >= 8 else m) > 0]
+        if len(p) < 3:
+            continue
         g = p.astype(np.int32).sum(1)
         core = np.median(p[g <= np.percentile(g, 10)], axis=0).astype(np.uint8)
         k = to_lab(core[None, None])[0, 0]
@@ -9305,7 +9477,7 @@ def end_marks(fits, gray, cmap, stats):
     n_ = 0
     for f in fits:
         r = f.result
-        if r is None or f.conf < 45 or len(f.text.replace(" ", "")) < 5 or f.H < 12 or getattr(f, "run_bgr", None) is not None:
+        if r is None or f.conf < 45 or len(f.text.replace(" ", "")) < 3 or f.H < 12 or getattr(f, "run_bgr", None) is not None:
             continue
         H = f.H
         x0, y0 = int(f.x0), int(f.y0)
@@ -9348,7 +9520,7 @@ def end_marks(fits, gray, cmap, stats):
             tk = toks[i]
             if abs(ends[i] - x) > 0.9 * H or len(tk) < 2 or not _is_hangul(tk[-1]):
                 continue
-            mark = "." if tk[-1] in "다요까죠" else "," if tall >= 1.3 and tk[-1] in "고데며면서만로에은는" else None
+            mark = "." if tk[-1] in "다요까죠자오라" else "," if tall >= 1.3 and tk[-1] in "고데며면서만로에은는" else None
             if mark is None:
                 continue
             old = f.text
@@ -9487,6 +9659,15 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    (QR 찾기 실패: {type(e).__name__}: {e})")
     stats["qr"] = len(qrs)
     rules, work = extract_rules(flat, u)
+    try:
+        n_ = strip_cells(flat, rules, work, u)
+        if n_:
+            log(f"    한 줄 표의 짧은 세로선 {n_}개")
+        n_ = missing_grid(flat, rules, work, u)
+        if n_:
+            log(f"    간격이 일정한 눈금선 사이에서 빠진 선 {n_}개를 채움")
+    except Exception as e:
+        log(f"    ! 한 줄 표 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     for e_, q_, x_, y_ in rounds:   # 모서리가 둥근 상자
         r_ = next((r for r in rules if r["type"] == "rect" and r.get("stroke") is not None and max(abs(r["x"] - e_["x"]), abs(r["y"] - e_["y"]),
                   abs(r["w"] - e_["w"]), abs(r["h"] - e_["h"])) < 8 * u + 3), None)
@@ -9518,6 +9699,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
 
     # 2) 색 면 분할
     t = time.time()
+    try:                                                   # 프린터의 망점·얼룩은 칠을 고르게 한 뒤 나눈다(1060)
+        import descreen
+        work, n_ = descreen.flat(work, u)
+        stats["descreen"] = n_
+        if n_:
+            log(f"    인쇄 얼룩을 고르게 한 칠 {n_}곳")
+    except Exception as e:
+        log(f"    ! 칠 고르기 실패({type(e).__name__}: {str(e)[:80]})")
     labels, palette, pal_bgr, pal_thick, photos, photo_mask, lab = segment(work, u)
     paper_ink = 0
     stats["reclaimed"] = reclaim_faint(labels, palette, work)
@@ -9763,6 +9952,56 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                       ensure_ascii=False, default=float)
     T["ocr"] = time.time() - t
 
+    # 3-1) 한글 줄은 PP-OCR을 으뜸으로(1060 — ranked.py)
+    if LINE_READER is not None:
+        try:
+            import korean_lm
+            import ranked
+            t1, L_, n_ch, n_rk = time.time(), korean_lm.lexicon(), 0, 0
+            order_ = sorted(range(len(pre)), key=lambda i: -(pre[i]["box"][2] - pre[i]["box"][0]))
+            hs_ = sorted(p_["box"][3] - p_["box"][1] for p_, ws in zip(pre, words) if ws)
+            for i in order_:
+                p_, ws = pre[i], words[i]
+                h_, w_ = p_["box"][3] - p_["box"][1], p_["box"][2] - p_["box"][0]
+                if time.time() - t1 > SECOND_BUDGET or h_ < 9 or w_ < 8 or not ws and (len(p_["ids"]) < 2 or hs_ and h_ > (6 if len(p_["ids"]) <= 40 else 2.5) * hs_[len(hs_) // 2]):
+                    continue
+                g_, X0 = ranked.gray_line(gray_full, p_["box"]) if p_["bg"] == 0 else (None, 0)
+                v = LINE_READER.read(p_["ocr_img"] if g_ is None else g_)
+                if v["conf"] < 80 or len("".join(v["words"])) < 2:      # 별자리 선이 딸려 온 이름표: 글자만 한 조각만 남겨 다시
+                    best_ = None
+                    for z_ in ranked.trims(p_, comps, cmap, u)[:4]:
+                        v2 = LINE_READER.read(z_["ocr_img"])
+                        t2 = "".join(v2["words"])
+                        if v2["conf"] >= 90 and len(t2) >= 2 and all(c_.isalnum() or c_ in "().-°" for c_ in t2) and (best_ is None or v2["conf"] > best_[1]["conf"]):
+                            best_ = (z_, v2)
+                    if best_:
+                        log("    선을 떼고 읽음: " + "".join(best_[1]["words"]))
+                        p_ = pre[i] = best_[0]
+                        v, ws, g_ = best_[1], [], None
+                        words[i] = ws
+                off_ = 0.0 if g_ is None else float(p_["box"][0] - X0)
+                v["chars"] = [(c, a - off_, b - off_) for c, a, b in v["chars"]]
+                dev = "".join(w["text"] for w in ws)
+                p_["agree"] = bool(dev) and v["conf"] >= 80 and dev.replace(" ", "") == "".join(v["words"])
+                ranked.jamo_marks(v)
+                for a, b in ranked.by_rank(v, L_):
+                    n_rk += 1
+                    log(f"    순위로 고침: {a} → {b}")
+                p_["second"] = v
+                if not ws and (v["conf"] < 75 or not any(c.isalnum() for c in "".join(v["words"]))):
+                    continue
+                bx_ = p_["box"]
+                hint_ = [(h_[0] - bx_[0], h_[2] - bx_[0], h_[4]) for h_ in stats.get("degrees", ()) if bx_[0] - 3 < (h_[0] + h_[2]) / 2 < bx_[2] + 3 and bx_[1] < (h_[1] + h_[3]) / 2 < bx_[3]]
+                new_, p_["cand"] = ranked.join(ws, v, p_["soft"], hint_)
+                if "".join(w["text"] for w in new_) != dev:
+                    n_ch += 1
+                    log(f"    읽기 바꿈({v['conf']:.0f}): " + " ".join(w["text"] for w in ws) + " → " + " ".join(w["text"] for w in new_))
+                words[i] = new_
+            stats["reader_changed"], stats["rank_fixed"], stats["reader_sec"] = n_ch, n_rk, round(time.time() - t1, 2)
+            log(f"    으뜸 읽기: {n_ch}줄 바뀜, 순위로 고친 낱말 {n_rk}개 ({time.time() - t1:.1f}s)")
+        except Exception as e:
+            log(f"    ! 으뜸 읽기 실패({type(e).__name__}: {str(e)[:80]})")
+
     # 4) 줄 단위 글꼴 매칭
     t = time.time()
     faces = faces or load_fonts((font_dirs or []) + default_font_dirs())
@@ -9813,8 +10052,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         f = LineFit(" ".join(w["text"] for w in ws), [w["text"] for w in ws], p_["soft"], p_["box"][0], p_["box"][1])
         # OCR이 읽은 낱말의 가로 자리(줄 그림 좌표): 글꼴이 달라 자리가 밀린 줄에서 '이미 읽은 잉크'를 가려낸다
         f.spans = [(float(w["x"]), float(w["x"]) + float(w["w"])) for w in ws if "x" in w and "w" in w]
+        f.ws0 = [(w["text"], float(w["x"]), float(w["x"]) + float(w["w"])) for w in ws if "x" in w and "w" in w]
         f.ids, f.bg, f.ink_label, f.conf, f.mask, f.result = p_["ids"], p_["bg"], p_["ink_label"], conf, p_["mask"], None
-        f.ocr_img = p_["ocr_img"]
+        f.ocr_img, f.read1, f.agree, f.cand = p_["ocr_img"], p_.get("second"), p_.get("agree", False), p_.get("cand")
         f.amp_free = bool(not pal_thick[f.ink_label - 1] and pal_bgr[f.ink_label - 1].any())
         fits_all.append(f)
     fits = [f for f in fits_all if f.text]
@@ -9834,7 +10074,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     KO_LOCL = True
     pre_read = _PreRead(fits_all) if LINE_READER is not None else None
     try:
-        match_fonts(fits, faces, stats, estimate_blur(lab, labels, palette))
+        blur_ = estimate_blur(lab, labels, palette)
+        stats["blur"] = round(float(blur_), 2)
+        match_fonts(fits, faces, stats, blur_)
     except BaseException:
         if pre_read is not None:
             pre_read.close()
@@ -9858,6 +10100,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     progress(0.82, "문맥 검사")
     hs_ = sorted(f.H for f in fits)
     context_fix(fits, stats, bool(hs_ and hs_[len(hs_) // 2] < 28))
+    if LINE_READER is not None:
+        try:
+            import ranked
+            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits)
+            if a_ or b_:
+                log(f"    또렷이 읽은 글자 {a_}개 되돌림, 기호 {b_}개를 그려 보고 바꿈")
+        except Exception as e:
+            log(f"    ! 되돌리기 실패({type(e).__name__}: {str(e)[:80]})")
     T["reread"] = time.time() - t
     if stats.get("reread_lines"):
         log(f"    다시 읽기: 미심쩍은 {stats['reread_lines']}줄을 다른 설정으로 재인식 → {stats['reread_changed']}줄 교체 ({T['reread']:.1f}s)")
@@ -9909,6 +10159,46 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 near_.append(g_.result is None or g_.result["score"] < 0.62)
         return sum(near_) >= 2 and sum(near_) >= 0.6 * len(near_)
     word_place(fits, doc_faces, stats)
+
+    def agreed(f):
+        """두 읽기 엔진이 처음부터 똑같이 읽은 줄(1060). 짧은 글·사전에 없는 말도 이러면 믿는다"""
+        v = getattr(f, "read1", None)
+        t = f.text.replace(" ", "")
+        if getattr(f, "agree", False) and v and t == "".join(v["words"]).replace(" ", ""):
+            return True
+        # 읽기 모델이 글자마다 또렷이 읽은 줄(원본과 맞대 보니 확신 .9 위의 글자는 100자에 하나도 안 틀렸다)
+        c = getattr(f, "cand", None)
+        return bool(c and t == "".join(z[0] for z in c) and min(z[1] for z in c) >= 0.9 and (len(t) >= 4 or np.mean([z[1] for z in c]) >= 0.97))
+
+    def enough(f):
+        """글꼴을 그려 본 겹침이 활자로 바꿔도 될 만큼인가"""
+        r = f.result
+        if r is None:
+            return False
+        n_ch = len(f.text.replace(" ", ""))
+        cell = bool(cells_pre) and in_cell(f)
+        # 글자 수가 적을수록 우연히 맞기 쉽다(주황 삼각형이 굵은 'A'와 꽤 닮았다) → 기준을 높인다
+        if r["score"] >= (min_text_score if n_ch >= 4 or cell else 0.88 if n_ch == 3 else 0.93) or f.wordy:
+            return True
+        # 보기 고르기 선지(① ㄱ, ③ ㄱ, ㄴ): 짧고 ① 모양이 글꼴마다 달라 겹침이 낮지만, 같은 꼴의 줄이 셋 이상 모인 것이라 믿는다
+        if getattr(f, "option_line", False) and r["score"] >= 0.62 or getattr(f, "salvaged", False):
+            return True
+        if agreed(f) and r["score"] >= (0.62 if n_ch >= 4 else 0.74 if n_ch >= 2 else 0.84):
+            return True
+        # 긴 줄을 글자마다 또렷이 읽었으면, 획이 가늘고 끊겨 겹침이 낮아도 읽기를 믿는다(1060: 책의 옅은 그림 설명이 끊어진 윤곽으로 남았다)
+        c = getattr(f, "cand", None)
+        if not c or n_ch < 10 or r["score"] < 0.4 or f.text.replace(" ", "") != "".join(z[0] for z in c):
+            return False
+        p_ = np.array([z[1] for z in c])
+        return bool(p_.mean() >= 0.96 and (p_ >= 0.8).mean() >= 0.93
+                    and hand_share(flat, (f.x0, f.y0, f.x0 + f.W, f.y0 + f.H), f.mask) < 0.3)
+    try:
+        import salvage
+        fits_all[:] = salvage.lines(fits_all, comps, doc_faces, enough,
+                                    lambda f: hand_share(flat, (f.x0, f.y0, f.x0 + f.W, f.y0 + f.H), f.mask), stats)
+        fits = [f for f in fits_all if f.text and f.result]
+    except Exception as e:
+        log(f"    ! 낱말 살리기 실패({type(e).__name__}: {str(e)[:80]})")
     for f in [f for f in fits if f.wordy and f.result["score"] < 0.76 and among_unread(f)]:
         f.result, f.wordy = f._whole, False
     try:
@@ -9921,10 +10211,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         r = f.result
         n_ch = len(f.text.replace(" ", ""))
         cell = bool(cells_pre) and in_cell(f)
-        # 글자 수가 적을수록 우연히 맞기 쉽다(주황 삼각형이 굵은 'A'와 꽤 닮았다) → 기준을 높인다
-        ok = r is not None and r["score"] >= (min_text_score if n_ch >= 4 or cell else 0.88 if n_ch == 3 else 0.93)
-        # 보기 고르기 선지(① ㄱ, ③ ㄱ, ㄴ): 짧고 ① 모양이 글꼴마다 달라 겹침이 낮지만, 같은 꼴의 줄이 셋 이상 모인 것이라 믿는다
-        ok = ok or r is not None and (getattr(f, "option_line", False) and r["score"] >= 0.62 or f.wordy)
+        ok = enough(f)
         fallback = False
         # 1035(사용자: "글을 인식했는데도 변환 안 한다, 바로 변환해"): OCR 확신 60 → 45, 아래 겹침 기준 0.55 → 0.5로 낮춰
         # 읽은 줄은 되도록 글자로 바꾼다(문맥 검사가 더 많은 오독을 잡게 됐다). 표 칸 안은 한 글자도
@@ -10644,6 +10931,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     n_ = true_ink(shapes + illus + unread, flat, u, bool(stats.get("text_black_snapped")))
     if n_:
         log(f"    색이 잘못 든 검은 조각 {n_}개를 제 색으로")
+    try:
+        import linetone
+        n_ = linetone.fix([shapes, illus, rules], texts, flat, stats.get("blur", 1.0), u, sys.modules[__name__])
+        if n_:
+            log(f"    옅게 인쇄된 선 {n_}개의 진하기를 스캔대로")
+    except Exception as e:
+        log(f"    ! 선 진하기 재기 실패({type(e).__name__}: {str(e)[:80]})")
     # 6) 출력 + 검증
     grid = [dict(type="group", id="rules", items=rules)] if rules else []
     layers = [("images", "이미지 조각(벡터화 안 함)", images), ("rules", "옅은 선·모눈", grid), ("shapes", "도형", shapes),
