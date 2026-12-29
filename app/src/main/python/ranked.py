@@ -960,6 +960,37 @@ def lost_marks(texts, unread, W, H):
     return n
 
 
+def corners(shapes, flat, u):
+    """둥글다고 본 테두리의 모서리를 스캔에서 다시 본다: 각진 꼭짓점 자리에 잉크가 차 있으면 각진 상자다(시험지 머리 상자가 둥글게 나왔다)"""
+    import cv2
+    g = cv2.GaussianBlur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (0, 0), 0.6 * u).astype(np.float32)
+    n = 0
+    for e in shapes:
+        r = e.get("rx", 0) if e["type"] == "rect" and e.get("stroke") else 0
+        if r <= 1 or min(e["w"], e["h"]) < 30 * u or r > 0.3 * min(e["w"], e["h"]):
+            continue
+        sw, sq = max(1.0, e.get("sw") or 1.0), []
+        for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            cx, cy = e["x"] + (e["w"] if sx < 0 else 0), e["y"] + (e["h"] if sy < 0 else 0)
+            t = np.arange(0, max(2.0, 0.4 * r), 0.5)      # 꼭짓점에서 두 변을 따라: 둥글면 여기가 비어 있다
+            best = {}
+            for kind, X, Y in (("sq", np.r_[t, 0 * t], np.r_[0 * t, t]), ("rd", r - r * np.cos(np.linspace(0.2, 1.37, 24)), r - r * np.sin(np.linspace(0.2, 1.37, 24)))):
+                best[kind] = 255.0
+                for dx in np.arange(-3, 3.1, 1) * u:
+                    for dy in np.arange(-3, 3.1, 1) * u:
+                        a, b = cx + sx * (X + dx), cy + sy * (Y + dy)
+                        if a.min() < 0 or b.min() < 0 or a.max() > g.shape[1] - 1 or b.max() > g.shape[0] - 1:
+                            continue
+                        v = cv2.remap(g, a.astype(np.float32)[None], b.astype(np.float32)[None], cv2.INTER_LINEAR)
+                        best[kind] = min(best[kind], float(v.mean()))
+            if min(best.values()) < 215:
+                sq.append(best["sq"] < best["rd"] - 4)
+        if len(sq) >= 2 and sum(sq) > 0.5 * len(sq):
+            e["rx"] = 0.0
+            n += 1
+    return n
+
+
 def ghosts(texts, pools, W, H):
     """글자로 되살린 자리에 그 글자의 획이 그림으로도 남아 두 번 찍힌 것('햇별'의 별, '한겨울'의 울)을 뺀다"""
     import edit
@@ -968,7 +999,7 @@ def ghosts(texts, pools, W, H):
     for pool in pools:
         for g in list(pool):
             it = g["items"] if g["type"] == "group" else [g]
-            if not it or len(it) > 4 or any(q["type"] != "path" or not _tone(q)[0] or int(np.asarray(q["bgr"]).max()) > 110 for q in it):
+            if not it or len(it) > 4 or any(q["type"] not in ("path", "line") or not _tone(q)[0] or int(np.asarray(q["bgr"]).max()) > 165 for q in it):
                 continue
             b = edit.bbox(g, W, H)
             w, h, cx, cy = b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2

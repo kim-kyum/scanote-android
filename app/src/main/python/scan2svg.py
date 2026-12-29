@@ -11207,6 +11207,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 선 진하기 재기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
+        n_ = ranked.corners(shapes, flat, u)
+        if n_:
+            log(f"    모서리가 각진 상자 {n_}개를 바로잡음")
+    except Exception as e:
+        log(f"    ! 모서리 다시 보기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
         n_ = ranked.ghosts(texts, (illus, unread, shapes), W, H)
         if n_:
             log(f"    글자 자리에 겹쳐 남은 획 {n_}개를 뺌")
