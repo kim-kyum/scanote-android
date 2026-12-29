@@ -1178,6 +1178,41 @@ def kin(texts, shapes, u):
                 e.update(face=dom, size=r["size"], x=r["x"], y=r["y"], wsp=r["wsp"], score=r["score"])
                 e["fit"].result = r
                 a += 1
+    for e in texts:                                       # 따로 선 ① 바로 아래의 이어지는 줄에 ①이 한 번 더 붙은 것('① 칸 수를 센다')
+        m = re.match(r"([①-⑳])\s*(?=[가-힣A-Za-z])", e["text"])
+        f = e.get("fit")
+        if not m or f is None or f.result is None or f.text != e["text"] or e.get("wrap"):
+            continue
+        if any(q["text"].strip() == m.group(1) and 0.5 * e["size"] < e["y"] - q["y"] < 3 * e["size"] and 0 < e["x"] - q["x"] < 4 * e["size"] for q in texts):
+            old, r0 = list(f.words), f.result
+            f.set_words(e["text"][m.end():].split(" "))
+            r = f.fine(e["face"])
+            if r is not None and r["score"] > e["score"] - 0.02:
+                _put(e, f, r)
+                e["text"] = f.text
+                a += 1
+            else:
+                f.set_words(old)
+                f.result = r0
+    deg = [(e, re.fullmatch(r"([+\-−]?) ?(\d{1,3}(?:\.\d+)?)([°*˚º]?)", e["text"].strip())) for e in texts]
+    deg = [(e, m) for e, m in deg if m and not e.get("wrap")]
+    for e, m in deg:                                      # 한 줄로 선 눈금 '+50° +400 +30°', 한 열의 '+38.8* +45.3°': 도 기호가 0이나 *로 읽혔다
+        col = [q for q, k in deg if q is not e and abs(q["size"] / e["size"] - 1) < 0.15 and (abs(q["x"] - e["x"]) < 0.4 * e["size"] or abs(edit._right(q) - edit._right(e)) < 0.4 * e["size"])]
+        yes = [q for q in col if q["text"].strip().endswith("°")]
+        t = None
+        if m.group(3) and m.group(3) != "°" and yes:
+            t = m.group(1) + m.group(2) + "°"
+        elif not m.group(3) and m.group(1) and m.group(2).endswith("0") and "." not in m.group(2) and len(yes) >= 3 and len(yes) >= 0.7 * len(col) \
+                and len(m.group(2)) == max(len(re.sub(r"\D", "", q["text"])) for q in yes) + 1:
+            t = m.group(1) + m.group(2)[:-1] + "°"
+        elif m.group(3) == "°" and m.group(1) and " " in e["text"].strip() and any(" " not in q["text"].strip() for q in yes):
+            t = m.group(1) + m.group(2) + "°"
+        if t and e["face"].supports("°"):
+            r0 = edit._right(e)
+            e["text"], e["wsp"] = t, 0.0
+            if abs(q_ := r0 - edit._right(e)) < 0.4 * e["size"]:      # 오른쪽 끝은 그대로
+                e["x"] += q_
+            b += 1
     good = [m.group(1) for e in texts for m in re.finditer(r"\d( ?)°C", e["text"])]
     if len(good) >= 3:
         gap = " " if sum(q == " " for q in good) * 2 >= len(good) else ""
