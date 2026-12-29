@@ -1042,7 +1042,7 @@ def _flow(c):
     L = _line_groups(c["els"])
     if any(e["type"] in ("math", "unread") for e in c["more"]):
         return True
-    if not L or any(e.get("pid", "").startswith("c") for q in L for e in q):
+    if not L or any((e.get("pid") or "").startswith("c") for q in L for e in q):
         return False
     if len(L) > 4 or len(L) > 1 and sum(bool(_BULLET.match(_word(q)["text"] + " ")) for q in L) > 1:
         return True

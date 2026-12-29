@@ -623,6 +623,27 @@ def exam(fits):
     return n
 
 
+def sequence(fits):
+    """①②③④⑤는 차례대로 온다: 위에 ②, 아래에 ④가 나란한데 그 사이 줄이 '3°똑바로'로 시작하면 그 줄은 ③이다. 그려 보고 바꾼다"""
+    ok = sorted((f for f in fits if getattr(f, "result", None)), key=lambda f: f.y0)
+    mark = lambda f: CIRC.index(f.text.strip()[0]) + 1 if f.text.strip()[:1] in CIRC[:5] and f.text.strip() else 0
+    n = 0
+    for f in ok:
+        t = f.text.strip()
+        m = re.match(r"([^\s가-힣①-⑳]{1,3}?)\s?(?=[가-힣A-Z(\-−])", t)
+        if not m or len(t) < m.end() + 2 or re.match(r"[(\[<\-−]", t):
+            continue
+        near = [g for g in ok if g is not f and mark(g) and abs(g.x0 - f.x0) < 0.7 * max(g.H, f.H) and abs(g.y0 - f.y0) < 6 * f.H]
+        up, dn = [g for g in near if g.y0 < f.y0], [g for g in near if g.y0 > f.y0]
+        a, b = mark(up[-1]) if up else 0, mark(dn[0]) if dn else 0
+        k = a + 1 if a and (b == a + 2 or a == 4 and not b) else 1 if b == 2 and not a else 0
+        if not k:
+            continue
+        r = f.result
+        n += _try(f, [(CIRC[k - 1] + q + t[m.end():].strip(), r["face"], r["s"], d) for q in (" ", "") for d in {r["d"], 0.0}], r, 0.2, free=True)
+    return n
+
+
 _SHORT = set("""a i an am as at be by do go he if in is it me my no of oh ok on or so to up us we act add age ago air all and any are arm art ask
 bad bag bar bat bed bee big bit box boy bus but buy can car cat cry cup cut day did die dog dry due ear eat egg end eye far few fit fix fly for fox
 fun gas get god got gun guy had has hat her hey him his hit hot how ice ill its job key kid law lay led leg let lie lot low man map may men met mix

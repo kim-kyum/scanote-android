@@ -10282,7 +10282,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if LINE_READER is not None:
         try:
             import ranked
-            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits) + ranked.circled(fits) + ranked.heads(fits, nums) + ranked.gaps(fits) + ranked.exam(fits) + ranked.choices(fits)
+            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits) + ranked.circled(fits) + ranked.heads(fits, nums) + ranked.sequence(fits) + ranked.gaps(fits) + ranked.exam(fits) + ranked.choices(fits)
             if a_ or b_:
                 log(f"    또렷이 읽은 글자 {a_}개 되돌림, 기호 {b_}개를 그려 보고 바꿈")
         except Exception as e:

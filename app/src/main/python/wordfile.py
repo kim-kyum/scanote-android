@@ -54,7 +54,7 @@ class _Docx:
         self.rels.append(f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="{name}"/>')
         return rid
 
-    def drawing(self, img, w, h, anchor=None, alt="그림"):
+    def drawing(self, img, w, h, anchor=None, alt="그림", low=0):
         """w, h: EMU. anchor가 없으면 글자처럼, 있으면 dict(x, y, hrel, vrel, wrap, front)"""
         self.n += 1
         rid = self.picture(img)
@@ -64,7 +64,7 @@ class _Docx:
                 f'<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/>'
                 f'<a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>')
         if anchor is None:
-            return f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/>{core}</wp:inline></w:drawing></w:r>'
+            return f'<w:r>{f"<w:rPr><w:position w:val={chr(34)}{-int(low)}{chr(34)}/></w:rPr>" if low >= 1 else ""}<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/>{core}</wp:inline></w:drawing></w:r>'
         wrap = {"square": '<wp:wrapSquare wrapText="bothSides"/>', "none": "<wp:wrapNone/>"}[anchor.get("wrap", "square")]
         return (f'<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="90000" distR="90000" simplePos="0" relativeHeight="{100 + self.n}" behindDoc="0" locked="0" '
                 f'layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{anchor["hrel"]}"><wp:posOffset>{int(anchor["x"])}</wp:posOffset></wp:positionH>'
@@ -108,6 +108,9 @@ class _Docx:
                        f'<Relationship Id="rId3" Type="{T}fontTable" Target="fontTable.xml"/>' + "".join(self.rels) + "</Relationships>")
             for n, xml in self.foot:
                 z.writestr("word/" + n, HEAD + f"<w:ftr {NS}>{xml}</w:ftr>")
+                ids = set(re.findall(r'r:embed="(rId\d+)"', xml))    # 꼬리말의 그림은 꼬리말의 관계 파일에 적는다
+                if ids:
+                    z.writestr(f"word/_rels/{n}.rels", HEAD + R + "".join(q for q in self.rels if re.search(r'Id="(rId\d+)"', q)[1] in ids) + "</Relationships>")
             for n, b in self.media:
                 z.writestr(zipfile.ZipInfo("word/media/" + n), b)
 
@@ -199,10 +202,16 @@ class _Page:
                 continue
             boxes.append(dict(kind="box", x0=b[0], y0=b[1], x1=b[2], y1=b[3], **look, kids=[]))
         # 그림(글이 딸린 것은 글까지 한 장)
-        figs = []
+        figs, taken = [], set()
         for e, b in charts:
             m = 0.6 * self.main
-            els = [q for _, q, bq in G if q["id"] not in self.used and 0.5 * (bq[0] + bq[2]) > b[0] - m and 0.5 * (bq[0] + bq[2]) < b[2] + m and b[1] - m < 0.5 * (bq[1] + bq[3]) < b[3] + m]
+            els = [q for lid2, q, bq in G if lid2 != "rules" and q["id"] not in self.used and 0.5 * (bq[0] + bq[2]) > b[0] - m and 0.5 * (bq[0] + bq[2]) < b[2] + m and b[1] - m < 0.5 * (bq[1] + bq[3]) < b[3] + m]
+            for lid2, g, _ in G:                                    # 가는 선 묶음(rules)은 쪽 전체에 걸친다: 이 그림 안의 선만
+                for q in g["items"] if lid2 == "rules" else []:
+                    bq = edit.bbox(q, W, H)
+                    if not q.get("deleted") and b[0] - m < bq[0] and bq[2] < b[2] + m and b[1] - m < bq[1] and bq[3] < b[3] + m:
+                        els.append(q)
+                        taken.add(id(q))
             for t in self.T:                                        # 모눈 안의 이름과 축의 눈금
                 x0, x1, ym = t["x"], edit._right(t), t["y"] - 0.35 * t["size"]
                 if t["id"] not in self.used and x1 > b[0] - 5 * self.main and x0 < b[2] + 5 * self.main and b[1] - 2 * self.main < ym < b[3] + 2 * self.main and (
@@ -211,7 +220,7 @@ class _Page:
             if els:
                 bb = [edit.bbox(q, W, H) for q in els]
                 figs.append([(min(q[0] for q in bb), min(q[1] for q in bb), max(q[2] for q in bb), max(q[3] for q in bb)), els])
-                self.used |= {q["id"] for q in els}
+                self.used |= {q["id"] for q in els if q.get("id")}
         for o in self.objs:
             m = [q for q in G if q[1]["id"] in o["members"] and q[1]["id"] not in self.used and q[1]["id"] not in held]
             if not m:
@@ -230,9 +239,11 @@ class _Page:
                 continue                                            # 수식이 이미 그린 분수선
             parts = [(q, tuple(float(v) for v in edit.bbox(q, W, H))) for q in e["items"] if not q.get("deleted")] if lid == "rules" or e["type"] == "group" and all(
                 q["type"] == "line" for q in e["items"]) and not e.get("xf") else [(e, b)]
-            if e["id"] in self.used or e["id"] in held:
+            if e["id"] in self.used or e["id"] in held or e["type"] == "math":
                 continue
             for q, bq in parts:
+                if id(q) in taken:
+                    continue
                 w, h = bq[2] - bq[0], bq[3] - bq[1]
                 if h < 0.4 * self.main and w > 1.2 * self.main:
                     rules.append(dict(kind="rule", x0=bq[0], y0=bq[1], x1=bq[2], y1=bq[3], sw=max(1.0, float(q.get("sw") or h)), bgr=q.get("bgr", (0, 0, 0)), dash=bool(q.get("dash")), el=q))
@@ -240,6 +251,12 @@ class _Page:
                     vr.append(bq + (q,))
                 elif max(w, h) >= 0.3 * self.main or lid == "unread":
                     small.append([bq, [q]])
+        for q in list(small):                                       # 잘게 끊겨 남은 점선
+            b, z = q[0], [edit.bbox(e, W, H) for g in q[1] if g["type"] == "group" for e in g["items"]]
+            if len(z) >= 10 and b[2] - b[0] > 6 * self.main and b[3] - b[1] < 0.7 * self.main and max(max(e[2] - e[0], e[3] - e[1]) for e in z) < 0.8 * self.main:
+                y = float(np.median([0.5 * (e[1] + e[3]) for e in z]))
+                rules.append(dict(kind="rule", x0=b[0], y0=y - 1, x1=b[2], y1=y + 1, sw=2.0, bgr=q[1][0]["items"][0].get("bgr", (0, 0, 0)), dash=True, el=q[1][0]))
+                small.remove(q)
         # 읽은 글자 위의 부스러기(다시 읽어 낸 글자의 옛 조각)는 버린다
         tb = [(e["x"], e["y"] - 0.85 * e["size"], edit._right(e), e["y"] + 0.25 * e["size"]) for e in self.T]
         def covered(b):
@@ -252,13 +269,32 @@ class _Page:
             return b[2] - b[0] < 0.35 * self.main and any(min(abs(cx - q[0]), abs(cx - q[2])) < 0.25 * self.main and q[1] - 6 < cy < q[3] + 6 for q in edges) or \
                 b[3] - b[1] < 0.35 * self.main and any(min(abs(cy - q[1]), abs(cy - q[3])) < 0.25 * self.main and q[0] - 6 < cx < q[2] + 6 for q in edges)
         small = [q for q in small if not onedge(q[0])]
+        size_of = {}                                                # 글상자마다 글자 수: 긴 글의 한 줄은 그림의 이름표가 아니다
+        owner = {edit._base(m): B["id"] for B in page.get("blocks") or [] for m in B["members"]}
+        for e in self.T:
+            k = owner.get(edit._base(e["id"]), e["id"])
+            size_of[k] = size_of.get(k, 0) + len(e["text"])
+        prose = {e["id"] for e in self.T if size_of[owner.get(edit._base(e["id"]), e["id"])] > 24}
         heads = [e for e in self.T if e["id"] not in self.used and re.match(r"\s*[①-⑳]", e["text"])]
-        def inrow(b):                                               # 보기 번호(①…⑤)와 나란한 분수·기호
+        def inrow(b):                                               # 보기 번호(①…⑤)와 나란한 분수·기호, 긴 글의 줄에 이어진 조각
+            if b[3] - b[1] < 1.6 * self.main and b[2] - b[0] < 9 * self.main and any(
+                    e["id"] in prose and e["id"] not in self.used and abs(0.5 * (b[1] + b[3]) - e["y"] + 0.35 * e["size"]) < 0.4 * self.main and
+                    -0.3 * self.main < max(e["x"] - b[2], b[0] - edit._right(e)) < 1.0 * self.main for e in self.T):
+                return True
             return b[3] - b[1] < 2.5 * self.main and b[2] - b[0] < 4 * self.main and any(
                 abs(0.5 * (b[1] + b[3]) - e["y"] + 0.35 * e["size"]) < 0.4 * self.main and abs(b[0] - e["x"]) < 0.45 * W and
                 not any(v[1] < e["y"] < v[3] and min(b[0], e["x"]) < v[0] < max(b[2], e["x"]) for v in vr) for e in heads)
-        rowp = [q for q in small if inrow(q[0])]
-        small = [q for q in small if not inrow(q[0])]
+        rowp = []
+        for b, els in sorted((q for q in small if inrow(q[0]) or any(abs(0.5 * (q[0][0] + q[0][2] - z[0][0] - z[0][2])) < 0.5 * self.main and
+                              q[0][1] < z[0][3] + 0.6 * self.main and z[0][1] < q[0][3] + 0.6 * self.main and q[0][2] - q[0][0] < 1.6 * self.main for z in small if inrow(z[0]))), key=lambda q: q[0][0]):
+            z = next((z for z in rowp if b[1] < z[0][3] + 0.6 * self.main and z[0][1] < b[3] + 0.6 * self.main and b[0] < z[0][2] + 0.25 * self.main and z[0][0] < b[2] + 0.25 * self.main and min(z[0][2] - z[0][0], b[2] - b[0]) < 1.6 * self.main), None)
+            if z is None:
+                rowp.append([b, list(els)])
+            else:
+                z[0] = (min(z[0][0], b[0]), min(z[0][1], b[1]), max(z[0][2], b[2]), max(z[0][3], b[3]))
+                z[1] += els
+        got = {id(e) for z in rowp for e in z[1]}
+        small = [q for q in small if not any(id(e) in got for e in q[1])]
         boxes += self._frames(rules, vr, small)
         # 그림에 닿은 선은 그림의 것, 가까운 조각 그림은 하나로
         figs += small
@@ -300,6 +336,15 @@ class _Page:
                         break
                 if more:
                     break
+        for q in list(boxes):
+            f = next((f for f in figs if f[0][0] < q["x0"] and q["x1"] < f[0][2] and f[0][1] < q["y0"] and q["y1"] < f[0][3] and
+                      (q["x1"] - q["x0"]) * (q["y1"] - q["y0"]) < 0.3 * (f[0][2] - f[0][0]) * (f[0][3] - f[0][1])), None)
+            if f is None:
+                continue
+            t = [e for e in self.T if e["id"] not in self.used and q["x0"] < e["x"] + 2 and edit._right(e) < q["x1"] + 3 and q["y0"] < e["y"] - 0.35 * e["size"] < q["y1"]]
+            f[1] += [z for z in (q["fill"], q["line"]) if z is not None and z.get("type")] + t
+            self.used |= {e["id"] for e in t}
+            boxes.remove(q)
         for q in list(boxes):                                       # 테두리를 두른 그림은 글상자가 아니라 그림이다
             mine = [f for f in figs if inbox(f[0]) is q]
             t = [e for e in self.T if e["id"] not in self.used and q["x0"] < e["x"] and edit._right(e) < q["x1"] + 3 and q["y0"] < e["y"] - 0.35 * e["size"] < q["y1"]]
@@ -316,6 +361,30 @@ class _Page:
             figs = [f for f in figs if all(f is not k for k in mine)] + [[(q["x0"], q["y0"], q["x1"], q["y1"]), [z for z in (q["fill"], q["line"]) if z is not None and z.get("type")] + [
                 e for f in mine for e in f[1]] + [z["el"] for z in r] + [z[4] for z in v] + t]]
             self.used |= {e["id"] for e in t}
+        for a in sorted(figs, key=lambda f: (f[0][2] - f[0][0]) * (f[0][3] - f[0][1])):      # 그림 안에 통째로 든 그림은 한 장
+            b = next((b for b in figs if b is not a and b[0][0] <= a[0][0] and a[0][2] <= b[0][2] and b[0][1] <= a[0][1] and a[0][3] <= b[0][3]), None)
+            if b is not None:
+                b[1] += a[1]
+                figs = [f for f in figs if f is not a]
+        # 글줄 사이에 낀 수식: 편집기가 줄에 묶지 못한 것도 문서에서는 글자처럼
+        loose = []
+        for _, e, b in G:
+            if e["type"] != "math" or e["id"] in held or e["id"] in self.used or b[3] - b[1] > 3.2 * self.main:
+                continue
+            ym = 0.5 * (b[1] + b[3])
+            by_ = [t for t in self.T if t["id"] not in self.used and abs(ym - t["y"] + 0.35 * t["size"]) < 0.45 * t["size"] and max(t["x"] - b[2], b[0] - edit._right(t)) < 1.1 * t["size"]
+                   and min(edit._right(t), b[2]) - max(t["x"], b[0]) < 0.4 * t["size"] and len(t["text"]) > 1]
+            if by_:
+                t = min(by_, key=lambda t: max(t["x"] - b[2], b[0] - edit._right(t)))
+                loose.append(dict(type="obj", id=t["id"], text=edit.OBJ, x=b[0], w=b[2] - b[0], y=t["y"], up=max(1.0, t["y"] - b[1]), down=max(0.0, b[3] - t["y"]), size=t["size"], face=t["face"],
+                                  bgr=t["bgr"], refs=[e], blk=None))
+                self.used.add(e["id"])
+        for f in figs:                                              # 그래프에 붙은 식(y = f(x))은 그림의 이름표
+            for _, e, b in G:
+                if e["type"] == "math" and e["id"] not in held and e["id"] not in self.used and near(f[0], b, 1.2 * self.main, 0.8 * self.main) and b[3] - b[1] < 2 * self.main and \
+                        min(f[0][2] - f[0][0], f[0][3] - f[0][1]) > 5 * self.main and b[2] - b[0] < 0.6 * (f[0][2] - f[0][0]):
+                    self.used.add(e["id"])
+                    join(f, b, [e])
         # 그림의 이름표(축의 눈금, 부분의 이름, 그림에 붙은 짧은 설명)
         lab = [e for e in self.T if e["id"] not in self.used and "_badge" not in e]
         for f in sorted(figs, key=lambda f: -(f[0][2] - f[0][0]) * (f[0][3] - f[0][1])):
@@ -330,10 +399,10 @@ class _Page:
                         continue
                     b = (e["x"], e["y"] - 0.8 * e["size"], edit._right(e), e["y"] + 0.2 * e["size"])
                     alone = not any(q is not e and abs(q["y"] - e["y"]) < 0.35 * e["size"] and max(q["x"] - b[2], b[0] - edit._right(q)) < 1.2 * e["size"] and len(q["text"]) > 14 for q in lab)
-                    word = len(e["text"]) <= 14 and not re.match(r"[①-⑳<]|\d{1,2}\s?\.\s|[ㄱ-ㅎ]\s?\.", e["text"]) and near(f[0], b, 1.6 * self.main, 1.1 * self.main)
+                    word = len(e["text"]) <= 14 and e["id"] not in prose and near(g0, b, 4 * self.main, 3 * self.main) and not re.match(r"[①-⑳<]|\d{1,2}\s?\.\s|[ㄱ-ㅎ]\s?\.", e["text"]) and near(f[0], b, 1.6 * self.main, 1.1 * self.main)
                     inside = f[0][0] - 1.2 * self.main < b[0] and b[2] < f[0][2] + 1.2 * self.main
                     under = inside and near(g0, b, 0, 1.1 * self.main) and e["size"] < 0.97 * self.main and len(side) >= 3      # 본문 옆에 놓인 그림의 설명
-                    core = f[0][0] < 0.5 * (b[0] + b[2]) < f[0][2] and f[0][1] < 0.5 * (b[1] + b[3]) < f[0][3]
+                    core = g0[0] < 0.5 * (b[0] + b[2]) < g0[2] and g0[1] < 0.5 * (b[1] + b[3]) < g0[3]
                     if alone and (word or under or core) and inbox(b) is inbox(f[0]):
                         self.used.add(e["id"])
                         join(f, b, [e])
@@ -348,7 +417,8 @@ class _Page:
                 continue
             if max(w, h) < 0.45 * self.main:
                 continue                                            # 티
-            if any(e["type"] == "math" for e in els):
+            if all(e["type"] == "math" for e in els):
+                self.used -= {e["id"] for e in els}
                 continue
             out.append(dict(kind="fig", x0=b[0], y0=b[1], x1=b[2], y1=b[3], els=els))
         out += [dict(kind="fig", x0=b[0], y0=b[1], x1=b[2], y1=b[3], els=els, row=True) for b, els in rowp if max(b[2] - b[0], b[3] - b[1]) >= 0.45 * self.main]
@@ -383,14 +453,13 @@ class _Page:
         for B in page.get("blocks") or []:
             for m in B["members"]:
                 by[edit._base(m)] = B["id"]
-        for w in self._columns_of_text(T + free, by, vr, boxes, [t for t in out if t["kind"] == "fig" and t["y1"] - t["y0"] > 3 * self.main] + tabs):
+        for w in self._columns_of_text(T + free + loose, by, vr, boxes, [t for t in out if t["kind"] == "fig" and t["y1"] - t["y0"] > 3 * self.main] + tabs):
             for P in w:
                 cut = [0] + [i for i, l in enumerate(P) if i and _ITEM.match(" ".join(e.get("read") or e["text"] for e in l) + " ")] + [len(P)]
                 out += [self._para(P[a:b]) for a, b in zip(cut, cut[1:])]      # 항목(①·ㄱ.·1.)은 언제나 새 문단
         for lid, e, b in G:                                         # 홀로 선 수식
             if e["type"] == "math" and e["id"] not in held and e["id"] not in self.used:
                 out.append(dict(kind="math", x0=b[0], y0=b[1], x1=b[2], y1=b[3], el=e))
-        out = [t for t in out if not (t["kind"] == "fig" and any(e["type"] == "math" for e in t["els"]))]
         for b, col in bars:
             c = [t for t in out if t["kind"] == "text" and 0 < t["x0"] - b[2] < 2.5 * self.main and t["y0"] < 0.5 * (b[1] + b[3]) < t["y1"]]
             if c:
@@ -626,7 +695,7 @@ class _Page:
             e = src[i]
             if e["type"] == "obj" and e["refs"] and text[i] == edit.OBJ:
                 for r in e["refs"]:
-                    out.append(omml.math(r["latex"], self.rpr(e)) if r["type"] == "math" else self.crop(r["els"] if r["type"] == "pic" else [r])[0])
+                    out.append(omml.math(r["latex"], self.rpr(e)) if r["type"] == "math" else self.crop(r["els"] if r["type"] == "pic" else [r], base=e["y"])[0])
                 i += 1
                 continue
             j, at = i, pos.get(id(e), 0)
@@ -651,7 +720,7 @@ class _Page:
             i = j
         return "".join(out)
 
-    def crop(self, els, pad=2, anchor=None):
+    def crop(self, els, pad=2, anchor=None, base=None):
         """요소들을 그림 한 장으로. (xml, 폭, 높이)"""
         b = [edit.bbox(e, self.W, self.H) for e in els]
         x0, y0 = max(0, int(min(q[0] for q in b)) - pad), max(0, int(min(q[1] for q in b)) - pad)
@@ -660,7 +729,8 @@ class _Page:
         alt = " ".join(e["text"] for e in els if e["type"] == "text")[:200] or "그림"
         if anchor is not None:
             anchor = dict(anchor, x=(x0 - anchor["x"]) * self.emu, y=(y0 - anchor["y"]) * self.emu)
-        return self.d.drawing(im, (x1 - x0) * self.emu, (y1 - y0) * self.emu, anchor, alt), x1 - x0, y1 - y0
+        low = 0 if base is None else round((y1 - base) * self.k / 10)       # 글줄 아래로 내려온 만큼(반 포인트)
+        return self.d.drawing(im, (x1 - x0) * self.emu, (y1 - y0) * self.emu, anchor, alt, low), x1 - x0, y1 - y0
 
     # ── 흘려 쓰기
     def ppr(self, before=0.0, line=None, exact=True, left=0.0, first=0.0, right=0.0, jc=None, tabs=(), extra="", style=None):
@@ -786,7 +856,7 @@ class _Page:
         lo = [min(t["x0"] for t in c) for c in cols]
         hi = [max(t["x1"] for t in c) for c in cols]
         xs = [min(x0, lo[0])] + [0.5 * (a + b) for a, b in zip(hi, lo[1:])] + [max(x1, hi[-1])]
-        top = min(t["y0"] for t in B)
+        top = max(y, min(min(t["y0"], t["lines"][0][0]["y"] - 0.78 * t["pitch"]) if t["kind"] == "text" else t["y0"] for t in B))
         tc = []
         for a, b, c in zip(xs, xs[1:], cols):
             tc.append(self.tc(b - a, self.inside(c, a, b, top), mar=0))
@@ -925,7 +995,7 @@ class _Page:
                     n = max(1, int(round(g / (0.3 * size)))) if g > 0.75 * size else 1
                     xml += f'<w:r>{self.rpr(dict(q, _badge=None))}<w:t xml:space="preserve">{" " * n}</w:t></w:r>'
             if e.get("kind") == "fig":
-                xml += self.crop(e["els"])[0]
+                xml += self.crop(e["els"], base=base)[0]
             elif e.get("kind") == "math":
                 xml += omml.math(e["el"]["latex"], "")
             else:
@@ -967,7 +1037,12 @@ class _Page:
         xml = self.inside(kids, t["x0"] + pad, t["x1"] - pad, t["y0"] - (0.6 * self.main if title else 0))
         cell = self.tc(w, xml, edges={k: st for k in ("top", "left", "bottom", "right")}, fill=t["fill"]["bgr"] if t["fill"] is not None else None,
                        valign="center" if len(lines) == len(kids) == 1 else None, mar=pad)
-        return [self.gap(t["y0"] - y), self.tbl([w], [(t["y1"] - t["y0"] - (float(st["sw"]) if st else 0), [cell])], t["x0"] - x0), self.gap(1)], t["y1"] + 1
+        gap = self.gap(t["y0"] - y)
+        h = t["y1"] - t["y0"] - (float(st["sw"]) if st else 0)
+        room = max(0.0, t["y1"] - max([k["y1"] for k in kids] + [t["y0"]]) - 0.6 * self.main)       # 비어 있는 아래쪽(풀이 칸)은 밀린 만큼 줄인다
+        cut = min(0.35 * room, self.debt + 0.04 * h)
+        self.debt = max(0.0, self.debt - cut)
+        return [gap, self.tbl([w], [(h - cut, [cell])], t["x0"] - x0), self.gap(1)], t["y1"] + 1
 
     def put_table(self, t, x0, x1, y):
         T, C = t["T"], t["cells"]
@@ -1046,7 +1121,7 @@ class _Page:
         low = [t for t in th if t["y0"] > 0.915 * H and t["y1"] - t["y0"] < 0.045 * H and t["kind"] != "rule"]
         body_end = max([t["y1"] for t in th if t not in low] + [0.0])
         words = lambda t: " ".join(e["text"] for l in t["lines"] for e in l) if t["kind"] == "text" else " ".join(words(k) for k in t.get("kids", []))
-        foot = [t for t in low if t["y0"] > body_end - 0.3 * self.main and len(words(t)) < 40] if len(low) <= 3 else []
+        foot = low if low and len(low) <= 3 and min(t["y0"] for t in low) > body_end + 1.0 * self.main and all(len(words(t)) < 40 for t in low) else []
         if not foot:
             foot = [t for t in low if _PAGE_NO.fullmatch(words(t)) and words(t).strip()][:1]
         th = [t for t in th if t not in foot]
@@ -1087,6 +1162,7 @@ class _Page:
             ax, bx = max(t["x1"] for t in a), min(t["x0"] for t in b)
             sep = any(ax - 0.5 * self.main < 0.5 * (v[0] + v[2]) < bx + 0.5 * self.main for v in self.vr)
             A, _ = self.flow(a, x0, ax, y)
+            self.debt = 0.4 * self.main                             # 단 나누는 문단이 차지하는 높이
             Bx, _ = self.flow(b, bx, x1, y)
             Bx = [f'<w:p><w:pPr>{mute}<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="column"/></w:r></w:p>'] + Bx
             wa, wb, g = self.tw(ax - x0), self.tw(x1 - bx), self.tw(bx - ax)
