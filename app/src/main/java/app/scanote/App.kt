@@ -4,8 +4,6 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.ApplicationExitInfo
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -187,13 +185,9 @@ object CrashLog {
     fun showIfAny(a: Activity) {
         val txt = takePending(a) ?: return
         AlertDialog.Builder(a)
-            .setTitle("지난번에 앱이 멈췄어요")
-            .setMessage("아래 기록을 복사해 보내 주시면 원인을 고칠 수 있어요.\n\n" + txt.take(4000))
-            .setPositiveButton("복사") { _, _ ->
-                a.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("scan2svg 오류 기록", txt))
-            }
-            .setNeutralButton("공유") { _, _ ->
+            .setTitle("지난번에 앱이 갑자기 꺼졌어요")
+            .setMessage("문서와 필기는 그대로 있어요. 같은 일이 되풀이되면 오류 기록을 보내 주세요.")
+            .setNeutralButton("기록 보내기") { _, _ ->
                 a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, txt), "오류 기록 보내기"))
             }

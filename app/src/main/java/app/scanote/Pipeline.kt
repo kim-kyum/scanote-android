@@ -176,6 +176,36 @@ object Pipeline {
     fun exportPdf(ctx: Context, doc: Doc, pages: List<Page>, out: File, forceVector: Boolean = false): JSONObject =
         exportPdfMulti(ctx, pages.map { doc to it }, out, doc.title, forceVector)
 
+    /** 쪽들을 워드 문서 하나로(wordfile.py). 변환한 쪽은 문단·표·수식으로, 빈 노트·PDF 쪽은 그림 한 장으로 */
+    fun exportDocx(ctx: Context, doc: Doc, pages: List<Page>, out: File): JSONObject = try {
+        val arr = JSONArray()
+        out.parentFile?.mkdirs()
+        for (p in pages) {
+            if (p.done) {
+                Ink.settle(doc, p)
+                val o = JSONObject().put("dir", p.dir(doc).absolutePath).put("edits", File(p.dir(doc), "edits.json").absolutePath)
+                if (p.ink(doc).exists()) o.put("ink", p.ink(doc).absolutePath)
+                arr.put(o)
+            } else if (p.svg(doc).exists()) {
+                val pdf = File(out.parentFile, ".sheet_${p.id}.pdf")
+                val jpg = File(out.parentFile, ".sheet_${p.id}.jpg")
+                val r = exportPdf(ctx, doc, listOf(p), pdf)
+                if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))
+                Saver.renderJpg(pdf, jpg, 1800)
+                val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(jpg.absolutePath, b)
+                arr.put(JSONObject().put("image", jpg.absolutePath)
+                    .put("mm", JSONArray().put(210.0).put(210.0 * b.outHeight / b.outWidth)))
+            }
+        }
+        if (arr.length() == 0) throw RuntimeException("변환이 끝난 쪽이 없어요")
+        val spec = JSONObject().put("title", doc.title).put("pages", arr)
+        JSONObject(python(ctx).getModule("android_main").callAttr("export_docx", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath).toString())
+    } catch (e: Throwable) {
+        Log.e(TAG, "docx failed", e)
+        JSONObject().put("ok", false).put("error", e.toString())
+    }
+
     /** 여러 묶음의 쪽들을 PDF 하나로(문서함에서 여러 개를 골라 합쳐 내보낼 때) */
     fun exportPdfMulti(ctx: Context, pages: List<Pair<Doc, Page>>, out: File, title: String, forceVector: Boolean = false): JSONObject = try {
         val arr = JSONArray()
@@ -207,6 +237,10 @@ object Pipeline {
  */
 object Engine {
     private const val TAG = Pipeline.TAG
+    private const val FAILED = "변환하지 못했어요. 눌러서 다시 해 보세요"
+
+    /** 자세한 까닭은 화면이 아니라 쪽 폴더의 기록에 남긴다 */
+    private fun note(dir: File, text: String) = runCatching { File(dir, "log.txt").appendText("\n[오류] $text\n") }
     interface Listener {
         fun onPageChanged(docId: String, pageId: String)
     }
@@ -417,14 +451,16 @@ object Engine {
                     page.message = "다 됐어요. 글자 ${page.textLines}줄 (${"%.0f".format(page.seconds)}초)"
                     val linePx = st.optInt("median_text_px", 0)
                     if (st.optBoolean("low_resolution") && linePx > 0)
-                        page.message += ". 글자가 작게 찍혀(줄 높이 ${linePx}px) 잘 못 읽었어요. 원본 화질 사진을 쓰거나 더 가까이서 찍어 주세요(메신저로 받은 사진은 줄어 있어요)"
+                        page.message += ". 글자가 작게 찍혀 틀린 곳이 있을 수 있어요. 더 가까이서 찍거나 원본 화질 사진을 써 보세요"
                 } else {
                     page.status = Page.STATUS_FAILED
-                    page.message = "변환 실패: " + r.optString("error")
+                    page.message = FAILED
+                    note(page.dir(doc), r.optString("error") + "\n" + r.optString("trace"))
                 }
             } catch (e: Throwable) {
                 page.status = Page.STATUS_FAILED
-                page.message = "변환 실패: $e"
+                page.message = FAILED
+                note(page.dir(doc), android.util.Log.getStackTraceString(e))
             } finally {
                 if (runKey == key) runKey = null
                 synchronized(progressMap) { progressMap.remove(key) }

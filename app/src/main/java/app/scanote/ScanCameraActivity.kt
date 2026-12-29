@@ -170,7 +170,7 @@ class ScanCameraActivity : ComponentActivity() {
                     capture = cap
                 }
             } catch (e: Exception) {
-                Ui.toast(this, "카메라를 열지 못했어요: $e")
+                Ui.toast(this, "카메라를 열지 못했어요. 다른 앱이 카메라를 쓰고 있는지 확인해 주세요")
                 setResult(RESULT_FIRST_USER); finish()
             }
         }, androidx.core.content.ContextCompat.getMainExecutor(this))
@@ -450,7 +450,7 @@ class ScanCameraActivity : ComponentActivity() {
 
             override fun onError(e: ImageCaptureException) {
                 busy = false
-                Ui.toast(this@ScanCameraActivity, "찍지 못했어요: ${e.message}")
+                Ui.toast(this@ScanCameraActivity, "찍지 못했어요. 다시 눌러 주세요")
             }
         })
     }

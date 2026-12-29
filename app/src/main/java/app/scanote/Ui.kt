@@ -308,7 +308,7 @@ object Ui {
     }
 
     /**
-     * 나눔 단추(재구성|스캔|원본, 최근 순|이름 순): 한 칸 안에 여럿, 고른 것만 잉크로 칠한다.
+     * 나눔 단추(변환본|스캔|원본, 최근 순|이름 순): 한 칸 안에 여럿, 고른 것만 잉크로 칠한다.
      * 아이콘이 없으면 글자만. pick(i)는 사용자가 누를 때만 부른다(set(i)는 조용히 표시만).
      */
     class Seg(ctx: Context, private val items: List<Pair<Int?, String>>, size: Float = 14f, h: Int = 40,
@@ -474,7 +474,7 @@ object Ui {
             a.contentResolver.openOutputStream(uri)?.use { o -> src.inputStream().use { it.copyTo(o) } }
             toast(a, "저장했어요")
         } catch (e: Exception) {
-            toast(a, "저장 실패: $e")
+            toast(a, "저장하지 못했어요")
         }
     }
 }

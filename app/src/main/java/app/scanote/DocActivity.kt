@@ -171,7 +171,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             setOnClickListener { rename() }
         }
         // 보기: 넓은 화면은 이름이 붙은 나눔 단추(재구성|스캔|원본)
-        modeSeg = Ui.Seg(ctx, listOf(R.drawable.ic_format_shapes to "재구성", R.drawable.ic_document_scanner to "스캔",
+        modeSeg = Ui.Seg(ctx, listOf(R.drawable.ic_format_shapes to "변환본", R.drawable.ic_document_scanner to "스캔",
             R.drawable.ic_image to "원본"), 14f, 40) { i ->
             setViewMode(MODES[i].first)
             updateModeButtons()   // 바꿀 수 없을 때(변환 중 등) 표시를 되돌린다
@@ -205,7 +205,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             if (pending()) confirmMove()   // 스캔에 쓰던 필기를 변환한 쪽으로 옮긴 뒤 저장한다
             Saver.dialog(this, doc, index) { saveInkNow() }
         }
-        saveIcon = Ui.icon(ctx, R.drawable.ic_download, "저장하기(원본·스캔·재구성·PDF)", onClick = save)
+        saveIcon = Ui.icon(ctx, R.drawable.ic_download, "저장하기", onClick = save)
         for (b in toolButtons.values + undoBtn + redoBtn) Ui.ink(b)
         savePrimary = Ui.primary(ctx, R.drawable.ic_download, "저장", save)
         lockBtn = Ui.icon(ctx, R.drawable.ic_lock_open, "화면 고정(확대·이동 막기)") { setLocked(!pageView.locked, tell = true) }
@@ -314,7 +314,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             override fun onDown(e: android.view.MotionEvent) = true
             override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
                 val p = current()
-                if (p?.status == Page.STATUS_ASK) { askLater.remove(p.id); askNext() } else showLog()
+                if (p?.status == Page.STATUS_ASK) { askLater.remove(p.id); askNext() } else statusTapped()
                 return true
             }
             override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
@@ -440,7 +440,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             background = Ui.FoldBox(Ui.ACCENT, Ui.dp(ctx, 14f), Ui.FOLD)
             setPadding(Ui.dpi(ctx, 16), Ui.dpi(ctx, 12), Ui.dpi(ctx, 16), Ui.dpi(ctx, 13))
             visibility = View.GONE
-            setOnClickListener { showLog() }
+            setOnClickListener { statusTapped() }
         }
         val head = Ui.row(ctx)
         progTitle = Ui.text(ctx, "", 15f, Ui.ON_ACCENT, bold = true)
@@ -895,7 +895,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun setViewMode(m: PageView.Mode) {
         val p = current() ?: return
         if (m == PageView.Mode.VECTOR && !p.done) {
-            Ui.toast(this, if (p.isSheet) "이 쪽은 변환하지 않은 쪽이에요. PDF 쪽은 '더 보기 → 재구성하기'로 변환할 수 있어요"
+            Ui.toast(this, if (p.isSheet) "이 쪽은 변환하지 않은 쪽이에요. PDF 쪽은 '더 보기'의 '고칠 수 있게 변환하기'로 바꿀 수 있어요"
                 else "아직 변환 중이에요. 끝날 때까지 스캔에 필기할 수 있어요"); return
         }
         if (m == PageView.Mode.VECTOR && pending()) { confirmMove(); return }
@@ -932,9 +932,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             append("${doc.pages.size}쪽 중 ${index + 1}쪽, ")
             append(when {
                 p.kind == Page.KIND_NOTE -> "노트"
-                p.status == Page.STATUS_FAILED -> if ("멈췄" in p.message) "변환 멈춤" else "변환 실패"
+                p.status == Page.STATUS_FAILED -> if ("멈췄" in p.message) "변환 멈춤" else "변환하지 못함"
                 p.status == Page.STATUS_ASK -> "나눌지 묻는 중"
-                p.done -> "재구성 끝"
+                p.done -> "변환 끝"
                 p.isSheet -> "변환하지 않은 쪽"
                 Engine.progress(doc.id, p.id) != null -> "변환 중"
                 else -> "변환 기다림"
@@ -1282,7 +1282,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         if (!p.scannable) return
         val f = p.ink(doc)
         if (pageView.strokes.isEmpty() && !f.exists()) return
-        try { Ink.save(f, pageView.strokes) } catch (e: Exception) { Ui.toast(this, "필기 저장 실패: $e") }
+        try { Ink.save(f, pageView.strokes) } catch (e: Exception) { android.util.Log.e(Pipeline.TAG, "ink save failed", e); Ui.toast(this, "필기를 저장하지 못했어요. 저장 공간을 확인해 주세요") }
         // 띠의 작은 그림은 쓰기가 잠깐 멈춘 뒤에
         thumbPage = p
         main.removeCallbacks(thumbLater)
@@ -1414,7 +1414,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 val p = Store.addPage(doc, f)
                 Engine.enqueue(this, doc, p)
             } catch (e: Exception) {
-                Ui.toast(this, "예시 $n 을 넣지 못했어요: ${e.message}")
+                Ui.toast(this, "예시를 넣지 못했어요")
             } finally { f.delete() }
         }
         refreshStrip()
@@ -1523,35 +1523,54 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 items += Triple(R.drawable.ic_add, "넣기(글·표·그림·도형·수식)") { if (pageView.tool != PageView.TOOL_SELECT) setTool(PageView.TOOL_SELECT); editor.place() }
                 items += Triple(R.drawable.ic_match_case, "찾아 바꾸기") { editor.findReplace() }
                 items += Triple(R.drawable.ic_text_fields, "글 모아 보기") { editor.showAllText() }
-                items += Triple(R.drawable.ic_spellcheck, "문맥 검사") { editor.showContext() }
+                items += Triple(R.drawable.ic_spellcheck, "맞춤법 확인") { editor.showContext() }
             }
             if (p.status == Page.STATUS_QUEUED || p.status == Page.STATUS_RUNNING) items += Triple(R.drawable.ic_close, "변환 멈추기") { askStop(p) }
-            else if (p.kind != Page.KIND_NOTE) items += Triple(R.drawable.ic_refresh, if (p.isSheet && !p.done) "재구성하기(편집 가능하게)" else "다시 변환") { reconvert(p) }
-            if (p.kind != Page.KIND_NOTE && p.scannable && p.scan(doc).exists() && Ort.has(this, "hand"))
-                items += Triple(R.drawable.ic_ink_eraser, "손글씨 지운 쪽 만들기") { makeCleanPage(p) }
-            if (p.kind == Page.KIND_PHOTO && p.scannable) items += Triple(R.drawable.ic_dock_to_left, "두 쪽으로 나누기") { splitByHand(p) }
-            if (p.kind == Page.KIND_PHOTO && p.done && !pending()) items += Triple(R.drawable.ic_stylus, if (p.inkOnScan) "스캔에는 필기 감추기" else "스캔에도 필기 보이기") {
+            else if (p.kind != Page.KIND_NOTE) items += Triple(R.drawable.ic_refresh, if (p.isSheet && !p.done) "고칠 수 있게 변환하기" else "다시 변환") { reconvert(p) }
+            items += Triple(R.drawable.ic_document_scanner, "이 쪽 관리") { pageMenu(p) }
+        }
+        items += Triple(R.drawable.ic_title, "제목 바꾸기") { rename() }
+        items += Triple(R.drawable.ic_touch_app, "보기와 필기 설정") { viewMenu(p) }
+        items += Triple(R.drawable.ic_settings, "설정") { SettingsActivity.show(this) }
+        Ui.sheet(this, "더 보기", items)
+    }
+
+    /** 이 쪽 관리: 옮기기·나누기·지우기 */
+    private fun pageMenu(p: Page) {
+        val items = mutableListOf<Triple<Int, String, () -> Unit>>()
+        if (index > 0) items += Triple(R.drawable.ic_arrow_upward, "앞으로 옮기기") { movePage(-1) }
+        if (index < doc.pages.size - 1) items += Triple(R.drawable.ic_arrow_downward, "뒤로 옮기기") { movePage(1) }
+        if (p.kind == Page.KIND_PHOTO && p.scannable) items += Triple(R.drawable.ic_dock_to_left, "두 쪽으로 나누기") { splitByHand(p) }
+        if (p.kind != Page.KIND_NOTE && p.scannable && p.scan(doc).exists() && Ort.has(this, "hand"))
+            items += Triple(R.drawable.ic_ink_eraser, "손글씨 지운 쪽 만들기") { makeCleanPage(p) }
+        if (pageView.strokes.isNotEmpty()) items += Triple(R.drawable.ic_ink_eraser, "내 필기 지우기") { clearInk() }
+        items += Triple(R.drawable.ic_delete, "쪽 삭제") { deletePage(p) }
+        Ui.sheet(this, "${index + 1}쪽", items)
+    }
+
+    /** 보기와 필기 설정: 가끔 한 번 바꾸는 것들 */
+    private fun viewMenu(p: Page?) {
+        val items = mutableListOf<Triple<Int, String, () -> Unit>>()
+        items += Triple(R.drawable.ic_touch_app, if (pageView.fingerDraws) "펜으로만 필기하기" else "손가락으로도 필기하기") {
+            pageView.fingerDraws = !pageView.fingerDraws
+            Ui.toast(this, if (pageView.fingerDraws) "손가락으로도 필기해요. 쪽은 두 손가락으로 옮겨요" else "펜으로만 필기해요")
+        }
+        if (p != null && p.kind == Page.KIND_PHOTO && p.done && !pending())
+            items += Triple(R.drawable.ic_stylus, if (p.inkOnScan) "스캔본에는 필기 감추기" else "스캔본에도 필기 보이기") {
                 p.inkOnScan = !p.inkOnScan
                 Store.save(doc)
                 if (p.inkOnScan) setViewMode(PageView.Mode.SCAN) else updateMoveBar()
             }
-            items += Triple(R.drawable.ic_arrow_upward, "이 쪽을 앞으로 옮기기") { movePage(-1) }
-            items += Triple(R.drawable.ic_arrow_downward, "이 쪽을 뒤로 옮기기") { movePage(1) }
-            items += Triple(R.drawable.ic_ink_eraser, "필기 지우기") { clearInk() }
-            items += Triple(R.drawable.ic_delete, "쪽 삭제") { deletePage(p) }
-            items += Triple(R.drawable.ic_receipt_long, "변환 기록") { showLog() }
-        }
-        items += Triple(R.drawable.ic_touch_app, if (pageView.fingerDraws) "손가락 필기 끄기" else "손가락으로도 필기하기") {
-            pageView.fingerDraws = !pageView.fingerDraws
-            Ui.toast(this, if (pageView.fingerDraws) "손가락으로도 필기해요(이동은 두 손가락)" else "펜으로만 필기해요")
-        }
-        items += Triple(when (dock) { DOCK_BOTTOM -> R.drawable.ic_dock_to_left; DOCK_LEFT -> R.drawable.ic_dock_to_right; else -> R.drawable.ic_dock_to_bottom },
-            when (dock) { DOCK_BOTTOM -> "쪽 띠를 왼쪽으로"; DOCK_LEFT -> "쪽 띠를 오른쪽으로"; else -> "쪽 띠를 아래로" }) {
-            setDock(when (dock) { DOCK_BOTTOM -> DOCK_LEFT; DOCK_LEFT -> DOCK_RIGHT; else -> DOCK_BOTTOM })
-        }
-        items += Triple(R.drawable.ic_title, "제목 바꾸기") { rename() }
-        items += Triple(R.drawable.ic_settings, "설정") { SettingsActivity.show(this) }
-        Ui.sheet(this, "더 보기", items)
+        for ((d, res, name) in listOf(Triple(DOCK_BOTTOM, R.drawable.ic_dock_to_bottom, "아래"), Triple(DOCK_LEFT, R.drawable.ic_dock_to_left, "왼쪽"),
+            Triple(DOCK_RIGHT, R.drawable.ic_dock_to_right, "오른쪽")))
+            if (d != dock) items += Triple(res, "쪽 목록을 ${name}에 두기") { setDock(d) }
+        Ui.sheet(this, "보기와 필기 설정", items)
+    }
+
+    /** 진행 알림을 눌렀을 때: 못 한 쪽이면 다시 해 볼지 묻는다 */
+    private fun statusTapped() {
+        val p = current() ?: return
+        if (p.status == Page.STATUS_FAILED) reconvert(p)
     }
 
     private fun reconvert(p: Page) {
@@ -1611,17 +1630,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }.setNegativeButton("취소", null).show()
     }
 
-    private fun showLog() {
-        val p = current() ?: return
-        val f = File(p.dir(doc), "log.txt")
-        val txt = if (f.exists()) f.readText().take(20000) else p.message
-        val tv = Ui.text(this, txt, 12f, Ui.ON).apply {
-            setTextIsSelectable(true); setPadding(Ui.dpi(context, 16), Ui.dpi(context, 8), Ui.dpi(context, 16), 0)
-        }
-        AlertDialog.Builder(this).setTitle("변환 기록").setView(ScrollView(this).apply { addView(tv) })
-            .setPositiveButton("닫기", null).show()
-    }
-
     companion object {
         const val EXTRA_DOC = "doc"
         const val EXTRA_START = "start"
@@ -1636,8 +1644,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         const val REQ_PDF = 3
         const val REQ_SCAN = 4
         const val REQ_INSERT = 5
-        val MODES = listOf(Triple(PageView.Mode.VECTOR, R.drawable.ic_format_shapes, "재구성 보기"),
-            Triple(PageView.Mode.SCAN, R.drawable.ic_document_scanner, "스캔 보기(보정한 사진)"),
+        val MODES = listOf(Triple(PageView.Mode.VECTOR, R.drawable.ic_format_shapes, "변환본 보기"),
+            Triple(PageView.Mode.SCAN, R.drawable.ic_document_scanner, "스캔본 보기"),
             Triple(PageView.Mode.PHOTO, R.drawable.ic_image, "원본 사진 보기"))
         const val START_PDF = "pdf"
         const val START_NOTE = "note"

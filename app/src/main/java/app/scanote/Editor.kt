@@ -1747,7 +1747,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             icon(R.drawable.ic_edit, "글 고치기(문단째, 워드처럼)") { editParaForSel() }
             if (isGroupSel() && members(s).any { it.optString("kind") == "unread" })
                 icon(R.drawable.ic_text_fields, "읽지 못한 줄을 글자로") { blockToText() }
-            if (kind == "text" && s.optJSONArray("context")?.length() ?: 0 > 0) icon(R.drawable.ic_spellcheck, "문맥 검사") { contextFor(s) }
+            if (kind == "text" && s.optJSONArray("context")?.length() ?: 0 > 0) icon(R.drawable.ic_spellcheck, "맞춤법 확인") { contextFor(s) }
         } else {
             if (inBlock) chip("글상자", false) { unit = Unit_.BLOCK; reselectBlock() }
             chip("그림째", groupMode && inside.isEmpty()) {
@@ -1915,7 +1915,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val rep = if (isGroupSel()) members(s).firstOrNull { it.optString("kind") == "text" } ?: members(s).firstOrNull() ?: s else s
         var cur = try { Color.parseColor(rep.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK }
         fun now() = mem.firstOrNull { it.optString("role") == part }?.let { colorOf(it) }
-        // 펜과 같은 팔레트(+로 색을 만들 수 있다)
+        // 펜과 같은 팔레트(색은 팔레트에서 바꾼다)
         val row = android.widget.FrameLayout(a)
         var pw: android.widget.PopupWindow? = null
         fun build() {
@@ -2013,7 +2013,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             val c = t.optJSONArray("context") ?: JSONArray()
             (0 until c.length()).map { t to c.getJSONObject(it) }
         }
-        if (list.isEmpty()) { Ui.toast(a, "문맥 검사에서 걸린 낱말이 없어요"); return }
+        if (list.isEmpty()) { Ui.toast(a, "고칠 낱말을 찾지 못했어요"); return }
         val col = Ui.col(a).apply { setPadding(Ui.dpi(a, 16), Ui.dpi(a, 8), Ui.dpi(a, 16), Ui.dpi(a, 8)) }
         var dlg: AlertDialog? = null
         for ((t, c) in list) {
@@ -2037,7 +2037,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             })
             col.addView(android.widget.HorizontalScrollView(a).apply { addView(row) })
         }
-        dlg = AlertDialog.Builder(a).setTitle("문맥 검사 (${list.size})").setView(ScrollView(a).apply { addView(col) })
+        dlg = AlertDialog.Builder(a).setTitle("맞춤법 확인 (${list.size})").setView(ScrollView(a).apply { addView(col) })
             .setPositiveButton("닫기", null).show()
     }
 
