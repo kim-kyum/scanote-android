@@ -742,6 +742,61 @@ def number_faces(nums, texts, S):
     return n
 
 
+def kin(texts, shapes, u):
+    """같은 급끼리 맞춘다: 번호 붙은 제목('1. 목적', '2. 준비물')의 글꼴, 빠진 도 기호('20 C' → '20 °C'), 나란히 선 막대의 모서리.
+    (제목 수, 도 기호 수, 막대 수)"""
+    import edit
+    a = b = c = 0
+    H = [e for e in texts if re.match(r"\d{1,2}\s?\.\s*[가-힣]", e["text"]) and len(e["text"]) <= 16 and e.get("fit") is not None and e["fit"].result is not None]
+    H = [e for e in H if not any(q is not e and abs(q["y"] - e["y"]) < 0.4 * e["size"] and 0 <= q["x"] - edit._right(e) < 3 * e["size"] for q in texts)]
+    while H:
+        g = [e for e in H if abs(e["x"] - H[0]["x"]) < 0.8 * e["size"] and abs(e["size"] / H[0]["size"] - 1) < 0.2]
+        H = [e for e in H if not any(e is q for q in g)]
+        if len(g) < 3:
+            continue
+        use = {}
+        for e in g:
+            use[e["face"]] = use.get(e["face"], 0.0) + len(e["text"]) * max(0.1, e["score"])
+        dom = max(use, key=use.get)
+        size = float(np.median([e["size"] for e in g if e["face"] is dom]))
+        if sum(e["face"] is dom for e in g) < 0.5 * len(g) or len(use) < 2:
+            continue
+        for e in g:
+            if e["face"] is dom:
+                continue
+            r = e["fit"].fine(dom)
+            if r is not None and r["score"] > e["score"] - 0.2 and abs(r["size"] / size - 1) < 0.2:
+                e.update(face=dom, size=r["size"], x=r["x"], y=r["y"], wsp=r["wsp"], score=r["score"])
+                e["fit"].result = r
+                a += 1
+    good = [m.group(1) for e in texts for m in re.finditer(r"\d( ?)°C", e["text"])]
+    if len(good) >= 3:
+        gap = " " if sum(q == " " for q in good) * 2 >= len(good) else ""
+        for e in texts:
+            t = re.sub(r"(?<=\d)\s*[°˚º]?\s*C(?=[가-힣,.)~\s]|$)", gap + "°C", e["text"])
+            if t != e["text"] and t.replace(" ", "") != e["text"].replace(" ", ""):
+                r0, old = edit._right(e), (e["text"], e["wsp"])
+                e["text"], e["wsp"] = t, 0.0
+                n = t.count(" ")
+                e["wsp"] = (r0 - edit._right(e)) / n if n else old[1]
+                if n and not -0.2 * e["size"] < e["wsp"] < 0.35 * e["size"]:
+                    e["text"], e["wsp"] = old
+                    continue
+                b += 1
+    bars = [e for e in shapes if e["type"] == "rect" and not e.get("angle") and e["w"] > 0.8 * u and e["h"] > 0.8 * u]
+    while bars:
+        z = bars[0]
+        g = [e for e in bars if abs(e["w"] - z["w"]) < 0.06 * z["w"] and abs(e["y"] + e["h"] - z["y"] - z["h"]) < 0.25 * u]
+        bars = [e for e in bars if not any(e is q for q in g)]
+        if len(g) >= 3:
+            r = float(np.median([e.get("rx", 0.0) for e in g]))
+            for e in g:
+                if abs(e.get("rx", 0.0) - r) > 1.5:
+                    e["rx"] = r
+                    c += 1
+    return a, b, c
+
+
 def close(texts, pools, W, H, S):
     """글로서 말이 되게 마무리한다(사용자: "괄호를 열었으면 닫는다. 문장 뒤에는 마침표가 온다").
     괄호: 짝이 없는 괄호와 같은 줄에 가는 세로 조각이 도형·못 읽은 글자로 남아 있으면('이름 (      |') 그것이 짝이다 → 같은 글꼴의 괄호로.

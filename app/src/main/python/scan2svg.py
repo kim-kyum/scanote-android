@@ -11156,6 +11156,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 밑줄 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
+        n_ = ranked.kin(texts, shapes, u)
+        if any(n_):
+            log(f"    같은 급끼리 맞춤: 제목 {n_[0]}개, 빠진 도 기호 {n_[1]}개, 막대 모서리 {n_[2]}개")
+    except Exception as e:
+        log(f"    ! 같은 급 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
         n_ = ranked.close(texts, [unread, shapes, illus], W, H, sys.modules[__name__])
         if any(n_):
             log(f"    짝 없는 괄호 {n_[0]}개를 닫고 빠진 마침표 {n_[1]}개를 채움")

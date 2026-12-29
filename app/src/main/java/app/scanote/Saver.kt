@@ -173,6 +173,7 @@ object Saver {
             Ui.toast(a, "저장 권한을 허용한 뒤 다시 눌러 주세요"); return
         }
         beforeWork()
+        val left = if (all && kind != "jpg" || all && look == "rec") doc.pages.count { !it.done && !it.isSheet } else 0
         val dlg = AlertDialog.Builder(a).setMessage("파일 만드는 중…").setCancelable(false).show()
         Engine.background({ build(a, doc, plan) }) { (items, failed) ->
             dlg.dismiss()
@@ -183,6 +184,7 @@ object Saver {
             }
             if (share) shareAll(a, items) else saveAll(a, items)
             if (failed > 0) Ui.toast(a, "${failed}개는 만들지 못했어요")
+            else if (left > 0) Ui.toast(a, "아직 변환하지 못한 ${left}쪽은 빼고 만들었어요")
         }
     }
 

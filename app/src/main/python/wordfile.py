@@ -116,6 +116,48 @@ class _Docx:
 
 
 # ───────────── 한 쪽
+def _placed(el, M=None):
+    """편집에서 옮기고 키운 값(xf)을 좌표에 넣은 요소들. 그림으로 그릴 때(S.render) xf는 보지 않으므로 먼저 넣어 둔다"""
+    m = el.get("xf")
+    m = (edit._mul(M, m) if m else M) if M is not None else m
+    if el["type"] == "group":
+        out = []
+        for q in el["items"]:
+            if not q.get("deleted"):
+                out += _placed(q, m)
+        return out if m else [el]
+    if not m or not any(abs(v - w) > 1e-6 for v, w in zip(m, (1, 0, 0, 1, 0, 0))):
+        return [el]
+    a, b, c, d, e, f = m
+    sx, sy = math.hypot(a, b), math.hypot(c, d)
+    p = lambda x, y: edit._xf_apply(m, [(x, y)])[0]
+    el = {k: v for k, v in el.items() if k not in ("xf", "_bb")}
+    t = el["type"]
+    if t == "path":
+        el["subpaths"] = [[p(*sp[0])] + [(s[0],) + tuple(p(*q) for q in s[1:]) for s in sp[1:]] for sp in el["subpaths"]]
+    elif t == "line":
+        (el["x1"], el["y1"]), (el["x2"], el["y2"]) = p(el["x1"], el["y1"]), p(el["x2"], el["y2"])
+    elif t == "rect":
+        x, y = p(el["x"] + 0.5 * el["w"], el["y"] + 0.5 * el["h"])
+        el.update(w=el["w"] * sx, h=el["h"] * sy)
+        el.update(x=x - 0.5 * el["w"], y=y - 0.5 * el["h"])
+    elif t == "ellipse":
+        el["cx"], el["cy"] = p(el["cx"], el["cy"])
+        el.update(rx=el["rx"] * sx, ry=el["ry"] * sy, angle=el.get("angle", 0.0) + math.degrees(math.atan2(b, a)))
+    elif t == "text":
+        el["x"], el["y"] = p(el["x"], el["y"])
+        el["size"] *= sy
+    elif t == "math":
+        el["tx"], el["ty"] = p(el["tx"], el["ty"])
+        el["s"] *= sy
+    elif t == "image":
+        x, y = p(el["x"], el["y"])
+        el.update(x=max(0, int(round(x))), y=max(0, int(round(y))))
+    if el.get("sw") and t != "group":
+        el["sw"] *= math.sqrt(max(1e-6, sx * sy))
+    return [el]
+
+
 class _Page:
     def __init__(self, d, page, objs, faces, page_dir):
         self.d, self.p, self.W, self.H = d, page, page["W"], page["H"]
@@ -816,7 +858,7 @@ class _Page:
         b = [edit.bbox(e, self.W, self.H) for e in els]
         x0, y0 = max(0, int(min(q[0] for q in b)) - pad), max(0, int(min(q[1] for q in b)) - pad)
         x1, y1 = min(self.W, int(math.ceil(max(q[2] for q in b))) + pad), min(self.H, int(math.ceil(max(q[3] for q in b))) + pad)
-        im = S.render(els, self.W, self.H)[y0:y1, x0:x1]
+        im = S.render([q for e in els for q in _placed(e)], self.W, self.H)[y0:y1, x0:x1]
         alt = " ".join(e["text"] for e in els if e["type"] == "text")[:200] or "그림"
         if anchor is not None:
             anchor = dict(anchor, x=(x0 - anchor["x"]) * self.emu, y=(y0 - anchor["y"]) * self.emu)
