@@ -362,8 +362,10 @@ def font_families(font_dirs, cache_dir):
             fam.setdefault(f.family, set()).add(int(f.weight))
             fam.setdefault("__mono__" + f.family, S.is_mono(f))
             fam.setdefault("__serif__" + f.family, S.is_serif(f))
-        out = [[k, sorted(v), fam["__mono__" + k], fam["__serif__" + k]] for k, v in fam.items() if not k.startswith("__")]
-        out.sort(key=lambda x: x[0].lower())
+            fam.setdefault("__ko__" + f.family, bool(f.supports("가") and f.supports("한")))
+            fam.setdefault("__path__" + f.family, {})[str(int(f.weight))] = [getattr(f, "path", None), int(getattr(f, "index", 0) or 0), [float(v) for v in (getattr(f, "var", None) or [])]]
+        out = [[k, sorted(v), fam["__mono__" + k], fam["__serif__" + k], fam["__path__" + k], fam["__ko__" + k]] for k, v in fam.items() if not k.startswith("__")]
+        out.sort(key=lambda x: (not fam["__ko__" + x[0]], x[0].lower()))    # 한글이 되는 글꼴 먼저
         return json.dumps(out, ensure_ascii=False)
     except BaseException:
         return "[]"

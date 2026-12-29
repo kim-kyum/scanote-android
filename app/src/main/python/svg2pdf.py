@@ -641,6 +641,9 @@ class _Converter:
         if g:
             o.append(f"/{g} gs")
         o.append("%s %s %s rg" % tuple(_f(v) for v in fill))
+        stroke = _color(_attr(el, "stroke", {}, "none"))
+        if stroke:                       # 굵은 글꼴이 없는 글자를 굵게: 채우고 테두리도 긋는다
+            o.append("%s %s %s RG 2 Tr %s w 1 j" % (*(_f(v) for v in stroke), _f(_num(el.get("stroke-width"), 1.0))))
         o.append(f"BT /{ef.name} {_f(size)} Tf 1 0 0 -1 {_f(x)} {_f(y)} Tm [{' '.join(parts)}] TJ ET")
         o.append("Q")
 

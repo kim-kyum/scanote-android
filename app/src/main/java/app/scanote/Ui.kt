@@ -213,7 +213,7 @@ object Ui {
      * 단추 아래에 작은 창(색 고르기·굵기 고르기 등)을 띄운다. 화면 밖으로 나가지 않게 자리와 크기를 맞추고,
      * 다 들어가지 않으면 안에서 위아래로 밀어 본다. 내용이 바뀌면 [fitPopup]을 다시 부른다.
      */
-    fun popup(anchor: View, content: View): PopupWindow {
+    fun popup(anchor: View, content: View, focus: Boolean = true): PopupWindow {   // focus=false: 자판을 그대로 둔다
         val ctx = anchor.context
         val box = LinearLayout(ctx).apply {
             background = round(SURFACE, dp(ctx, 24f), if (NIGHT) LINE else 0, if (NIGHT) dpi(ctx, 1) else 0)
@@ -221,7 +221,7 @@ object Ui {
             setPadding(p, p, p, p)
             addView(android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(content) })
         }
-        return PopupWindow(box, 1, 1, true).apply {
+        return PopupWindow(box, 1, 1, focus).apply {
             elevation = dp(ctx, 8f)
             isOutsideTouchable = true
             val (x, y) = fitPopup(this, anchor)

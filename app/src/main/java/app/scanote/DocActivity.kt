@@ -268,6 +268,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         frame.addView(editWrap, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         frame.addView(selWrap, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         editor = Editor(this, pageView, editBar) { msg -> busyMsg = msg; updateStatus(); updateUndo() }
+        editor.pickImage = {
+            startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), "넣을 그림 고르기"), REQ_INSERT)
+        }
         statusBox = Ui.col(ctx).apply {
             // 쪽 위에서도 잘 읽히게 잉크색 칸 + 그림자
             Ui.floating(this, Ui.ACCENT)
@@ -1227,6 +1230,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     override fun onSelectHold(x: Float, y: Float) = editor.hold(x, y)
     override fun onSelectDrag(x0: Float, y0: Float, x1: Float, y1: Float, done: Boolean) = editor.drag(x0, y0, x1, y1)
     override fun onSelectMoved(dx: Float, dy: Float) = editor.moved(dx, dy)
+    override fun onGuide(row: Boolean, i: Int, d: Float) = editor.guided(row, i, d)
     override fun onSelectScaled(k: Float, ax: Float, ay: Float) = editor.scaled(k, ax, ay)
     override fun onSelectDoubleTap(x: Float, y: Float) = editor.editAt(x, y)
 
@@ -1485,6 +1489,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 if (resultCode != RESULT_OK || u == null) { dropIfEmpty(); return }
                 loadPdf(u)
             }
+            REQ_INSERT -> data?.data?.takeIf { resultCode == RESULT_OK }?.let { editor.insertImage(it) }
             REQ_IMPORT -> {
                 if (resultCode != RESULT_OK || data == null) { dropIfEmpty(); return }
                 val uris = ArrayList<Uri>()
@@ -1514,7 +1519,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 pageView.paste(); updateUndo()
             }
             if (p.done) {
-                items += Triple(R.drawable.ic_title, "글 넣기") { if (pageView.tool != PageView.TOOL_SELECT) setTool(PageView.TOOL_SELECT); editor.placeText() }
+                items += Triple(R.drawable.ic_add, "넣기(글·표·그림·도형·수식)") { if (pageView.tool != PageView.TOOL_SELECT) setTool(PageView.TOOL_SELECT); editor.place() }
+                items += Triple(R.drawable.ic_match_case, "찾아 바꾸기") { editor.findReplace() }
                 items += Triple(R.drawable.ic_text_fields, "글 모아 보기") { editor.showAllText() }
                 items += Triple(R.drawable.ic_spellcheck, "문맥 검사") { editor.showContext() }
             }
@@ -1628,6 +1634,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         const val REQ_IMPORT = 2
         const val REQ_PDF = 3
         const val REQ_SCAN = 4
+        const val REQ_INSERT = 5
         val MODES = listOf(Triple(PageView.Mode.VECTOR, R.drawable.ic_format_shapes, "재구성 보기"),
             Triple(PageView.Mode.SCAN, R.drawable.ic_document_scanner, "스캔 보기(보정한 사진)"),
             Triple(PageView.Mode.PHOTO, R.drawable.ic_image, "원본 사진 보기"))

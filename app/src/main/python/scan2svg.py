@@ -7929,7 +7929,23 @@ def svg_text(el):
     a += [f'fill="{to_hex(el["bgr"])}"', 'xml:space="preserve"', f'data-match="{el["score"]:.2f}"']
     if el.get("id"):
         a.insert(0, f'id="{el["id"]}"')
-    return f"<text {' '.join(a)}>{escape(el['text'])}</text>"
+    y = el["y"] - (el.get("rise") or 0.0)
+    if el.get("rise"):
+        a = [f'y="{_n(y)}"' if q.startswith('y="') else q for q in a]
+    if el.get("fb"):                 # 굵은 글꼴이 없어 테두리를 덧그려 굵게
+        a.append(f'stroke="{to_hex(el["bgr"])}" stroke-width="{_n(0.035 * el["size"])}" stroke-linejoin="round"')
+    if el.get("sk"):                 # 기울인 글꼴이 없어 비스듬히
+        a.append(f'transform="matrix(1 0 -0.21 1 {_n(0.21 * y)} 0)"')
+    t = f"<text {' '.join(a)}>{escape(el['text'])}</text>"
+    if el.get("ul") or el.get("st") or el.get("hl"):
+        w = t_len(fc.pil(el["size"]), el["text"], el.get("lang")) + el["text"].count(" ") * el.get("wsp", 0.0)
+        s, c = el["size"], to_hex(el["bgr"])
+        if el.get("hl"):
+            t = f'<rect x="{_n(el["x"] - 0.04 * s)}" y="{_n(y - 0.88 * s)}" width="{_n(w + 0.08 * s)}" height="{_n(1.14 * s)}" fill="{el["hl"]}"/>' + t
+        for on, dy in ((el.get("ul"), 0.13), (el.get("st"), -0.33)):
+            if on:
+                t += f'<line x1="{_n(el["x"])}" y1="{_n(y + dy * s)}" x2="{_n(el["x"] + w)}" y2="{_n(y + dy * s)}" stroke="{c}" stroke-width="{_n(max(0.8, 0.055 * s))}"/>'
+    return t
 
 
 def write_svg(path, W, H, page_mm, layers, reference=None, review=None):
