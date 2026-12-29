@@ -53,6 +53,8 @@ class PageView(ctx: Context) : View(ctx) {
         fun onSelectMoved(dx: Float, dy: Float) {}
         /** 고르기 도구: 고른 것을 (ax, ay)를 그대로 두고 k배로 키우거나 줄였다 */
         fun onSelectScaled(k: Float, ax: Float, ay: Float) {}
+        /** 표의 선을 끌었다: row면 i번째 가로선, 아니면 i번째 세로선을 d만큼 */
+        fun onGuide(row: Boolean, i: Int, d: Float) {}
         /** 고르기 도구: 쪽 좌표 (x, y)를 두 번 톡(글자면 그 문단을 바로 고치기) */
         fun onSelectDoubleTap(x: Float, y: Float) {}
     }
@@ -87,6 +89,58 @@ class PageView(ctx: Context) : View(ctx) {
         if (dx == 0f && dy == 0f) return
         m.postTranslate(dx, dy)
         clampPan(); afterMove()
+    }
+
+    /** 쪽 그림에서 상자 자리를 오려 온다(글 속에 놓인 그림을 글 칸 안에서도 보여 주게) */
+    fun cropPage(r: RectF): Bitmap? {
+        val b = base ?: return null
+        val k = b.width / viewW
+        val x0 = (r.left * k).toInt().coerceIn(0, b.width - 1); val y0 = (r.top * k).toInt().coerceIn(0, b.height - 1)
+        val x1 = Math.ceil((r.right * k).toDouble()).toInt().coerceIn(x0 + 1, b.width); val y1 = Math.ceil((r.bottom * k).toDouble()).toInt().coerceIn(y0 + 1, b.height)
+        return try { Bitmap.createBitmap(b, x0, y0, x1 - x0, y1 - y0) } catch (_: Throwable) { null }
+    }
+
+    fun toPagePoint(x: Float, y: Float): FloatArray = toPage(x, y)
+
+    /** 화면 가운데의 쪽 좌표(어디에 넣을지 안 정했을 때) */
+    fun centerPoint(): FloatArray = toPage(width / 2f, height / 2f).also { it[0] = it[0].coerceIn(0f, viewW); it[1] = it[1].coerceIn(0f, viewH) }
+
+    /** 끌어서 표의 줄 높이·칸 너비를 바꾸는 선(쪽 좌표) */
+    class Guide(val row: Boolean, val i: Int, val pos: Float, val from: Float, val to: Float)
+    var guides: List<Guide> = emptyList()
+        set(v) { field = v; guide = null; invalidate() }
+    private var guide: Guide? = null
+    private var guideD = 0f
+    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+
+    private fun guideAt(x: Float, y: Float): Guide? {
+        val tol = minOf(Ui.dp(context, 11f), maxOf(Ui.dp(context, 4f), 0.3f * guideGap()))
+        return guides.map { g ->
+            val r = pageToView(if (g.row) RectF(g.from, g.pos, g.to, g.pos) else RectF(g.pos, g.from, g.pos, g.to))
+            val across = if (g.row) kotlin.math.abs(y - r.top) else kotlin.math.abs(x - r.left)
+            val along = if (g.row) x > r.left - tol && x < r.right + tol else y > r.top - tol && y < r.bottom + tol
+            g to if (along) across else 1e9f
+        }.minByOrNull { it.second }?.takeIf { it.second < tol }?.first
+    }
+
+    /** 화면에서 가장 좁은 줄·칸의 폭. 손잡이가 칸보다 커지지 않게 */
+    private fun guideGap(): Float = listOf(true, false).mapNotNull { r ->
+        guides.filter { it.row == r }.map { it.pos }.sorted().zipWithNext { a, b -> b - a }.minOrNull()
+    }.minOrNull()?.times(scale()) ?: 1e6f
+
+    private fun drawGuides(c: Canvas) {
+        if (tool != TOOL_SELECT || guides.isEmpty()) return
+        val gap = guideGap()
+        for (g in guides) {
+            val on = g === guide
+            val p = g.pos + if (on) guideD else 0f
+            val r = pageToView(if (g.row) RectF(g.from, p, g.to, p) else RectF(p, g.from, p, g.to))
+            guidePaint.color = Ui.ACCENT
+            if (on) { guidePaint.strokeWidth = Ui.dp(context, 2f); c.drawLine(r.left, r.top, r.right, r.bottom, guidePaint) }
+            guidePaint.strokeWidth = minOf(Ui.dp(context, 4f), maxOf(Ui.dp(context, 1.5f), 0.09f * gap))      // 가운데의 짧은 손잡이
+            val h = minOf(Ui.dp(context, 9f), 0.2f * gap); val cx = r.centerX(); val cy = r.centerY()
+            if (g.row) c.drawLine(cx - h, cy, cx + h, cy, guidePaint) else c.drawLine(cx, cy - h, cx, cy + h, guidePaint)
+        }
     }
 
     // 고르기 도구: 고른 요소 표시(쪽 좌표)
@@ -612,7 +666,7 @@ class PageView(ctx: Context) : View(ctx) {
 
     private fun selectTouch(e: MotionEvent, stylus: Boolean): Boolean {
         if (e.pointerCount > 1) {
-            selPending = false; selExtending = false
+            selPending = false; selExtending = false; guide = null
             if (selDragging) cancelDrag()
             return gesture(e)
         }
@@ -630,6 +684,8 @@ class PageView(ctx: Context) : View(ctx) {
                     return true
                 }
                 selDown = p; selDownScreen = floatArrayOf(e.x, e.y); selDownTime = now
+                guide = guideAt(e.x, e.y); guideD = 0f
+                if (guide != null) { invalidate(); return true }
                 val hc = handleCenter()
                 val sc = sizeCenter()
                 if (sc != null && hypot(e.x - sc[0], e.y - sc[1]) < Ui.dp(context, 26f) &&
@@ -661,6 +717,7 @@ class PageView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_MOVE -> when {
+                guide != null -> { guideD = if (guide!!.row) p[1] - selDown[1] else p[0] - selDown[0]; invalidate() }
                 selScaling -> {
                     val u = marksBox()
                     // 대각선 쪽으로 끈 만큼(가로세로 비율은 그대로)
@@ -692,6 +749,12 @@ class PageView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val up = e.actionMasked == MotionEvent.ACTION_UP
                 when {
+                    guide != null -> {
+                        val g = guide!!; val d = guideD
+                        guide = null; guideD = 0f; invalidate()
+                        if (up && kotlin.math.abs(d) * scale() > Ui.dp(context, 5f)) callback?.onGuide(g.row, g.i, d)
+                        else if (up) { callback?.onSelectTap(p[0], p[1]); markTapUp(e) }
+                    }
                     selScaling -> {
                         selScaling = false
                         val u = marksBox(); val k = scaleK
@@ -1223,6 +1286,7 @@ class PageView(ctx: Context) : View(ctx) {
             c.drawLine(hx + a, hy + a, hx + a - h, hy + a, handleLine); c.drawLine(hx + a, hy + a, hx + a, hy + a - h, handleLine)
             c.drawLine(hx - a, hy - a, hx - a + h, hy - a, handleLine); c.drawLine(hx - a, hy - a, hx - a, hy - a + h, handleLine)
         }
+        drawGuides(c)
         // 옮기기 손잡이(✥): 이것을 눌러 끌어야 옮겨진다
         handleCenter()?.let { (hx, hy) ->
             val r = Ui.dp(context, 17f)

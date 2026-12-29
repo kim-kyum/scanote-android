@@ -213,7 +213,7 @@ object Ui {
      * 단추 아래에 작은 창(색 고르기·굵기 고르기 등)을 띄운다. 화면 밖으로 나가지 않게 자리와 크기를 맞추고,
      * 다 들어가지 않으면 안에서 위아래로 밀어 본다. 내용이 바뀌면 [fitPopup]을 다시 부른다.
      */
-    fun popup(anchor: View, content: View): PopupWindow {
+    fun popup(anchor: View, content: View, focus: Boolean = true): PopupWindow {   // focus=false: 자판을 그대로 둔다
         val ctx = anchor.context
         val box = LinearLayout(ctx).apply {
             background = round(SURFACE, dp(ctx, 24f), if (NIGHT) LINE else 0, if (NIGHT) dpi(ctx, 1) else 0)
@@ -221,7 +221,7 @@ object Ui {
             setPadding(p, p, p, p)
             addView(android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(content) })
         }
-        return PopupWindow(box, 1, 1, true).apply {
+        return PopupWindow(box, 1, 1, focus).apply {
             elevation = dp(ctx, 8f)
             isOutsideTouchable = true
             val (x, y) = fitPopup(this, anchor)
@@ -308,7 +308,7 @@ object Ui {
     }
 
     /**
-     * 나눔 단추(재구성|스캔|원본, 최근 순|이름 순): 한 칸 안에 여럿, 고른 것만 잉크로 칠한다.
+     * 나눔 단추(변환본|스캔|원본, 최근 순|이름 순): 한 칸 안에 여럿, 고른 것만 잉크로 칠한다.
      * 아이콘이 없으면 글자만. pick(i)는 사용자가 누를 때만 부른다(set(i)는 조용히 표시만).
      */
     class Seg(ctx: Context, private val items: List<Pair<Int?, String>>, size: Float = 14f, h: Int = 40,
@@ -474,7 +474,7 @@ object Ui {
             a.contentResolver.openOutputStream(uri)?.use { o -> src.inputStream().use { it.copyTo(o) } }
             toast(a, "저장했어요")
         } catch (e: Exception) {
-            toast(a, "저장 실패: $e")
+            toast(a, "저장하지 못했어요")
         }
     }
 }

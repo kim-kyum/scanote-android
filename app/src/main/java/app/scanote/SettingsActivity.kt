@@ -50,7 +50,7 @@ class SettingsActivity : Activity() {
         val n = Pipeline.userFontDir(a).listFiles()?.count { it.isFile } ?: 0
         row("글꼴 추가", if (n > 0) "지금까지 ${n}개 추가했어요" else "원본에 쓰인 글꼴 파일을 넣으면 더 똑같아져요", null) { pickFonts() }
         head("앱")
-        if (Outbox.available) switch("스캔 자료 보내기", "변환한 쪽의 사진과 결과를 앱을 만든 PC로 보내 인식을 고치는 데 써요. 한 쪽에 몇 MB이고 모바일 데이터도 써요. " +
+        if (Outbox.available) switch("스캔 자료 보내기", "변환한 쪽의 사진과 결과를 개발자에게 보내 인식을 더 정확하게 고쳐요. 한 쪽에 몇 MB이고 모바일 데이터도 써요. " +
             "앱이 갑자기 꺼졌을 때의 기록도 함께 보내요. 필기와 문서 이름은 보내지 않아요" + (Outbox.count(a).let { if (it > 0) ". ${it}쪽이 남았어요" else "" }),
             Settings.sendScans(a)) { Settings.setSendScans(a, it); if (!it) Outbox.clear(a) }
         row("예시 시험지로 해 보기", "연습용 사진으로 새 문서를 만들어요", null) {
@@ -61,18 +61,18 @@ class SettingsActivity : Activity() {
         row("저장 위치", Saver.WHERE, null) {}
         if (Updater.available) {
             val t = Ui.text(a, "업데이트 확인", 14f, bold = true)
-            row("버전 ${BuildConfig.VERSION_NAME}", "", t) {
+            row("버전 ${BuildConfig.VERSION_CODE}", "", t) {
                 t.text = "확인하고 있어요"
                 Updater.check(a, force = true) { r ->
                     t.text = "업데이트 확인"
                     Ui.toast(a, when (r) {
-                        true -> "새 버전이 있어요(${Updater.info?.name}). 첫 화면 위의 '업데이트'를 누르세요"
+                        true -> "새 버전이 있어요(${Updater.info?.code}). 첫 화면 위의 '업데이트'를 누르세요"
                         false -> "지금 최신 버전이에요"
-                        null -> "서버에 연결하지 못했어요. PC가 꺼져 있을 수 있어요"
+                        null -> "지금은 확인할 수 없어요. 잠시 뒤 다시 해 보세요"
                     })
                 }
             }
-        } else row("버전 ${BuildConfig.VERSION_NAME}", "", null) {}
+        } else row("버전 ${BuildConfig.VERSION_CODE}", "", null) {}
 
         val sc = android.widget.ScrollView(a).apply { isVerticalScrollBarEnabled = false; addView(box) }
         val top = Ui.row(a).apply {
@@ -99,11 +99,9 @@ class SettingsActivity : Activity() {
         // 무엇을 넣으면 좋은지 먼저 알려 준다(한컴 문서의 본문 글꼴은 무료로 앱에 넣을 수 없어서, 사용자가 가진 글꼴을 넣는 게 가장 정확하다)
         AlertDialog.Builder(this).setTitle("글꼴 추가")
             .setMessage(
-                "원본 문서에 쓰인 글꼴 파일(.ttf .otf .ttc)을 넣으면 재구성이 더 똑같아져요.\n\n" +
-                "한컴(한글) 문서: PC의 C:\\Windows\\Fonts(또는 한컴 오피스 글꼴 폴더)에서 " +
-                "'함초롬바탕', '함초롬돋움', 'HY신명조', 'HY견고딕' 같은 글꼴 파일을 폰으로 옮겨 여기서 고르세요.\n" +
-                "워드 문서: '맑은 고딕', '바탕' 등.\n" +
-                "넣은 글꼴은 이 기기 안에서만 써요. 없으면 닮은 무료 글꼴로 대신해요."
+                "원래 문서에 쓰인 글꼴 파일(.ttf .otf .ttc)을 넣으면 변환본이 더 똑같아져요. 없으면 닮은 무료 글꼴을 써요.\n\n" +
+                "학교 시험지와 유인물에는 함초롬바탕, HY신명조, 맑은 고딕이 많이 쓰여요. PC에 있는 글꼴 파일을 폰으로 옮긴 뒤 골라 주세요.\n\n" +
+                "넣은 글꼴은 이 기기 안에서만 써요."
             )
             .setPositiveButton("파일 고르기") { _, _ ->
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")

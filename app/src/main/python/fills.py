@@ -215,7 +215,12 @@ def complete(shapes, illus, tables, flat, u, black, S, log=lambda *_: None):
                         Y_ = np.clip((y_ + sy * t_ - 0.5), 0, gray.shape[0] - 1).astype(np.float32)[None]
                         v_ = cv2.remap(gray, X_, Y_, cv2.INTER_LINEAR)[0].astype(np.float32)
                         if v_.min() < 0.5 * (255 + _lum(e["bgr"])) + 15:
-                            ds.append(float(t_[int(v_.argmin())]))
+                            # 꼭짓점 자리에 이미 잉크가 있으면 각진 모서리다: 가장 진한 점은 안쪽 구석의 티일 수 있다(1060)
+                            j_ = int(np.argmax(v_ <= 0.5 * (float(np.percentile(v_, 90)) + float(v_.min()))))
+                            k_ = j_
+                            while k_ + 1 < len(v_) and v_[k_ + 1] <= v_[k_]:
+                                k_ += 1
+                            ds.append(0.0 if t_[j_] <= 0.5 * e["sw"] + 0.5 else float(t_[k_]))
                     if len(ds) >= 3 and np.ptp(ds) < 3 * u + 1.5 and np.median(ds) > 1.6 * u:
                         e["rx"] = round(min(float(np.median(ds)) / (1 - math.sqrt(0.5)), 0.4 * min(e["w"], e["h"])), 1)
                 n["tidy"] += 1
@@ -275,6 +280,22 @@ def complete(shapes, illus, tables, flat, u, black, S, log=lambda *_: None):
             if on[i] and dist[i] < 4:
                 on[i] = sum(j != i and on[j] and (abs(d[1] - c[1]) < 4 or abs(d[0] - c[0]) < 4) and np.linalg.norm(col[i] - col[j]) < 1.5
                             for j, d in enumerate(cells)) >= 1
+        # 한 줄(머리칸)의 절반 넘게 같은 색인데 한두 칸만 빠졌으면 그 칸도 같은 색이다: 인쇄 망점이 성겨 고르지 않게 재졌을 뿐(1060)
+        for y in sorted({round(c[1]) for c in cells}):
+            row = [i for i, c in enumerate(cells) if abs(c[1] - y) < 4]
+            have = [i for i in row if on[i]]
+            if len(have) < 2 or 2 * len(have) < len(row):
+                continue
+            C = np.median(np.stack([col[i] for i in have]), 0)
+            for i in row:
+                x0, y0, x1, y1 = [int(v) for v in (cells[i][0] + g, cells[i][1] + g, cells[i][2] - g, cells[i][3] - g)]
+                if on[i]:
+                    if np.linalg.norm(col[i] - C) < 5:      # 같은 줄의 칸은 같은 잉크다
+                        col[i] = C
+                elif x1 - x0 > 6 and y1 - y0 > 6:
+                    m = np.median(lab[y0:y1, x0:x1].reshape(-1, 3), 0)
+                    if np.linalg.norm(m - S.WHITE) > 0.35 * np.linalg.norm(C - S.WHITE) and np.linalg.norm(m - C) < 6:
+                        on[i], col[i] = True, C
         if sum(on) == len(cells) and max(d for d in dist if d is not None) < 4:   # 표 전체가 조금 어두운 것은 채움이 아니다
             continue
         runs = []
@@ -308,3 +329,418 @@ def complete(shapes, illus, tables, flat, u, black, S, log=lambda *_: None):
             n["cells"] += 1
     illus[:] = [g for g in illus if g.get("type") != "group" or g["items"]]
     return n
+
+
+def regions(shapes, illus, others, tables, flat, u, S):
+    """선으로 둘러싸인 자리의 아주 옅은 칠(회색 5% 안팎)을 되살린다(1060: 판의 경계 그림이 속 빈 테두리만 남았다).
+    색 나누기는 종이와 거의 같은 색을 버리지만, 넓은 자리의 가운데 값은 또렷이 다르다. 채운 자리의 수를 돌려준다"""
+    H, W = flat.shape[:2]
+    gray = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    med = cv2.medianBlur(gray, max(5, int(9 * u)) | 1)
+    # 망점(성긴 검은 점)은 벽이 아니다: 살짝 흐리게 한 그림에서도 진한 것만 선으로 본다
+    wall = cv2.dilate((cv2.GaussianBlur(gray, (0, 0), 1.4) < np.minimum(178, med.astype(np.int16) - 28)).astype(np.uint8), np.ones((3, 3), np.uint8))
+    wall |= (med < 130).astype(np.uint8)
+    soft = ((med < 250) & (med > 140) & (wall == 0)).astype(np.uint8)
+    r = int(3 * u) + 1
+    core = cv2.morphologyEx(soft, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    if not core.any():
+        return 0
+    free = (wall == 0).astype(np.uint8)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(free, connectivity=4)
+    hit = np.bincount(cc[core > 0], minlength=n)
+    lab, now, k = S.to_lab(flat).astype(np.float32), None, 0
+    for i in np.argsort(-hit):
+        a, h_ = int(st[i, 4]), int(hit[i])
+        if i == 0:
+            continue
+        if h_ < (16 * u) ** 2:
+            break
+        x, y, w, h = (int(v) for v in st[i, :4])
+        if a > 0.12 * H * W or h_ < 0.45 * a or x < 3 or y < 3 or x + w > W - 3 or y + h > H - 3:
+            continue
+        if any(t["bbox"][0] - 4 <= x and t["bbox"][1] - 4 <= y and x + w <= t["bbox"][2] + 4 and y + h <= t["bbox"][3] + 4 for t in tables):
+            continue
+        m = cc[y:y + h, x:x + w] == i
+        q = lab[y:y + h, x:x + w][m]
+        c = np.median(q, 0) if (np.linalg.norm(q - np.median(q, 0), axis=1) < 6).mean() > 0.6 else q.mean(0)      # 망점이 뚜렷하면 고르게 본 밝기
+        d = float(np.linalg.norm(c - S.WHITE))
+        z = med[y:y + h, x:x + w][m]
+        if d < 2.6 or np.percentile(z, 80) - np.percentile(z, 20) > 14:
+            continue
+        if now is None:
+            now = S.render([e for e in list(shapes) + list(illus) + list(others) if e.get("type") != "text"], W, H)
+        if (now[y:y + h, x:x + w][m].min(1) > 250).mean() < 0.7:      # 이미 칠이 있다
+            continue
+        g = int(1.5 * u) + 2
+        X0, Y0, X1, Y1 = max(0, x - 8), max(0, y - 8), min(W, x + w + 8), min(H, y + h + 8)
+        M = (cc[Y0:Y1, X0:X1] == i).astype(np.uint8)
+        # 속의 글자·작은 그림 자리는 메우고, 테두리 선의 가운데까지 넓힌다
+        cn, _ = cv2.findContours(cv2.dilate(M, np.ones((2 * g + 1, 2 * g + 1), np.uint8)), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+        F = np.zeros_like(M)
+        big = [t for t in cn if cv2.contourArea(t) >= (14 * u) ** 2]
+        cv2.drawContours(F, cn, -1, 1, cv2.FILLED)
+        holes = cv2.connectedComponentsWithStats(((F == 0)).astype(np.uint8), connectivity=4)
+        for j in range(1, holes[0]):
+            bx, by, bw, bh, ba = holes[2][j]
+            if bx > 0 and by > 0 and bx + bw < F.shape[1] and by + bh < F.shape[0] and ba < (14 * u) ** 2:
+                F[holes[1] == j] = 1
+        subs = S.trace_mask(F) if big else None
+        if not subs:
+            continue
+        shapes.insert(0, S.shift_el(dict(type="path", subpaths=subs, bgr=S.lab_to_bgr(c)), X0, Y0))
+        k += 1
+    return k
+
+
+def faint_lines(shapes, illus, unread, others, texts, flat, u, S):
+    """테두리로 둘러싸인 그림 속에서 아직 그려지지 않은 옅은 선(벌집 무늬 따위, 1060). 여러 토막이 모여 무늬를 이룰 때만 그린다.
+    그려 넣은 선의 수를 돌려준다"""
+    import drawing
+    H, W = flat.shape[:2]
+    gray = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    now = cv2.cvtColor(S.render(list(others) + list(unread) + list(shapes) + list(illus) + list(texts), W, H), cv2.COLOR_BGR2GRAY)
+    ink = (now < 200).astype(np.uint8)
+    cn, _ = cv2.findContours(cv2.dilate(ink, np.ones((5, 5), np.uint8)), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    k, word = 0, None
+    for c in cn:
+        x, y, w, h = cv2.boundingRect(c)
+        if min(w, h) < 120 * u or w * h > 0.35 * H * W or cv2.contourArea(c) < 0.8 * w * h:
+            continue
+        m = np.zeros((h, w), np.uint8)
+        cv2.drawContours(m, [c - [x, y]], -1, 1, cv2.FILLED)
+        base = cv2.erode(m, np.ones((int(5 * u) | 1,) * 2, np.uint8))
+        m = cv2.erode(m, np.ones((int(9 * u) | 1,) * 2, np.uint8))
+        if word is None:                                  # 글자 자리는 보지 않는다
+            word = (S.render(list(texts), W, H).min(2) < 200).astype(np.uint8)
+            word = cv2.dilate(word, np.ones((int(7 * u) | 1, int(13 * u) | 1), np.uint8))
+        nt = int((word[y:y + h, x:x + w] & m).sum())
+        m &= 1 - word[y:y + h, x:x + w]
+        if nt > 0.12 * w * h:                             # 글 상자
+            continue
+        g = cv2.GaussianBlur(gray[y:y + h, x:x + w], (0, 0), 1.2)
+        hat = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(9 * u) | 1,) * 2))
+        line = ((hat > 8) & (m > 0)).astype(np.uint8)
+        left = line & (1 - cv2.dilate(ink[y:y + h, x:x + w], np.ones((5, 5), np.uint8)))
+        left = cv2.morphologyEx(left, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) & m
+        n, cc, st, _ = cv2.connectedComponentsWithStats(left, connectivity=8)
+        dt = cv2.distanceTransform(left, cv2.DIST_L2, 3)
+        size = np.hypot(st[:, 2], st[:, 3])
+        keep = [i for i in range(1, n) if size[i] >= 10 * u and st[i, 4] >= 1.6 * size[i] and dt[cc == i].max() < 4.5 * u]
+        tot = sum(st[i, 4] for i in keep) / (4 * u)       # 이어 붙인 길이 어림
+        wide = np.isin(cc, keep)
+        if tot < 500 * u or sum(size[i] >= 30 * u for i in keep) < 3 or \
+                np.ptp(np.nonzero(wide.any(0))[0]) < 0.4 * w or np.ptp(np.nonzero(wide.any(1))[0]) < 0.4 * h:
+            continue
+        # 이미 그려진 것들을 스캔의 진하기로 가른다: 옅은 것은 같은 무늬의 토막이라 버리고 무늬 전체를 한 굵기·한 색으로 다시 그린다
+        #  (토막마다 따로 굵기와 진하기가 달라 얼룩덜룩했다)
+        ins = []
+
+        def walk(L_, top):
+            for q in L_:
+                if q["type"] == "group":
+                    if not q.get("table"):
+                        walk(q["items"], False)
+                elif q["type"] in ("path", "line", "ellipse", "rect"):
+                    a, b, e, f = S.el_bbox(q, W, H)
+                    if a < x - 4 or b < y - 4 or e > x + w + 4 or f > y + h + 4 or (e - a > 0.9 * w and f - b > 0.9 * h):
+                        continue
+                    M = S.shape_mask(q, (f - b, e - a), a, b) > 160
+                    if M.sum() >= 4:
+                        ins.append((L_, q, float(np.percentile(gb[b - y0:f - y0, a - x0:e - x0][M], 25)), M, (a, b, e, f)))
+        x0, y0 = max(0, x - 12), max(0, y - 12)
+        gb = cv2.GaussianBlur(gray[y0:y + h + 12, x0:x + w + 12], (0, 0), 1.0)
+        for L_ in (shapes, illus, unread):
+            walk(L_, True)
+        big = [v for _, _, v, M, _ in ins if M.sum() > 90 * u * u]
+        lim = min(122.0, float(np.percentile(big, 10)) + 40) if big else 0.0
+        full = ((hat > 8) & (base > 0)).astype(np.uint8)
+        full &= 1 - word[y:y + h, x:x + w]
+        tone = int(np.clip(np.percentile(gray[y:y + h, x:x + w][wide & (dt > 1.2 * u)], 30), 90, 215))
+        if tone < lim + 15:
+            continue
+        for _, q, v, M, (a, b, e, f) in ins:
+            if v <= lim:
+                M = cv2.dilate(np.pad(M.astype(np.uint8), 6), np.ones((7, 7), np.uint8))
+                a0, b0 = a - 6 - x, b - 6 - y
+                X0, Y0, X1, Y1 = max(0, a0), max(0, b0), min(w, a0 + M.shape[1]), min(h, b0 + M.shape[0])
+                full[Y0:Y1, X0:X1] &= 1 - M[Y0 - b0:Y1 - b0, X0 - a0:X1 - a0]
+        res = drawing.vectorize(full, u)
+        if not res:
+            continue
+        its = [e for e in drawing.elements((max(1.6 * u, 0.45 * res[0]), res[1]), x, y, np.uint8([tone] * 3))
+               if np.hypot(*np.subtract(S.el_bbox(e, W, H, 0)[2:], S.el_bbox(e, W, H, 0)[:2])) >= 7 * u]
+        if len(its) < 6:
+            continue
+        for L_, q, v, M, _ in ins:
+            if v > lim:
+                L_[:] = [t for t in L_ if t is not q]
+        for L_ in (illus, unread):
+            L_[:] = [t for t in L_ if t["type"] != "group" or t["items"]]
+        illus.insert(0, dict(type="group", items=its))
+        k += len(its)
+    return k
+
+
+def _spot(t):
+    """글 요소의 가운데쯤(px) 또는 None"""
+    f = t.get("fit")
+    if f is not None:
+        return f.x0 + f.W / 2, f.y0 + f.H / 2
+    if t.get("x") is not None and t.get("y") is not None:
+        z = float(t.get("size", 0) or 0)
+        return float(t["x"]) + 0.3 * z, float(t["y"]) - 0.35 * z
+    return None
+
+
+def _missed(R, G, near, shapes, gray, e0, e1, m, u):
+    """같은 세로줄에서 모양으로 잡히지 못한 짝(글자로 보고 떼어 낸 막대·딱지)을 스캔에서 찾아 R에 넣고 그 번호들을 돌려준다"""
+    t = max(2, int(0.12 * (e1 - e0)))
+    xs = [(int(e0) + 2, int(e0) + 2 + t), (int(e1) - 2 - t, int(e1) - 2)]
+    # 이미 찾은 짝의 밝기를 기준으로(요소의 색은 잉크색으로 바뀌어 있을 수 있다)
+    ref = float(np.median([gray[int(R[j][3]) + 4:int(R[j][5]) - 4, a:b].mean() for j in near for a, b in xs]))
+    if ref > 205:
+        return []
+    out, H = [], gray.shape[0]
+    for dx in (0, 2, -2, 4, -4, 6, -6):                   # 스캔이 살짝 기울어 몇 px 옆에 있을 수 있다
+        dx = int(round(dx * u))
+        if xs[0][0] + dx < 0:
+            continue
+        ok = np.all([np.abs(gray[:, a + dx:b + dx].mean(1) - ref + 8) < 50 for a, b in xs], 0)
+        d = np.flatnonzero(np.diff(np.r_[0, ok.astype(int), 0]))
+        for y0, y1 in zip(d[::2], d[1::2]):
+            if not 0.8 * m < y1 - y0 < 1.2 * m or any(R[j][3] < y1 and R[j][5] > y0 for j in G + out):
+                continue
+            # 옆은 종이여야 한다(더 큰 면의 일부가 아니다)
+            side = [gray[y0:y1, max(0, int(e0 + dx - 9 * u)):max(1, int(e0 + dx - 6 * u))], gray[y0:y1, int(e1 + dx + 6 * u):int(e1 + dx + 9 * u)]]
+            if any(s_.size == 0 or np.median(s_) < 215 for s_ in side):
+                continue
+            q = dict(type="rect", x=e0, y=float(y0), w=e1 - e0, h=float(y1 - y0), rx=0.0, bgr=R[near[0]][1]["bgr"])
+            shapes.append(q)
+            R.append([shapes, q, e0, float(y0), e1, float(y1), R[near[0]][6], True])
+            out.append(len(R) - 1)
+    return out
+
+
+def alike(shapes, illus, unread, texts, flat, u, S):
+    """같은 모양으로 되풀이된 것(제목 앞의 막대, A·B·C 딱지, 나란한 상자)은 크기를 하나로 맞춘다(사용자: "동일 내지 유사한 개체일
+    경우 같은 크기 비율이면"). 막대그래프처럼 크기가 곧 값인 것은 건드리지 않는다. 맞춘 개체의 수를 돌려준다"""
+    H, W = flat.shape[:2]
+    R = []                                                # [목록, 요소, x0, y0, x1, y1, 색, 칠인가]
+
+    def walk(L):
+        for q in L:
+            if q["type"] == "group":
+                if not q.get("table") and not q.get("_fig") and len(q["items"]) <= 12:
+                    walk(q["items"])
+                continue
+            if q.get("bgr") is None or q["type"] not in ("rect", "path"):
+                continue
+            fill = q.get("stroke") is None
+            if q["type"] == "path" and not fill:
+                continue
+            if q["type"] == "rect":
+                b = (q["x"], q["y"], q["x"] + q["w"], q["y"] + q["h"])
+            else:
+                b = _pts(q, S)
+                if b is None or not len(b):
+                    continue
+                b = (*map(float, b.min(0)), *map(float, b.max(0)))
+            w, h = b[2] - b[0], b[3] - b[1]
+            if min(w, h) < 5 * u or max(w, h) < 16 * u or max(w, h) > 0.3 * W or max(w, h) > 12 * min(w, h):
+                continue
+            if q["type"] == "path":
+                a = float((S.shape_mask(q, (int(h) + 3, int(w) + 3), int(b[0]) - 1, int(b[1]) - 1) > 110).sum())
+                if a < 0.86 * w * h:
+                    continue
+            R.append([L, q, *b, S.to_lab(np.uint8(q["bgr"])[None, None])[0, 0].astype(np.float32), fill])
+    walk(shapes)
+    walk(illus)
+    gray = cv2.blur(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), (3, 5))
+    n, used, found, word = 0, set(), len(R), None
+    for ax in (0, 1):                                     # 0: 세로로 줄지은 것(왼쪽·오른쪽이 같다), 1: 가로로 나란한 것(위·아래가 같다)
+        for i in range(len(R)):
+            if i in used:
+                continue
+            a = R[i]
+            p, o = 2 + ax, 3 - ax                         # 맞닿아야 할 변의 자리 / 크기가 흔들리는 쪽
+            G = [j for j, b in enumerate(R) if j not in used and b[7] == a[7] and abs(b[p] - a[p]) < 6 * u and abs(b[p + 2] - a[p + 2]) < 6 * u]
+            # 왼쪽(위)만 맞고 크기가 다른 개체가 있으면 막대그래프일 수 있다(막대마다 색이 다르기도 하다)
+            odd = [j for j, b in enumerate(R) if j not in G and b[7] == a[7] and
+                   (abs(b[p] - a[p]) < 6 * u or abs(b[p + 2] - a[p + 2]) < 6 * u) and
+                   abs((b[o + 2] - b[o]) - (a[o + 2] - a[o])) < 0.15 * (a[o + 2] - a[o])]
+            if len(G) < 2 or odd:
+                continue
+            G.sort(key=lambda j: R[j][o])
+            if any(R[k][o] - R[j][o + 2] < 6 * u for j, k in zip(G, G[1:])):      # 붙어 있는 칸(쌓은 막대, 표의 칠)
+                continue
+            z = np.array([R[j][o + 2] - R[j][o] for j in G])
+            m = float(np.median(z))
+            # 셋 이상이면 절반 넘게 거의 같을 때, 한둘은 잘못 늘어난 것으로 본다
+            most = (np.abs(z - m) < 0.1 * m + 1.5).mean()
+            if (z.max() > 1.6 * z.min() or most < 0.6) if len(G) > 2 else z.max() > 1.15 * z.min():
+                continue
+            if ax == 1 and z.max() > 1.12 * z.min():
+                continue
+            e0, e1 = float(np.median([R[j][p] for j in G])), float(np.median([R[j][p + 2] for j in G]))
+            # 색: 안의 글자가 다르듯 색도 다를 수 있다(사용자: "색 차이가 규칙적이고 크면 인정해야지"). 인쇄·그늘로 생긴 작은 차이만
+            # 하나로 모으고, 뚜렷이 다른 색은 그 색끼리 모아 그대로 둔다
+            tone, col = {}, {}
+            if a[7]:
+                left = sorted(G, key=lambda j: R[j][6][0])
+                while left:
+                    c_ = np.median([R[j][6] for j in left], 0)
+                    c_ = R[min(left, key=lambda j: np.linalg.norm(R[j][6] - c_))][6]
+                    near = [j for j in left if np.linalg.norm(R[j][6] - c_) < 16]
+                    left = [j for j in left if j not in near]
+                    c_ = S.lab_to_bgr(np.median([R[j][6] for j in near], 0))
+                    col.update({j: c_ for j in near})
+                    tone[near[0]] = near
+            same = [R[j][1] for j in G if R[j][1]["type"] == "rect"]
+            rx = float(np.median([q.get("rx", 0) for q in same])) if same else 0.0
+            sw = float(np.median([q["sw"] for q in same])) if same and not a[7] else None
+            if ax == 0 and a[7] and len(G) > 2 and e1 - e0 >= 7 * u:
+                for near in tone.values():
+                    new = _missed(R, G, near, shapes, gray, e0, e1, m, u) if len(near) > 1 else []
+                    col.update({j: col[near[0]] for j in new})
+                    G = G + new
+            for j in G:
+                L, q, x0, y0, x1, y1 = R[j][:6]
+                was_path = q["type"] == "path"
+                c = 0.5 * ((y0 + y1) if ax == 0 else (x0 + x1))
+                b = (e0, c - m / 2, e1, c + m / 2) if ax == 0 else (c - m / 2, e0, c + m / 2, e1)
+                new = dict(type="rect", x=round(b[0], 2), y=round(b[1], 2), w=round(b[2] - b[0], 2), h=round(b[3] - b[1], 2), rx=rx, bgr=col.get(j, q["bgr"]))
+                keep = {k: v for k, v in q.items() if k not in ("type", "subpaths", "x", "y", "w", "h", "rx", "bgr", "cx", "cy")}
+                if sw is not None:
+                    keep["sw"] = sw
+                q.clear()
+                q.update(keep)
+                q.update(new)
+                used.add(j)
+                n += 1
+                if not a[7]:
+                    continue
+                # 딱지의 귀퉁이·가장자리에 남은 검은 티
+                for L_ in (shapes, illus, unread):
+                    for g in [L_] + [t["items"] for t in L_ if t["type"] == "group" and not t.get("table") and not t.get("_fig")]:
+                        for t in list(g):
+                            if t is q or t.get("bgr") is None or t["type"] not in (("path",) if j < found else ("path", "ellipse", "line", "rect")) or \
+                                    j < found and t.get("stroke") is not None or any(t is R[k_][1] for k_ in G):
+                                continue
+                            v = S.el_bbox(t, W, H, 0)
+                            if v[0] >= b[0] - 4 and v[1] >= b[1] - 4 and v[2] <= b[2] + 4 and v[3] <= b[3] + 4 and \
+                                    max(v[2] - v[0], v[3] - v[1]) < 0.35 * min(b[2] - b[0], b[3] - b[1]) + 2 and \
+                                    (min(v[0] - b[0], v[1] - b[1], b[2] - v[2], b[3] - v[3]) < 3 * u) and np.mean(t["bgr"]) < np.mean(q["bgr"]) + 10 or \
+                                    j >= found and v[2] - v[0] < 1.5 * (b[2] - b[0]) + 8 and v[3] - v[1] < 1.5 * (b[3] - b[1]) + 8 and \
+                                    max(0, min(v[2], b[2]) - max(v[0], b[0])) * max(0, min(v[3], b[3]) - max(v[1], b[1])) > \
+                                    0.5 * max(1, (v[2] - v[0]) * (v[3] - v[1])) and np.mean(t["bgr"]) < 235:
+                                g[:] = [k for k in g if k is not t]
+                # 딱지 속 흰 글자: 구멍으로 남아 있던 것(또는 새로 찾은 딱지의 것)을 흰 도형으로 되살린다. 글자로 읽힌 것은 그대로
+                if (j >= found or was_path) and min(b[2] - b[0], b[3] - b[1]) > 18 * u:
+                    X0, Y0, X1, Y1 = int(b[0]) + 3, int(b[1]) + 3, int(b[2]) - 3, int(b[3]) - 3
+                    if word is None:
+                        word = [_spot(t) for t in texts]
+                    if any(p_ and X0 < p_[0] < X1 and Y0 < p_[1] < Y1 for p_ in word):
+                        continue
+                    z_ = cv2.cvtColor(flat[Y0:Y1, X0:X1], cv2.COLOR_BGR2GRAY)
+                    z_ = cv2.GaussianBlur(z_, (0, 0), 0.8)
+                    lo, hi = float(np.percentile(z_, 30)), float(np.percentile(z_, 99))
+                    M = (z_ > 0.5 * (lo + hi)).astype(np.uint8)
+                    if hi - lo > 60 and 0.03 < M.mean() < 0.45:
+                        c_, l_, t_, _ = cv2.connectedComponentsWithStats(M, connectivity=8)
+                        M = np.isin(l_, [i_ for i_ in range(1, c_) if t_[i_, 4] > 14 * u * u]).astype(np.uint8)
+                        subs = S.trace_mask(np.pad(M, 2))
+                        if subs:
+                            L.append(S.shift_el(dict(type="path", subpaths=subs, bgr=np.uint8([255, 255, 255])), X0 - 2, Y0 - 2))
+    for L_ in (illus, unread):
+        L_[:] = [t for t in L_ if t["type"] != "group" or t["items"]]
+    return n
+
+
+def tone(els, texts, flat, u, S):
+    """까맣게 눌린 넓은 칠의 제 색(1060: 진회색 달·남색 제목 띠가 새까맣게 되었다).
+    인쇄 탓인지 진짜 색인지는 그 쪽의 글자 잉크와 견주어 가른다: 글자도 똑같이 옅거나 푸르면 인쇄(토너) 탓이니 검정 그대로,
+    칠의 속 색이 글자 잉크보다 뚜렷이 밝거나 색 기운이 다르고 고르면(표준 편차가 작으면) 진짜 색이다. 바꾼 개수"""
+    H, W = flat.shape[:2]
+    dark = [e["fit"] for e in texts if e.get("fit") is not None and int(np.asarray(e["bgr"]).sum()) < 60]
+    pix = []
+    for f in dark:
+        g = flat[int(f.y0):int(f.y0 + f.H), int(f.x0):int(f.x0 + f.W)].reshape(-1, 3)
+        if len(g) > 50:
+            v = g.astype(np.int32).sum(1)
+            pix.append(np.median(g[v <= np.percentile(v, 3)], axis=0))      # 획 한가운데의 색
+    if len(pix) < 5:
+        return 0
+    ref = np.percentile(np.array(pix), 25, axis=0)
+    lr = S.to_lab(np.uint8([[ref]]))[0, 0]
+    n = 0
+    for el in [x for e in els for x in (e["items"] if e["type"] == "group" else [e])]:
+        if el.get("bgr") is None or el.get("stroke") or el["type"] not in ("path", "rect", "ellipse", "circle", "polygon") or int(np.asarray(el["bgr"]).sum()) > 60:
+            continue
+        x0, y0, x1, y1 = [int(v) for v in S.el_bbox(el, W, H)]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+        if min(x1 - x0, y1 - y0) < 14 * u:
+            continue
+        m = (S.shape_mask(el, (y1 - y0, x1 - x0), x0, y0) > 128).astype(np.uint8)
+        k = 2 * max(2, int(round(3 * u))) + 1
+        m = cv2.erode(cv2.copyMakeBorder(m, 1, 1, 1, 1, cv2.BORDER_CONSTANT), np.ones((k, k), np.uint8))[1:-1, 1:-1]
+        p = flat[y0:y1, x0:x1][m > 0]
+        if len(p) < 120 * u * u:
+            continue
+        c = np.median(p, axis=0)
+        sd = float(np.median(np.abs(p.astype(np.float32).mean(1) - c.mean()))) * 1.48
+        lc = S.to_lab(np.uint8([[c]]))[0, 0]
+        if sd > 16 or not (lc[0] - lr[0] > 9 or math.hypot(lc[1] - lr[1], lc[2] - lr[2]) > 8):
+            continue
+        el["bgr"] = np.clip((c - ref) * 255.0 / (255.0 - ref), 0, 255).round().astype(np.uint8)       # 이 쪽의 '검정'을 0으로 놓고 편다
+        n += 1
+    return n
+
+
+def give_up(shapes, illus, unread, texts, flat, u, S):
+    """도형으로 바꿔 봤지만 스캔과 다른 그림은 반듯이 편 스캔에서 그 자리를 오려 사진으로 넣는다
+    (사용자, 1060: "SVG 형태로 변환을 해보다가 안 될 것 같으면 딱 펴진 사진을 좀 넣어버렸으면"). 새 사진 상자들 [(x, y, w, h)]"""
+    import edit                      # 묶음의 자리는 edit.bbox로 잰다(S.el_bbox는 묶음이면 쪽 전체를 돌려줘 이 규칙이 한 번도 안 걸렸다)
+    H, W = flat.shape[:2]
+    cand = []
+    for g in illus:
+        if g["type"] != "group":
+            continue
+        x0, y0, x1, y1 = [int(v) for v in edit.bbox(g, W, H)]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1 + 1), min(H, y1 + 1)
+        if min(x1 - x0, y1 - y0) >= 80 * u:
+            cand.append((g, x0, y0, x1, y1, len(g["items"]) >= 12 and (flat[y0:y1, x0:x1].min(2) < 225).mean() > 0.5))
+    if not cand:
+        return []
+    cand.sort(key=lambda c: -(c[3] - c[1]) * (c[4] - c[2]))
+    pic = S.render(shapes + illus + unread + texts, W, H)[..., :3]
+    out = []
+
+    def off(x0, y0, x1, y1):
+        """색이 틀린 만큼: 스캔이나 그린 것에 색이 있는 자리 가운데 색조가 크게 다른 몫과 넓이.
+        벌집 무늬 위의 붉은 화살표와 글자가 무늬 색으로 칠해졌다(0.12~0.23). 제대로 된 그림은 모두 0.03 아래(그림 110개)"""
+        a, b = (cv2.cvtColor(cv2.GaussianBlur(q[y0:y1, x0:x1], (0, 0), 1.2 * u).astype(np.float32) / 255, cv2.COLOR_BGR2LAB) for q in (flat, pic))
+        ca, cb = np.hypot(a[..., 1], a[..., 2]), np.hypot(b[..., 1], b[..., 2])
+        bad = (np.maximum(ca, cb) > 25) & (np.hypot(a[..., 1] - b[..., 1], a[..., 2] - b[..., 2]) > 22)
+        return bad.sum() / max(1, ((a[..., 0] < 85) | (ca > 14) | (b[..., 0] < 85)).sum()), bad.sum() / u / u
+    for g, x0, y0, x1, y1, dense in cand:
+        if any(x0 >= q[0] - 3 and y0 >= q[1] - 3 and x1 <= q[0] + q[2] + 3 and y1 <= q[1] + q[3] + 3 for q in out):
+            continue
+        k, area = off(x0, y0, x1, y1)
+        if not (k > 0.07 and area > 300) and not dense:
+            continue
+        a, b = (cv2.GaussianBlur(q[y0:y1, x0:x1], (0, 0), 1.6 * u).astype(np.float32).mean(2) for q in (flat, pic))
+        ink = (a < 235) | (b < 235)
+        if not (k > 0.07 and area > 300) and (a[ink].std() < 2 or b[ink].std() > 2 and np.corrcoef(a[ink], b[ink])[0, 1] > 0.6):
+            continue
+        for q in shapes:                                       # 그림의 테두리 상자까지 사진에
+            if q["type"] == "rect" and q.get("stroke"):
+                b = edit.bbox(q, W, H)
+                m = 0.05 * max(x1 - x0, y1 - y0)
+                if b[0] <= x0 + 3 and b[1] <= y0 + 3 and b[2] >= x1 - 3 and b[3] >= y1 - 3 and x0 - b[0] < m and y0 - b[1] < m and b[2] - x1 < m and b[3] - y1 < m:
+                    x0, y0, x1, y1 = max(0, int(b[0]) - 1), max(0, int(b[1]) - 1), min(W, int(b[2]) + 2), min(H, int(b[3]) + 2)
+                    break
+        inside = lambda e: (lambda q: q[0] >= x0 - 3 and q[1] >= y0 - 3 and q[2] <= x1 + 3 and q[3] <= y1 + 3)(edit.bbox(e, W, H))
+        for pool in (shapes, illus, unread, texts):
+            pool[:] = [e for e in pool if e is not g and ("table" in e or not inside(e))]
+        out.append((x0, y0, x1 - x0, y1 - y0))
+    return out

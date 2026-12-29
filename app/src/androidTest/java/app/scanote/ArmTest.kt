@@ -42,6 +42,22 @@ class ArmTest {
         note("full start $n")
         val r = Pipeline.runPage(ctx, src(n), File(ctx.filesDir, "f_$n").apply { mkdirs() }, onLog = {}, onProgress = { f, l -> note("  $f $l") })
         note("full end ok=${r.optBoolean("ok")} ${r.optString("error")}")
+        // 1060: 글자 고치기와 문서(DOCX)·PDF 저장까지 폰용 앱에서 돌려 본다
+        val d = File(ctx.filesDir, "f_$n")
+        val js = org.json.JSONObject(File(d, "elements.json").readText()).getJSONArray("lines")
+        val ed = org.json.JSONArray()
+        for (i in 0 until js.length()) {
+            val l = js.getJSONObject(i)
+            if (!l.optBoolean("outline") && ed.length() < 4) ed.put(org.json.JSONObject().put("op", "line").put("ids", l.get("ids")).put("text", l.getString("text") + " 더함").put("right", l.get("right")))
+        }
+        File(d, "edits.json").writeText(ed.toString())
+        note("edit start"); val e = Pipeline.applyEdits(ctx, d, ed); note("edit end ok=${e.optBoolean("ok")} ${e.toString().take(300)}")
+        val py = com.chaquo.python.Python.getInstance().getModule("android_main")
+        val pg = org.json.JSONObject().put("dir", d.absolutePath).put("edits", File(d, "edits.json").absolutePath)
+        val f = File(out, "$n.docx")
+        note("docx start")
+        val w = py.callAttr("export_docx", org.json.JSONObject().put("title", "시험").put("pages", org.json.JSONArray().put(pg)).toString(), f.absolutePath, Pipeline.fontDirs(ctx), Pipeline.cacheDir(ctx).absolutePath).toString()
+        note("docx end ${f.length()} ${w.take(400)}")
     }
 
     @Test

@@ -40,11 +40,13 @@ class LineReader:
         pw = -(-max(nw, 64) // 32) * 32   # 32의 배수로 맞춰 그림 폭 가짓수를 줄인다
         x = np.ones((1, 3, H, pw), np.float32)
         x[0, :, :, :nw] = im
-        idx, prob = self.r.run(MODEL, {"x": x}, ["fetch_name_0"], argmax_seq=("fetch_name_0",))["fetch_name_0"]
+        idx, prob = self.r.run(MODEL, {"x": x}, ["fetch_name_0"], topk_seq=("fetch_name_0",))["fetch_name_0"]   # 칸마다 1~8순위
         return self._decode(idx, prob, pw / max(1, len(idx)) / k, m, w)
 
     def _decode(self, idx, prob, step, m, w):
-        text, chars, ps, i, n = "", [], [], 0, len(idx)
+        rank, rp = idx, prob
+        idx, prob = rank[:, 0], rp[:, 0]
+        text, chars, ps, alts, i, n = "", [], [], [], 0, len(idx)
         while i < n:
             c = int(idx[i])
             j = i
@@ -56,10 +58,16 @@ class LineReader:
                 if ch.strip():
                     ps.append(float(np.max(prob[i:j + 1])))
                     chars.append((ch, (i + j + 1) / 2 * step - m))
+                    top = {}
+                    for a, p in zip(rank[i:j + 1].ravel().tolist(), rp[i:j + 1].ravel().tolist()):
+                        if a and a < len(self.table) and self.table[a].strip():
+                            a = self.table[a].translate(_JAMO)
+                            top[a] = max(top.get(a, 0.0), float(p))
+                    alts.append(sorted(top.items(), key=lambda t: -t[1])[:8])
             i = j + 1
         out = []
         for q, (ch, cx) in enumerate(chars):   # CTC는 글자의 가운데쯤만 안다 → 이웃과의 중간까지를 그 글자 칸으로
             a = (chars[q - 1][1] + cx) / 2 if q else max(0.0, cx - (chars[1][1] - cx) / 2 if len(chars) > 1 else 0.0)
             b = (cx + chars[q + 1][1]) / 2 if q + 1 < len(chars) else min(float(w), cx + (cx - a))
             out.append((ch, a, b))
-        return dict(words=text.split(), conf=100 * float(np.mean(ps)) if ps else 0.0, chars=out, probs=ps)
+        return dict(words=text.split(), conf=100 * float(np.mean(ps)) if ps else 0.0, chars=out, probs=ps, alts=alts)

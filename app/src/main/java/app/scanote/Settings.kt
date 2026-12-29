@@ -31,8 +31,8 @@ object Settings {
     fun saveName(ctx: Context) = pr(ctx).getString("save_name", "") ?: ""
     fun setSaveName(ctx: Context, v: String) = pr(ctx).edit().putString("save_name", v).apply()
 
-    fun saveKinds(ctx: Context): Set<String> = pr(ctx).getStringSet("save_kinds", setOf("rec_svg")) ?: setOf("rec_svg")
-    fun setSaveKinds(ctx: Context, v: Set<String>) = pr(ctx).edit().putStringSet("save_kinds", v).apply()
+    fun saveKind(ctx: Context) = pr(ctx).getString("save_kind", "pdf") ?: "pdf"
+    fun setSaveKind(ctx: Context, v: String) = pr(ctx).edit().putString("save_kind", v).apply()
 
     /** 종이를 A4 비율로 펴기: 잰 비율이 A4에 가까우면 A4(1:1.414)로 맞춘다. 끄면 언제나 잰 비율 그대로 */
     fun paperA4(ctx: Context) = pr(ctx).getBoolean("paper_a4", true)

@@ -146,7 +146,7 @@ object Updater {
             main.post {
                 percent = -1
                 val now = act.get()?.takeIf { !it.isDestroyed && !it.isFinishing }
-                if (err != null) { failed = true; Ui.toast(app, "새 버전을 받지 못했어요: $err") } else file = f
+                if (err != null) { failed = true; Ui.toast(app, "새 버전을 받지 못했어요. 잠시 뒤 다시 해 보세요") } else file = f
                 onChange?.invoke()
                 if (err == null && now != null && onChange != null) install(now, f)   // 문서함을 보고 있을 때만 바로 설치 화면
             }

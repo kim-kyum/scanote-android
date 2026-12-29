@@ -149,23 +149,217 @@ def _side(L, paper):
     return o[:8]
 
 
+def crossed(img, G):
+    """엇갈려 겹친 두 장(위 장의 귀퉁이가 다 보인다): 종이 덩어리의 윤곽이 네모가 아닐 때, 튀어나온 귀퉁이 넷을 이은 네모 가운데
+    네 변이 모두 윤곽이거나 종이 속의 그늘진 변인 것. 아래 장은 변이 위 장에 가려 끊기므로 뽑히지 않는다. 사진 px의 네 점 또는 None"""
+    k = 700.0 / max(img.shape[:2])
+    sm = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    h, w = sm.shape[:2]
+    lab = cv2.cvtColor(sm.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    L = lab[..., 0].copy()
+    m = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(m, [np.int32(np.concatenate([G[0], G[:, -1], G[-1, ::-1], G[::-1, 0]]) * k)], 1)
+    c = lab[m > 0]
+    if len(c) < 0.05 * h * w or len(c) > 0.97 * h * w:
+        return None
+    c = c[c[:, 0] > np.percentile(c[:, 0], 50)]
+    c = np.median(c, axis=0)
+    ab = cv2.blur(lab[..., 1:], (5, 5))
+    d = np.hypot(ab[..., 0].copy() - c[1], ab[..., 1].copy() - c[2])
+    q = cv2.blur(cv2.dilate(L, np.ones((5, 5), np.uint8)), (3, 3))
+    out = d[m == 0]
+    if len(out) < 0.03 * h * w:
+        return None
+    t = float(np.clip(0.5 * np.median(out), 4, 9))                      # 바탕색과 종이색의 가운데
+    b = ((d < t) & (q > 0.62 * c[0])).astype(np.uint8)
+    b = cv2.morphologyEx(cv2.morphologyEx(b, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    n, lb, st, _ = cv2.connectedComponentsWithStats(b)
+    if n < 2:
+        return None
+    i = 1 + int(st[1:, 4].argmax())
+    cs, _ = cv2.findContours((lb == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    o = max(cs, key=cv2.contourArea)
+    A, hull = cv2.contourArea(o), cv2.convexHull(o)
+    if A < 0.08 * h * w or A > 0.95 * cv2.contourArea(hull):
+        return None
+    v = cv2.approxPolyDP(o, 0.007 * cv2.arcLength(o, True), True)[:, 0].astype(np.float32)
+    e = np.roll(v, -1, 0) - v
+    a = np.roll(e, 1, 0)
+    x = a[:, 0] * e[:, 1] - a[:, 1] * e[:, 0]                          # 귀퉁이마다 꺾는 쪽. 대부분이 꺾는 쪽이 튀어나온 귀퉁이
+    turn = float(np.sign(np.arctan2(x, (a * e).sum(1)).sum()))
+    P = [p for p, y in zip(v, x) if y * turn > 0 and 6 < p[0] < w - 7 and 6 < p[1] < h - 7]
+    if len(P) < 4 or len(P) > 16:
+        return None
+    edge = np.full((h, w), 255, np.uint8)
+    cv2.drawContours(edge, [o], -1, 0, 1)
+    far = cv2.distanceTransform(edge, cv2.DIST_L2, 3)
+    S = cv2.blur(cv2.dilate(L, np.ones((3, 3), np.uint8)), (3, 3))
+    at = lambda M, z: M[np.clip(np.round(z[:, 1]).astype(int), 0, h - 1), np.clip(np.round(z[:, 0]).astype(int), 0, w - 1)]
+    memo = {}
+
+    def side(i, j):
+        """P[i]→P[j] 변의 받침(윤곽이거나, 안쪽보다 바로 바깥이 어둡다). 안쪽은 진행 방향의 turn 쪽"""
+        if (i, j) not in memo:
+            u = P[j] - P[i]
+            l = float(np.linalg.norm(u))
+            r = np.linspace(0.03, 0.97, max(8, int(l / 3)))[:, None]
+            nrm = np.float32([-u[1], u[0]]) / max(l, 1e-6) * turn
+            z = P[i] + u * r
+            best = 0.0
+            for bow in (0.0, -0.012, 0.012):                            # 조금 휜 변
+                y = z + nrm * (bow * l * 4 * r * (1 - r))
+                on = at(far, y) < 3.5
+                ins = np.minimum(at(S, y + 5 * nrm), at(S, y + 8 * nrm))
+                gap = ins - np.min([at(L, y + g * nrm) for g in (-3, -2, -1, 0, 1)], axis=0)
+                gap = np.convolve(np.pad(gap, 3, mode="edge"), np.ones(7) / 7, "valid")
+                best = max(best, float(np.where(on, 1.0, np.clip((gap - 0.8) / 1.6, 0, 1)).mean()))
+            memo[i, j] = best
+        return memo[i, j]
+    best = None
+    for I in itertools.combinations(range(len(P)), 4):
+        z = np.float32([P[i] for i in I])
+        ar = cv2.contourArea(z)
+        if ar < 0.3 * A or not cv2.isContourConvex(z):
+            continue
+        u = np.roll(z, -1, 0) - z
+        l = np.linalg.norm(u, axis=1)
+        co = [abs(float((u[i] * u[i - 1]).sum())) / (l[i] * l[i - 1]) for i in range(4)]
+        if max(co) > 0.42 or min(l[0], l[2]) < 0.6 * max(l[0], l[2]) or min(l[1], l[3]) < 0.6 * max(l[1], l[3]):
+            continue
+        f = [side(I[i], I[(i + 1) % 4]) for i in range(4)]
+        g = np.zeros((h, w), np.uint8)
+        cv2.fillConvexPoly(g, np.int32(z), 1)
+        if float((b & g).sum()) < 0.96 * ar:
+            continue
+        v_ = min(f) + 0.5 * float(np.mean(f)) - 0.3 * max(co) + 0.15 * ar / A
+        if min(f) > 0.7 and (best is None or v_ > best[0]):
+            best = (v_, z, f)
+    if best is None:
+        return None
+    return best[1] / k
+
+
+def straight(img, G, dbg=None):
+    """엇갈려 겹친 두 장에서 한 변만 아래 장으로 샌 것: 받침이 약한 변을 곧은 선(책상과 만나는 토막 + 밑종이 위의 옅은 그늘 줄)으로 다시 찾는다.
+    (고친 네 변 또는 None, 변마다의 받침)"""
+    k0 = min(1.0, 1300.0 / max(img.shape[:2]))
+    sm = cv2.resize(img, None, fx=k0, fy=k0, interpolation=cv2.INTER_AREA)
+    h, w = sm.shape[:2]
+    lab = cv2.cvtColor(sm.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    g = np.asarray(G, np.float64) * k0
+    c0 = g[8:-8, 6:-6].reshape(-1, 2).astype(int)
+    c0 = c0[(c0[:, 0] >= 0) & (c0[:, 1] >= 0) & (c0[:, 0] < w) & (c0[:, 1] < h)]
+    if len(c0) < 50:
+        return None, [1.0] * 4
+    pp = lab[c0[:, 1], c0[:, 0]]
+    pp = np.median(pp[pp[:, 0] > np.percentile(pp[:, 0], 50)], axis=0)
+    ab = cv2.blur(lab[..., 1:], (7, 7))
+    d = np.hypot(ab[..., 0] - pp[1], ab[..., 1] - pp[2])
+    S = cv2.blur(cv2.dilate(lab[..., 0].copy(), np.ones((7, 7), np.uint8)), (5, 5))
+    paper = (np.clip((9 - d) / 4, 0, 1) * np.clip((S / max(1.0, pp[0]) - 0.6) / 0.1, 0, 1)).astype(np.float32)
+    ctr = g.reshape(-1, 2).mean(0)
+    N, OUT, IN = 440, 0.07, 0.17                       # 변의 길이를 440칸으로, 바깥·안쪽으로 보는 폭
+    B = [g[0], g[:, -1], g[-1, ::-1], g[::-1, 0]]
+    new, rep, any_, vis = [], [], False, []
+    for b in B:
+        a, z = b[0], b[-1]
+        l = float(np.linalg.norm(z - a))
+        u = (z - a) / max(l, 1e-6)
+        n = np.array([-u[1], u[0]])
+        n = n if (ctr - (a + z) / 2) @ n > 0 else -n
+        st = l / N
+        nx = int((OUT + IN) * N)
+        t, o = np.meshgrid(np.arange(N, dtype=np.float32), np.arange(nx, dtype=np.float32), indexing="ij")
+        q = (IN * N - o) * st                           # 줄마다 안쪽(+)에서 바깥(-)으로
+        X = (a[0] + u[0] * t * st + n[0] * q).astype(np.float32)
+        Y = (a[1] + u[1] * t * st + n[1] * q).astype(np.float32)
+        sz = max(1, int(round(st)))
+        L_ = cv2.remap(cv2.blur(lab[..., 0].copy(), (sz, sz)), X, Y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        P_ = cv2.remap(paper, X, Y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        off = (X < 2) | (Y < 2) | (X > w - 3) | (Y > h - 3)
+        drop, step, _, _ = _response(L_, P_)
+        sh = lambda A, v: cv2.warpAffine(A, np.float32([[1, 0, v], [0, 1, 0]]), (nx, N), borderMode=cv2.BORDER_REPLICATE)
+        i_, o_ = np.minimum(sh(P_, 5), sh(P_, 9)), np.maximum(sh(P_, -5), sh(P_, -9))
+        dr = cv2.blur(cv2.dilate(drop, np.ones((1, 3), np.uint8)), (1, 9))
+        faint = np.clip((dr - 0.35) / 1.0, 0, 1) * np.clip((9 - dr) / 3, 0.15, 1)      # 밑종이 위의 옅은 그늘 줄. 인쇄된 진한 선은 덜 친다
+        E = np.where(i_ < 0.5, -0.6, np.where(o_ < 0.5, 1.0, 0.75 * faint)).astype(np.float32)
+        desk = (i_ > 0.5) & (o_ < 0.5)
+        E[off] = np.nan
+        i = np.arange(N)
+        cx = np.interp(i * st, np.maximum.accumulate((b - a) @ u), IN * N - (b - a) @ n / st)
+        V = [E[i, np.clip(np.round(cx + v).astype(int), 0, nx - 1)] for v in (-3, 0, 3)]
+        ok = np.isfinite(V[1])
+        now = 1.0 if ok.mean() < 0.6 else float(np.nanmean(np.fmax(np.fmax(V[0], V[1]), V[2])))
+        far = P_[:, 2] < 0.5
+        got = None
+        if now < 0.8 and ok.mean() >= 0.6:
+            F = np.where(np.isfinite(E), E, 0.6)
+            r = i[6:-6:2] / (N - 1)
+            s = np.arange(4, nx - 8, 1.5)
+            A, Z = np.meshgrid(s, s, indexing="ij")
+            m = np.abs(A - Z) < 0.16 * N
+            A, Z = A[m], Z[m]
+            al = []
+            for bow in (0.0, -0.005, 0.005, -0.01, 0.01):
+                x = A[:, None] * (1 - r) + Z[:, None] * r + bow * N * 4 * r * (1 - r)
+                xi = np.clip(np.round(x).astype(int), 0, nx - 1)
+                e = F[i[6:-6:2][None], xi]
+                dk = desk[i[6:-6:2][None], xi]
+                sc = e.mean(1) - 1.0 * abs(bow)
+                pp_ = np.where(dk, 0, e).sum(1) / np.maximum(8, (~dk).sum(1))
+                al.append(np.stack([sc, dk.mean(1), pp_, A, Z, np.full(len(A), bow)], 1))
+            al = np.concatenate(al)
+            al = al[np.argsort(-(al[:, 0].copy()))]
+            t0 = al[0]
+            far_ = al[(np.abs(al[:, 3] - t0[3]) > 6) | (np.abs(al[:, 4] - t0[4]) > 6)]
+            got = (t0[0], t0[0], t0[0] - far_[0][0], t0[3], t0[4], t0[5], t0[1], t0[2])
+            if got[1] >= max(0.64, now + 0.12) and got[2] >= 0.04 and got[6] >= 0.12 and got[7] >= 0.5:
+                any_ = True
+                r = np.linspace(0, 1, len(b))
+                x = got[3] * (1 - r) + got[4] * r + got[5] * N * 4 * r * (1 - r)
+                new.append((a + u * (r * l)[:, None] + n * ((IN * N - x) * st)[:, None]) / k0)
+                rep.append((round(now, 2), [round(float(v), 2) for v in got], 'NEW')); vis.append(E); continue
+        new.append(b / k0); rep.append((round(now, 2), got and [round(float(v), 2) for v in got])); vis.append(E)
+    if dbg is not None:
+        dbg.update(rep=rep, new=new, vis=vis)
+    if any_ and min([q[0] for q in rep if len(q) < 3] or [1.0]) < 0.55:      # 나머지 변도 흐릿하면(둘레가 안 보이는 사진) 겹친 종이라 할 수 없다
+        any_ = False
+    return (new if any_ else None), [q[0] for q in rep]
+
+
 def top_sheet(runner, img, G):
     """다른 종이 위에 놓인 맨 위 장만 다시 짚은 격자, 또는 None(겹친 종이가 아니다)"""
-    r = quad(img, G)
-    if r is None or min(r["support"]) < 0.66 or r["value"] < r["now"] + 0.03 or r["area"] < 0.68:
-        return None
     h, w = img.shape[:2]
     k = min(1.0, 800.0 / max(h, w))
     A, B = [np.zeros((int(h * k) + 1, int(w * k) + 1), np.uint8) for _ in "ab"]
-    P = np.concatenate(r["sides"])
-    old = np.concatenate([G[0], G[:, -1], G[-1, ::-1], G[::-1, 0]])
-    cv2.fillPoly(A, [np.int32(P * k)], 1)
-    cv2.fillPoly(B, [np.int32(old * k)], 1)
-    if float((A & B).sum()) / max(1, (A | B).sum()) > 0.975:
-        return None
-    # 옮긴 변 가운데 바깥도 종이인 것이 있어야 겹친 종이다(아니면 앞의 규칙이 정한 대로 둔다)
-    if not any(m > 5 and d < 0.5 for m, d in zip(r["moved"], r["dark"])):
-        return None
+    import locate
+    lab, kl = locate._lab(img)
+    e = locate.edge_score(lab, kl, G)
+    P = None if min(np.ravel(e)) >= 0.9 else crossed(img, G)      # 네 변이 다 또렷하면 엇갈려 겹친 것이 아니다(벽에 세운 이름표, 1060)
+    q, now = (None, None) if P is not None else straight(img, G)
+    if P is not None or q is not None:          # 엇갈려 겹친 두 장
+        r = dict(support=[1.0] * 4)
+        P = P if P is not None else np.float32(np.concatenate(q))
+        cv2.fillPoly(A, [np.int32(P * k)], 1)
+    else:
+        r = quad(img, G)
+        if r is None or min(r["support"]) < 0.66 or r["value"] < r["now"] + 0.03 or r["area"] < 0.68:
+            return None
+        # 한 변만 안으로 크게 들였는데 버리는 변이 책상과 또렷이 만나면, 새 변은 표나 상자의 선이다(1060: 교과서 아래 3분의 1이 잘렸다)
+        far = [m > 0.08 * e for m, e in zip(r["moved"], (PH, PW, PH, PW))]
+        if sum(far) == 1:
+            i = far.index(True)
+            if now[i] >= 0.9 or now[i] >= 0.75 and now[i] > r["support"][i] + 0.1:      # 뒤엣것: 어두운 제목 띠의 윗선을 종이 끝으로 봤다
+                return None
+        P = np.concatenate(r["sides"])
+        old = np.concatenate([G[0], G[:, -1], G[-1, ::-1], G[::-1, 0]])
+        cv2.fillPoly(A, [np.int32(P * k)], 1)
+        cv2.fillPoly(B, [np.int32(old * k)], 1)
+        if float((A & B).sum()) / max(1, (A | B).sum()) > 0.975:
+            return None
+        # 옮긴 변 가운데 바깥도 종이인 것이 있어야 겹친 종이다(아니면 앞의 규칙이 정한 대로 둔다)
+        if not any(m > 5 and d < 0.5 for m, d in zip(r["moved"], r["dark"])):
+            return None
     # 맨 위 장만 남기고 가린 사진을 모델에 다시 보여 안쪽 굴곡까지 짚는다
     import crumple
     (x0, y0), (x1, y1) = P.min(0), P.max(0)
