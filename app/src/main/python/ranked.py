@@ -991,6 +991,45 @@ def corners(shapes, flat, u):
     return n
 
 
+def neutral(pools, flat, W, H):
+    """스캔에서는 회색인데 팔레트의 하늘색·갈색으로 칠해진 가는 글자와 선을 회색으로 되돌린다
+    (책의 머리글 '라 걸'이 하늘색, 시험지의 점선이 책상 갈색으로 나왔다). 진짜 색은 옅게 찍혀도 색기가 8 이상 남는다"""
+    import cv2
+    import edit
+    LB = cv2.cvtColor(flat.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    n = 0
+    for pool in pools:
+        for g in pool:
+            for q in (g["items"] if g["type"] == "group" else [g]):
+                if "bgr" not in q or q.get("_rev"):
+                    continue
+                c = cv2.cvtColor(np.float32([[np.asarray(q["bgr"], float) / 255]]), cv2.COLOR_BGR2LAB)[0, 0]
+                C = float(np.hypot(c[1], c[2]))
+                if C < 18:
+                    continue
+                A = edit._el_alpha(q, W, H)
+                if A is None:
+                    continue
+                x, y, a = A
+                k = max(3, int(round(0.12 * q["size"])) if q["type"] == "text" else 3)      # 손글씨는 그린 자리가 조금 어긋난다: 둘레의 잉크까지 본다
+                a = np.pad((a > 0.5).astype(np.uint8), k)
+                x, y = x - k, y - k
+                x0, y0 = max(0, x), max(0, y)
+                R = LB[y0:y + a.shape[0], x0:x + a.shape[1]]
+                cut = lambda z: z[y0 - y:y0 - y + R.shape[0], x0 - x:x0 - x + R.shape[1]] > 0
+                v, w = R[cut(a)], R[cut(cv2.dilate(a, np.ones((2 * k + 1, 2 * k + 1), np.uint8)))]
+                if len(v) < 6:
+                    continue
+                m = np.median(v[v[:, 0] <= np.percentile(v[:, 0], 50)], 0)
+                i = np.median(w[np.argsort(w[:, 0])[:max(6, len(v) // 2)]], 0)
+                S = max(float(np.hypot(m[1], m[2])), float(np.hypot(i[1], i[2])))
+                if S < 7 and S < 0.45 * C:
+                    k = int(np.clip(round(float(cv2.cvtColor(np.float32([[[min(m[0], c[0]), 0, 0]]]), cv2.COLOR_LAB2BGR)[0, 0, 0]) * 255), 0, 255))
+                    q["bgr"] = np.array([k, k, k], np.uint8)
+                    n += 1
+    return n
+
+
 def ghosts(texts, pools, W, H):
     """글자로 되살린 자리에 그 글자의 획이 그림으로도 남아 두 번 찍힌 것('햇별'의 별, '한겨울'의 울)을 뺀다"""
     import edit

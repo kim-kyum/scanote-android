@@ -11207,6 +11207,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 선 진하기 재기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
+        n_ = ranked.neutral((texts, shapes, illus, unread), flat, W, H)
+        if n_:
+            log(f"    잘못 묻은 색 {n_}곳을 회색으로")
+    except Exception as e:
+        log(f"    ! 묻은 색 빼기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
         n_ = ranked.corners(shapes, flat, u)
         if n_:
             log(f"    모서리가 각진 상자 {n_}개를 바로잡음")
