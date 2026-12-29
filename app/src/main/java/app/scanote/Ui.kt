@@ -117,8 +117,15 @@ object Ui {
     fun round(color: Int, radius: Float, stroke: Int = 0, strokeW: Int = 0): android.graphics.drawable.Drawable =
         FoldBox(color, radius * 0.5f, 0, stroke, strokeW.toFloat())
 
+    /** 한글 낱말 가운데서 줄이 바뀌지 않게 글자 사이에 보이지 않는 이음표(U+2060)를 넣는다. 화면에 보이는 글에만 쓴다 */
+    fun whole(s: CharSequence): String = s.toString().replace(JOIN, "\u2060")
+    private val JOIN = Regex("(?<=[가-힣])(?=[^\\s\u2060])|(?<=[^\\s\u2060])(?=[가-힣])")
+    /** setText를 부를 때마다 whole을 거치게 한다 */
+    val wholeWords = arrayOf(android.text.InputFilter { src, a, b, _, _, _ -> if (src is android.text.Spanned) null else whole(src.subSequence(a, b)) })
+    fun AlertDialog.Builder.say(s: CharSequence): AlertDialog.Builder = setMessage(whole(s))
+
     fun text(ctx: Context, s: String, size: Float = 15f, color: Int = ON, bold: Boolean = false) = TextView(ctx).apply {
-        text = s; textSize = size; setTextColor(color)
+        filters = wholeWords; text = s; textSize = size; setTextColor(color)
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
@@ -436,7 +443,7 @@ object Ui {
     fun lp(w: Int = ViewGroup.LayoutParams.WRAP_CONTENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT, weight: Float = 0f,
            margin: Int = 0) = LinearLayout.LayoutParams(w, h, weight).apply { setMargins(margin, margin, margin, margin) }
 
-    fun toast(ctx: Context, s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
+    fun toast(ctx: Context, s: String) = Toast.makeText(ctx, whole(s), Toast.LENGTH_LONG).show()
 
     fun choose(ctx: Context, title: String, items: List<String>, pick: (Int) -> Unit) {
         AlertDialog.Builder(ctx).setTitle(title).setItems(items.toTypedArray()) { _, i -> pick(i) }.show()

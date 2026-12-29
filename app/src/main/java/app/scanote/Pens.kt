@@ -20,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.sin
+import app.scanote.Ui.say
 
 /** 펜 한 자루: 종류(Stroke.TOOL_*)·색·굵기 */
 data class Pen(val type: String, val color: Int, val width: Float)
@@ -283,7 +284,7 @@ object PenBox {
     }
 
     private fun askName(a: Activity, title: String, start: String, ok: String, done: (String) -> Unit) {
-        val e = EditText(a).apply { setText(start); setSelection(text.length); hint = "팔레트 이름"; isSingleLine = true }
+        val e = EditText(a).apply { setText(start); hint = "팔레트 이름"; isSingleLine = true; setSelectAllOnFocus(true); selectAll() }
         android.app.AlertDialog.Builder(a).setTitle(title).setView(android.widget.FrameLayout(a).apply {
             val q = Ui.dpi(a, 20); setPadding(q, q / 4, q, 0); addView(e)
         }).setPositiveButton(ok) { _, _ -> done(e.text.toString().trim().ifEmpty { start }) }.setNegativeButton("취소", null).show()
@@ -297,7 +298,7 @@ object PenBox {
             Triple(if (i == on) R.drawable.ic_check else R.drawable.ic_palette, p.name) { editing = false; PenStore.setActive(a, hl, i); changed() }
         }.toMutableList()
         items += Triple(R.drawable.ic_add, "새 팔레트") {
-            askName(a, "새 팔레트", "내 팔레트 ${all.size}", "만들기") { n ->      // 지금 팔레트의 색으로 시작해 바꿔 나간다
+            askName(a, "새 팔레트", generateSequence(1) { it + 1 }.map { if (it == 1) "내 팔레트" else "내 팔레트 $it" }.first { n -> all.none { it.name == n } }, "만들기") { n ->      // 지금 팔레트의 색으로 시작해 바꿔 나간다
                 all.add(PenStore.Palette(n, all[on].colors.toMutableList()))
                 PenStore.savePalettes(a, hl, all); PenStore.setActive(a, hl, all.size - 1); editing = true; changed()
             }
@@ -306,7 +307,7 @@ object PenBox {
             askName(a, "팔레트 이름", all[on].name, "바꾸기") { n -> all[on].name = n; PenStore.savePalettes(a, hl, all); changed() }
         }
         if (all.size > 1) items += Triple(R.drawable.ic_delete, "'${all[on].name}' 지우기") {
-            android.app.AlertDialog.Builder(a).setMessage("'${all[on].name}' 팔레트를 지울까요? 이미 쓴 필기는 그대로 있어요.")
+            android.app.AlertDialog.Builder(a).say("'${all[on].name}' 팔레트를 지울까요? 이미 쓴 필기는 그대로 있어요.")
                 .setPositiveButton("지우기") { _, _ ->
                     editing = false
                     all.removeAt(on); PenStore.savePalettes(a, hl, all); PenStore.setActive(a, hl, on.coerceAtMost(all.size - 1)); changed()

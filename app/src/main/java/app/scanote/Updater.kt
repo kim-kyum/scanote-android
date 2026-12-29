@@ -19,6 +19,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import app.scanote.Ui.say
 
 /**
  * 앱 안 업데이트(1048, 일정 앱과 같은 PC 서버): 서버에 더 새 버전이 있으면 문서함 위에 알리고, 누르면 받아서
@@ -109,7 +110,7 @@ object Updater {
         val cm = a.getSystemService(ConnectivityManager::class.java)
         val left = i.size - File(dir(a), "scanote-${i.code}.part").length()
         if (cm.isActiveNetworkMetered && left > 5_000_000)
-            AlertDialog.Builder(a).setTitle("모바일 데이터로 받을까요?").setMessage("${left / 1_000_000}MB를 받아야 해요. 와이파이에서 받으면 데이터가 들지 않아요.")
+            AlertDialog.Builder(a).setTitle("모바일 데이터로 받을까요?").say("${left / 1_000_000}MB를 받아야 해요. 와이파이에서 받으면 데이터가 들지 않아요.")
                 .setPositiveButton("받기") { _, _ -> go() }.setNegativeButton("나중에", null).show()
         else go()
     }
@@ -188,7 +189,7 @@ object Updater {
     private fun install(a: Activity, f: File) {
         if (!canInstall(a)) {
             AlertDialog.Builder(a).setTitle("설치 허용 한 번만")
-                .setMessage("다음 화면에서 '이 출처 허용'을 켜고 돌아오면 바로 설치돼요.")
+                .say("다음 화면에서 '이 출처 허용'을 켜고 돌아오면 바로 설치돼요.")
                 .setPositiveButton("허용하러 가기") { _, _ ->
                     waitPermission = true
                     try {

@@ -23,6 +23,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import app.scanote.Ui.say
 
 /** 첫 화면: 문서함. 새로 찍기·가져오기, 문서 카드 바둑판. */
 class LibraryActivity : Activity(), Engine.Listener {
@@ -356,7 +357,7 @@ class LibraryActivity : Activity(), Engine.Listener {
     private fun confirmDelete(docs: List<Doc>) {
         val pages = docs.sumOf { it.pages.size }
         AlertDialog.Builder(this).setTitle(if (docs.size == 1) "'${docs[0].title}'을 지울까요?" else "문서 ${docs.size}개를 지울까요?")
-            .setMessage("쪽 ${pages}개와 필기가 모두 지워지고, 되살릴 수 없어요.")
+            .say("쪽 ${pages}개와 필기가 모두 지워지고, 되살릴 수 없어요.")
             .setPositiveButton("삭제") { _, _ -> docs.forEach { Store.delete(this, it) }; selected.clear(); updateSelBar(); refresh() }
             .setNegativeButton("취소", null).show()
     }

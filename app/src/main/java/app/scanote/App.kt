@@ -15,6 +15,7 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import app.scanote.Ui.say
 
 /**
  * 앱 전체. 앱이 멈추면(자바·코틀린 예외) 그 내용을 파일로 남겨 두고, 다음에 열 때 보여 준다.
@@ -187,7 +188,7 @@ object CrashLog {
         val txt = takePending(a) ?: return
         AlertDialog.Builder(a)
             .setTitle("지난번에 앱이 갑자기 꺼졌어요")
-            .setMessage("문서와 필기는 그대로 있어요. 같은 일이 되풀이되면 오류 기록을 보내 주세요.")
+            .say("문서와 필기는 그대로 있어요. 같은 일이 되풀이되면 오류 기록을 보내 주세요.")
             .setNeutralButton("기록 보내기") { _, _ ->
                 a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, txt), "오류 기록 보내기"))

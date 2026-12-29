@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.util.concurrent.Executors
+import app.scanote.Ui.say
 
 /**
  * 묶음 하나를 보는 화면: 쪽 보기(확대·축소), 필기, 쪽 추가·삭제·순서, 내보내기.
@@ -429,7 +430,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun askStop(q: Page? = progPage) {
         val p = q ?: return
-        AlertDialog.Builder(this).setMessage("${doc.pages.indexOf(p) + 1}쪽의 변환을 멈출까요? 스캔과 필기는 그대로 있고, 나중에 다시 변환할 수 있어요.")
+        AlertDialog.Builder(this).say("${doc.pages.indexOf(p) + 1}쪽의 변환을 멈출까요? 스캔과 필기는 그대로 있고, 나중에 다시 변환할 수 있어요.")
             .setPositiveButton("멈추기") { _, _ -> Engine.stop(this, doc, p) }
             .setNegativeButton("계속하기", null).show()
     }
@@ -721,7 +722,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             orientation = LinearLayout.VERTICAL
             val q = Ui.dpi(context, 20); setPadding(q, q / 3, q, 0)
             addView(TextView(context).apply {
-                textSize = 14f; setTextColor(Ui.DIM)
+                filters = Ui.wholeWords; textSize = 14f; setTextColor(Ui.DIM)
                 text = if (p.done) "책처럼 두 쪽이 펼쳐진 것 같아요. 나누면 다시 변환하고, 고친 글자는 옮겨지지 않아요."
                     else "책처럼 두 쪽이 펼쳐진 것 같아요. 나누면 글자 순서가 더 정확해요. 빨간 줄을 끌면 나눌 자리가 바뀌어요."
             })
@@ -1327,7 +1328,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun loadPdf(u: Uri) {
         val name = "pdf_${Store.newId()}.pdf"
         val dst = File(doc.dir, name)
-        val dlg = AlertDialog.Builder(this).setMessage("PDF 불러오는 중…").setCancelable(false).show()
+        val dlg = AlertDialog.Builder(this).say("PDF 불러오는 중…").setCancelable(false).show()
         val firstNew = doc.pages.size
         Engine.background({
             try {
@@ -1452,7 +1453,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                         // 앞 장은 뒤에서 변환하고, 바로 다음 장을 찍는다(카메라에서 '뒤로'를 누르면 끝)
                         Ui.toast(this, "${doc.pages.size}쪽을 넣었어요. 다음 장을 찍거나 뒤로 가기로 끝내세요")
                         main.postDelayed({ if (!isFinishing) takePhoto() }, 350)
-                    } else AlertDialog.Builder(this).setMessage("${doc.pages.size}쪽을 넣었어요. 변환은 뒤에서 이어져요.")
+                    } else AlertDialog.Builder(this).say("${doc.pages.size}쪽을 넣었어요. 변환은 뒤에서 이어져요.")
                         .setPositiveButton("다음 장 찍기") { _, _ -> takePhoto() }
                         .setNegativeButton("그만 찍기", null).show()
                 } else dropIfEmpty()
@@ -1574,7 +1575,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun reconvert(p: Page) {
-        AlertDialog.Builder(this).setMessage("이 쪽을 다시 변환할까요? 필기는 그대로 둬요.")
+        AlertDialog.Builder(this).say("이 쪽을 다시 변환할까요? 필기는 그대로 둬요.")
             .setPositiveButton("다시 변환") { _, _ ->
                 if (pending()) confirmMove()
                 saveInkNow()
@@ -1603,7 +1604,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun clearInk() {
         if (pageView.strokes.isEmpty()) return
-        AlertDialog.Builder(this).setMessage("이 쪽의 필기를 모두 지울까요? (되돌리기로 살릴 수 있어요)")
+        AlertDialog.Builder(this).say("이 쪽의 필기를 모두 지울까요? (되돌리기로 살릴 수 있어요)")
             .setPositiveButton("지우기") { _, _ ->
                 pageView.replaceAll(emptyList())
                 updateUndo()
@@ -1611,7 +1612,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun deletePage(p: Page) {
-        AlertDialog.Builder(this).setMessage("${index + 1}쪽을 지울까요? 필기도 함께 지워져요.")
+        AlertDialog.Builder(this).say("${index + 1}쪽을 지울까요? 필기도 함께 지워져요.")
             .setPositiveButton("삭제") { _, _ ->
                 shownPage = null
                 Store.deletePage(doc, p)
@@ -1654,7 +1655,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
          *  화면 스레드에서 받으면 여러 장일 때 앱이 멈춘 것으로 보여 꺼지고, 클라우드에 있는 사진은 더 오래 걸린다 */
         fun importUris(a: Activity, doc: Doc, uris: List<Uri>, done: () -> Unit) {
             val app = a.applicationContext
-            val dlg = AlertDialog.Builder(a).setMessage("사진 불러오는 중…").setCancelable(false).show()
+            val dlg = AlertDialog.Builder(a).say("사진 불러오는 중…").setCancelable(false).show()
             Engine.background({
                 val dir = File(app.cacheDir, "import").apply { mkdirs() }
                 val got = ArrayList<File>()

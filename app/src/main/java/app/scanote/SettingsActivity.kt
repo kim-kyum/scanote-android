@@ -9,6 +9,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import java.io.File
+import app.scanote.Ui.say
 
 /** 설정 화면 */
 class SettingsActivity : Activity() {
@@ -98,7 +99,7 @@ class SettingsActivity : Activity() {
     private fun pickFonts() {
         // 무엇을 넣으면 좋은지 먼저 알려 준다(한컴 문서의 본문 글꼴은 무료로 앱에 넣을 수 없어서, 사용자가 가진 글꼴을 넣는 게 가장 정확하다)
         AlertDialog.Builder(this).setTitle("글꼴 추가")
-            .setMessage(
+            .say(
                 "원래 문서에 쓰인 글꼴 파일(.ttf .otf .ttc)을 넣으면 변환본이 더 똑같아져요. 없으면 닮은 무료 글꼴을 써요.\n\n" +
                 "학교 시험지와 유인물에는 함초롬바탕, HY신명조, 맑은 고딕이 많이 쓰여요. PC에 있는 글꼴 파일을 폰으로 옮긴 뒤 골라 주세요.\n\n" +
                 "넣은 글꼴은 이 기기 안에서만 써요."

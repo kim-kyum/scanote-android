@@ -18,6 +18,7 @@ import android.provider.MediaStore
 import android.widget.EditText
 import android.widget.LinearLayout
 import java.io.File
+import app.scanote.Ui.say
 
 /**
  * 저장: 기기의 '문서/Scanote' 폴더(내 파일 → 내장 저장공간 → Documents → Scanote)에 정해진 이름으로 넣는다.
@@ -103,7 +104,7 @@ object Saver {
      *  만든 뒤 '저장(문서/Scan2SVG)'과 '보내기' 중 고르게 한다. */
     fun exportDocs(a: Activity, docs: List<Doc>, merged: Boolean) {
         if (docs.isEmpty()) return
-        val dlg = AlertDialog.Builder(a).setMessage("PDF 만드는 중…").setCancelable(false).show()
+        val dlg = AlertDialog.Builder(a).say("PDF 만드는 중…").setCancelable(false).show()
         Engine.background({
             val dir = File(Pipeline.outDir(a), "export").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
             val items = mutableListOf<Item>()
@@ -126,11 +127,11 @@ object Saver {
         }) { (items, err) ->
             dlg.dismiss()
             if (items.isEmpty()) {
-                AlertDialog.Builder(a).setTitle("만들지 못했어요").setMessage(err).setPositiveButton("닫기", null).show()
+                AlertDialog.Builder(a).setTitle("만들지 못했어요").say(err).setPositiveButton("닫기", null).show()
                 return@background
             }
             AlertDialog.Builder(a).setTitle("PDF ${items.size}개를 만들었어요")
-                .setMessage(items.joinToString("\n") { it.name } + if (err.isNotEmpty()) "\n\n못 만든 것:\n$err" else "")
+                .say(items.joinToString("\n") { it.name } + if (err.isNotEmpty()) "\n\n못 만든 것:\n$err" else "")
                 .setPositiveButton("저장") { _, _ ->
                     if (Build.VERSION.SDK_INT < 29 &&
                         a.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -174,11 +175,11 @@ object Saver {
         }
         beforeWork()
         val left = if (all && kind != "jpg" || all && look == "rec") doc.pages.count { !it.done && !it.isSheet } else 0
-        val dlg = AlertDialog.Builder(a).setMessage("파일 만드는 중…").setCancelable(false).show()
+        val dlg = AlertDialog.Builder(a).say("파일 만드는 중…").setCancelable(false).show()
         Engine.background({ build(a, doc, plan) }) { (items, failed) ->
             dlg.dismiss()
             if (items.isEmpty()) {
-                AlertDialog.Builder(a).setTitle("만들지 못했어요").setMessage("잠시 뒤 다시 시도해 주세요. 계속 안 되면 이 쪽을 다시 변환해 보세요.")
+                AlertDialog.Builder(a).setTitle("만들지 못했어요").say("잠시 뒤 다시 시도해 주세요. 계속 안 되면 이 쪽을 다시 변환해 보세요.")
                     .setPositiveButton("닫기", null).show()
                 return@background
             }
@@ -283,7 +284,7 @@ object Saver {
         val dup = items.filter { exists(a, it.name) }
         if (dup.isEmpty()) { write(a, items, overwrite = false); return }
         AlertDialog.Builder(a).setTitle("같은 이름의 파일이 있어요")
-            .setMessage(dup.take(5).joinToString("\n") { it.name } + (if (dup.size > 5) "\n… 모두 ${dup.size}개" else "") +
+            .say(dup.take(5).joinToString("\n") { it.name } + (if (dup.size > 5) "\n… 모두 ${dup.size}개" else "") +
                 "\n\n덮어쓸까요, 아니면 새 이름(… (2))으로 둘 다 둘까요?")
             .setPositiveButton("덮어쓰기") { _, _ -> write(a, items, overwrite = true) }
             .setNeutralButton("둘 다 두기") { _, _ -> write(a, items, overwrite = false) }
