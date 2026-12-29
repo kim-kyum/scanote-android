@@ -643,3 +643,71 @@ def gaps(fits):
             if not hit:
                 break
     return n
+
+
+_ECHO = {"①": "1Il|", "②": "2Zz", "③": "3", "④": "4", "⑤": "5Ss"}
+
+
+def heads(fits, nums):
+    """줄 맨 앞의 ①②③: 스캔의 그 자리에 동그라미가 없으면 뺀다(따로 떼어 둔 색 번호가 두 번 나오거나, 이어지는 줄에 ①이 붙었다).
+    '⑤ S Y는'처럼 번호를 두 번 읽은 것과 '1~④'처럼 한쪽 동그라미를 놓친 것도 고친다(사용자: "1 2 3 4 5 더 뒤죽박죽")"""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        if r is None:
+            continue
+        m = re.match(r"([①-⑳])\s*(?=\S)", f.text)
+        if m and len(f.text) >= m.end() + 2:
+            H = f.H
+            has = any(g[0] < 0.9 * H for th in (None, 0.4, 0.25, 0.15)
+                      for g in rings((f.mask if th is None else f.soft > th).astype(np.uint8)))
+            twin = any(abs(q["y"] - (f.y0 + 0.8 * H)) < 0.6 * H and -0.3 * H < f.x0 - q["x"] < 4 * H for q in nums)
+            if not has and (twin or r["score"] < 0.75):
+                n += _try(f, [(f.text[m.end():], r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.1 if twin else 0.0, free=True)
+                r = f.result
+        m = re.match(r"([①-⑤])\s*(\S)\s+(?=\S)", f.text)
+        if m and m.group(2) in _ECHO[m.group(1)] and len(f.text) > m.end() + 3:
+            t = f.text[m.end():]
+            n += _try(f, [(m.group(1) + " " + t, r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.0, free=True)
+            r = f.result
+        t = re.sub(r"(?<![\w])([1-9])(?=\s?[~∼-]\s?[①-⑨])", lambda q: CIRC[int(q.group(1)) - 1], f.text)
+        t = re.sub(r"(?<=[①-⑨][~∼-])([1-9])(?!\d)", lambda q: CIRC[int(q.group(1)) - 1], t)
+        if t != f.text:
+            n += _try(f, [(t, r["face"], r["s"], r["d"])], r, 0.03, free=True)
+    return n
+
+
+def number_faces(nums, texts, S):
+    """따로 떼어 읽은 번호(①②③)의 글꼴을 옆 줄의 글꼴로: 모양만 보고 고르면 붓글씨나 굵은 글꼴이 붙었다. 동그라미 크기는 그대로"""
+    near = []
+    for q in nums:
+        cy = q["y"] - 0.35 * q["size"]
+        c = [el for el in texts if el is not q and el.get("fit") is not None and el["fit"].y0 - 4 <= cy <= el["fit"].y0 + el["fit"].H + 4
+             and 0 < el["fit"].x0 - q["x"] < 4 * q["size"]]
+        if c:
+            near.append(min(c, key=lambda el: el["fit"].x0))
+    vote = {}
+    for el in near:
+        if all(el["face"].supports(ch) for q in nums for ch in q["text"]):
+            vote.setdefault(id(el["face"]), [0, el["face"]])[0] += 1
+    if not vote:
+        return 0
+    face = max(vote.values(), key=lambda v: v[0])[1]
+
+    def box(fc, ch):
+        arr, off = S.render_ref(fc, ch)[:2]
+        return off[0], off[1], off[0] + arr.shape[1], off[1] + arr.shape[0]
+    n = 0
+    for q in nums:
+        if q["face"] is face:
+            continue
+        a, b = box(q["face"], q["text"]), box(face, q["text"])
+        if a[3] - a[1] < 20 or b[3] - b[1] < 20:
+            continue
+        k = (a[3] - a[1]) / (b[3] - b[1])
+        z = q["size"]
+        q["x"] += (a[0] - b[0] * k) * z / S.REF
+        q["y"] += (a[3] - b[3] * k) * z / S.REF
+        q["size"], q["face"] = z * k, face
+        n += 1
+    return n
