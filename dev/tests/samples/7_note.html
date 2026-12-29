@@ -1,0 +1,31 @@
+<link rel=stylesheet href=base.css>
+<style>
+body{background:#fdfcf7;font:31px/38px Pen;color:#20242c}
+.n{position:absolute;inset:0;background:repeating-linear-gradient(#0000 0 36.6px,#b9cfe0 36.6px 38px) 0 74px/100% 1064px no-repeat}
+.v{position:absolute;left:92px;top:0;bottom:0;border-left:1.3px solid #dd9a9a}
+.l{position:absolute;white-space:pre}.l span{display:inline-block}
+.b{color:#22339a}.r{color:#c1272d}.g{color:#2a6b48}
+.y span{background:linear-gradient(#0000 38%,#fff08c 38% 88%,#0000 88%)}
+svg{position:absolute;left:0;top:0;font:27px Pen}
+</style>
+<div class=n></div><div class=v></div>
+<svg width=827 height=1170 fill=none stroke-linecap=round stroke-linejoin=round stroke-width=2.4 id=v></svg>
+<script>
+// 줄마다, 낱말마다 조금씩 어긋나게: 사람이 쓴 것처럼
+let s=7;const R=a=>{s=(s*16807)%2147483647;return (s/2147483647-.5)*2*a};
+const W=(k,x,t,c='')=>{const d=document.createElement('div');d.className='l '+c;d.style.cssText=`left:${x+R(4)}px;top:${76+38*(k-1)+R(1.6)}px;transform:rotate(${R(.35)}deg);transform-origin:0 100%`;
+ d.innerHTML=t.split(' ').map(w=>`<span style="transform:translateY(${R(1.5)}px) rotate(${R(.9)}deg);font-size:${31+R(1)}px">${w.replace('&','&amp;').replace('<','&lt;')||'&nbsp;'} </span>`).join('');document.body.append(d)};
+W(0,112,'12/3 목  운동량과 충격량','b');W(0,640,'교과서 p.64~69','g');
+W(1,112,'1. 운동량','b');W(2,136,'물체가 운동하는 정도.  p = m v   (단위 kg·m/s)');W(3,136,'방향이 있음! 오른쪽 (+)이면 왼쪽은 (-)로 씀','r');
+W(5,112,'2. 충격량','b');W(6,136,'I = F × Δt = 운동량의 변화량','y');W(7,136,'힘-시간 그래프 아래 넓이 = 충격량');
+W(8,136,'충격량이 같으면 → 시간이 길수록');W(9,136,'받는 힘이 작아진다');W(10,136,'예) 에어백, 자동차 범퍼,');W(11,136,'     멀리뛰기 할 때 무릎 굽히기');
+W(13,112,'3. 운동량 보존','b');W(14,136,'밖에서 힘이 안 들어오면 충돌 전 합 = 충돌 후 합','y');
+W(20,136,'2 × 3 + 1 × 0 = (2 + 1) × v');W(21,136,'6 = 3v   ∴ v = 2 m/s');W(21,470,'오른쪽으로 2 m/s!','r');
+W(23,136,'그럼 운동 에너지는?');W(24,136,'전:  ½ × 2 × 3² = 9 J');W(25,136,'후:  ½ × 3 × 2² = 6 J');W(24,470,'3 J은 열, 소리로 바뀜');W(25,470,'→ 비탄성 충돌','r');
+W(27,112,'★ 시험에 꼭 나온대','r');W(28,136,'충돌 전후에 운동량은 항상 보존, 운동 에너지는 아닐 수도');
+document.getElementById('v').innerHTML=`<g stroke=#20242c><path d="M545 492L543 312M541 490Q640 494 752 489M744 482L754 489L744 497M536 321L543 310L551 321"/><path d="M556 489C574 486 576 336 594 334S617 484 634 489"/></g><path d="M570 489C610 487 616 428 662 427S714 484 744 488" stroke=#c1272d /><g stroke=none style="font:27px Pen"><text x=512 y=332>힘</text><text x=728 y=522>시간</text><text x=606 y=352>딱딱한 바닥</text><text x=690 y=424 style="fill:#c1272d">방석</text></g>
+<g stroke=#20242c><path d="M132 795Q330 798 398 794M452 795Q600 798 744 794"/><path d="M152 735L236 733L238 778L151 780Z" fill=#dfe8fb /><path d="M296 747L352 746L353 778L296 779Z" fill=#fbe3d2 /><path d="M520 735L604 733L605 778L521 780Z" fill=#dfe8fb /><path d="M605 746L661 746L662 778L605 779Z" fill=#fbe3d2 /></g>
+<g stroke=#20242c fill=#fdfcf7>${[170,218,308,340,538,586,618,649].map(x=>`<circle cx=${x} cy=786 r=8.4 />`).join('')}</g>
+<g stroke=#c1272d><path d="M170 722L222 721M213 714L223 721L213 729M578 722L620 721M611 714L621 721L611 729"/></g><path d="M400 762L438 761M428 753L439 761L428 770" stroke=#20242c />
+<g stroke=none style="font:27px Pen"><text x=172 y=766>2 kg</text><text x=305 y=771>1 kg</text><text x=540 y=766>2 kg</text><text x=614 y=771>1 kg</text><text x=228 y=728 style="fill:#c1272d">3 m/s</text><text x=626 y=728 style="fill:#c1272d">v = ?</text></g>`;
+</script>

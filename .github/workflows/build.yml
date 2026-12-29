@@ -44,7 +44,7 @@ jobs:
       - name: Make sample photos
         continue-on-error: true
         run: |
-          pip install -q numpy pillow opencv-python-headless
+          pip install -q numpy pillow opencv-python-headless fonttools ziamath
           python dev/tests/make_samples.py 2>&1 | tail -n 20 | tee ci-out/samples.txt
           ls -l app/src/main/assets/samples | tee -a ci-out/samples.txt
       # 빌드 번호는 build-number.txt(PC 빌드와 같은 번호)를 쓴다.
@@ -111,9 +111,9 @@ jobs:
       - name: Make textbook test photo
         continue-on-error: true
         run: |
-          pip install -q numpy pillow opencv-python-headless
+          pip install -q numpy pillow opencv-python-headless fonttools ziamath
           python dev/tests/make_samples.py /tmp/samples 2>&1 | tail -n 3
-          cp /tmp/samples/03_textbook_bookpage.jpg app/src/androidTest/assets/textbook.jpg
+          cp /tmp/samples/02_textbook_beside.jpg app/src/androidTest/assets/textbook.jpg
       - name: Build app + test (x86_64)
         id: build
         run: |

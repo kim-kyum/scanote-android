@@ -137,6 +137,13 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         saveTools()
     }
 
+    /** 뒤로: 고른 것이 있으면 먼저 푼다 */
+    @Deprecated("framework API")
+    override fun onBackPressed() {
+        if (::editor.isInitialized && editor.editingText) editor.finishPara(true)   // 고치던 글은 저장하고 닫는다
+        else if (::editor.isInitialized && editor.selected()) editor.clear() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         if (::pageView.isInitialized) pageView.release()
@@ -1220,6 +1227,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     override fun onSelectHold(x: Float, y: Float) = editor.hold(x, y)
     override fun onSelectDrag(x0: Float, y0: Float, x1: Float, y1: Float, done: Boolean) = editor.drag(x0, y0, x1, y1)
     override fun onSelectMoved(dx: Float, dy: Float) = editor.moved(dx, dy)
+    override fun onSelectScaled(k: Float, ax: Float, ay: Float) = editor.scaled(k, ax, ay)
     override fun onSelectDoubleTap(x: Float, y: Float) = editor.editAt(x, y)
 
     private fun saveTools() {
@@ -1386,10 +1394,10 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         startActivityForResult(Intent.createChooser(i, "사진 고르기(여러 장 가능)"), REQ_IMPORT)
     }
 
-    /** 예시: 시험용 가짜 사진을 모두 한 번에 쪽으로 넣는다(동아리 전단 + assets/samples — dev/tests/make_samples.py가 만든 것).
-     *  시험지·영어·수학·코드·슬라이드·손글씨·시간표·신문·도형·영수증·메모지를 책상·흰 바탕·휜 종이·복사본·멀리서·화면 캡처로. */
+    /** 예시: 가짜 사진(assets/samples, dev/tests/make_samples.py가 만든 것)을 모두 쪽으로 넣는다. 수학 시험지·한쪽이 휜 교과서·
+     *  앞장을 넘긴 성도 활동지·구겨진 영어 학습지·접힌 시험지·말린 실험 보고서·손글씨 공책·펼친 책 */
     private fun addSample() {
-        val names = listOf("sample_photo.jpg") + (assets.list("samples")?.sorted()?.map { "samples/$it" } ?: emptyList())
+        val names = assets.list("samples")?.sorted()?.map { "samples/$it" } ?: emptyList()
         if (doc.pages.isEmpty() && Store.isAutoTitle(doc.title) && names.size > 1) {
             doc.title = "예시 모음"; Store.save(doc); titleView.text = doc.title
         }
@@ -1506,6 +1514,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 pageView.paste(); updateUndo()
             }
             if (p.done) {
+                items += Triple(R.drawable.ic_title, "글 넣기") { if (pageView.tool != PageView.TOOL_SELECT) setTool(PageView.TOOL_SELECT); editor.placeText() }
                 items += Triple(R.drawable.ic_text_fields, "글 모아 보기") { editor.showAllText() }
                 items += Triple(R.drawable.ic_spellcheck, "문맥 검사") { editor.showContext() }
             }

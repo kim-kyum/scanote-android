@@ -114,9 +114,9 @@ class PipelineTest {
             Store.save(doc)
         }
 
-        // 1-4) 앱 안 예시의 코드 쪽(정보 BFS): ML Kit가 '#'·괄호를 어떻게 읽는지 PC에서 다시 틀어 보려고 원자료(trace)를 남긴다
+        // 1-4) 앱 안 예시의 수학 시험지: ML Kit가 수식을 어떻게 읽는지 PC에서 다시 틀어 보려고 원자료(trace)를 남긴다
         val cdIn = File(ctx.cacheDir, "code.jpg")
-        val hasCd = runCatching { ctx.assets.open("samples/06_code_tilt.jpg").use { i -> cdIn.outputStream().use { i.copyTo(it) } } }.isSuccess
+        val hasCd = runCatching { ctx.assets.open("samples/01_math_arch.jpg").use { i -> cdIn.outputStream().use { i.copyTo(it) } } }.isSuccess
         if (hasCd) {
             val cd = Store.addPage(doc, cdIn)
             val tt = SystemClock.elapsedRealtime()

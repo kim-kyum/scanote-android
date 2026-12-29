@@ -42,7 +42,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     private var ra = 0
     private var rb = 0
     var unit = Unit_.BLOCK   // 처음에는 글상자째 고른다(낱말·줄·글자로 좁힐 수 있다)
-    var groupMode = false
+    var groupMode = true     // 그림은 채우기·테두리·이름표까지 통째로 고른다(조각만 고를 수도 있다)
+    private var objs: List<JSONObject> = emptyList()
+    private var placing = false                  // 다음에 누르는 곳에 글을 넣는다
 
     private fun editsFile() = page?.let { p -> doc?.let { File(p.dir(it), "edits.json") } }
     private fun indexFile() = page?.let { p -> doc?.let { File(p.dir(it), "elements.json") } }
@@ -82,11 +84,12 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             hasLines = o.has("lines") || o.has("lines_error")
             lines = list("lines") ?: emptyList()
             cells = list("cells") ?: emptyList()
+            objs = list("objs") ?: emptyList()
             fonts = o.optJSONObject("fonts") ?: JSONObject()
             loadIdmap(o.optJSONObject("idmap"))
         } catch (_: Exception) {
             items = emptyList(); blocks = emptyList(); paras = emptyList(); hasParas = false
-            lines = emptyList(); cells = emptyList(); hasLines = false
+            lines = emptyList(); cells = emptyList(); objs = emptyList(); hasLines = false
             idm = null
         }
     }
@@ -147,7 +150,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val m = idm ?: return null
         val s = sel ?: return null
         val want = HashSet<Int>()
-        val mem = if (s.optString("kind") == "block" || s.optString("kind") == "frame") members(s) else listOf(s)
+        val mem = if (s.has("members")) members(s) else listOf(s)
         for (e in mem) {
             (idIndex[e.getString("id")] ?: idIndex[e.optString("parent")])?.let { want += it }
             if (e.optBoolean("group")) for (it in items) if (it.optString("parent") == e.getString("id")) idIndex[it.getString("id")]?.let { k -> want += k }
@@ -236,6 +239,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     /** 톡: 글자나 표의 칸이면 그 자리에 커서를 놓고 고치기 시작, 다른 것이면 고르기 */
     fun touch(x: Float, y: Float) {
         if (!active) return
+        if (placing) { placing = false; askInsert(x, y); return }
         if (!hasLines) { if (textAt(x, y) != null) refreshThen { if (hasLines) touch(x, y) } else tap(x, y); return }
         lastTap = floatArrayOf(x, y)
         val ph = pixelHit(x, y)
@@ -450,7 +454,10 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     fun editAt(x: Float, y: Float) {
         if (!active) return
         if (pe != null) return   // 첫 번째 톡에 이미 커서가 놓였다
-        val t = textAt(x, y) ?: run { tap(x, y); return }
+        val t = textAt(x, y) ?: run {
+            if (pixelHit(x, y) == null && cellAt(x, y) == null) askInsert(x, y) else tap(x, y)   // 빈 곳을 두 번 톡: 글 넣기
+            return
+        }
         withParas {
             val p = paraOfLine(t.getString("id")) ?: run { ra = 0; rb = t.optString("text").length; select(t); editText(); return@withParas }
             val c = offsetIn(p, t.getString("id"), charAt(t, x))
@@ -706,12 +713,33 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             .put("bbox", JSONArray().put(r.left).put(r.top).put(r.right).put(r.bottom))
     }
 
+    /** 그림째: 겹쳐 놓인 도형들과 그 안의 글자. 없으면 채우기와 테두리 짝 */
+    private fun objSel(id: String): JSONObject? = objs.firstOrNull { it.optString("id") == id }?.let {
+        JSONObject().put("kind", "obj").put("id", id).put("members", it.getJSONArray("members")).put("bbox", it.getJSONArray("bbox"))
+    }
+
+    private fun mateSel(s: JSONObject): JSONObject? {
+        val m = s.optJSONArray("mates") ?: return null
+        val r = RectF()
+        for (k in 0 until m.length()) item(m.getString(k))?.let { q -> arr4(q, "bbox")!!.let { b -> r.union(RectF(b[0], b[1], b[2], b[3])) } }
+        return JSONObject().put("kind", "mates").put("id", s.getString("id")).put("members", m)
+            .put("bbox", JSONArray().put(r.left).put(r.top).put(r.right).put(r.bottom))
+    }
+
+    /** 누른 도형 → 실제로 고를 것 */
+    private fun whole(s: JSONObject): JSONObject {
+        if (s.optString("kind") == "text" || s.has("members")) return s
+        if (!groupMode) return mateSel(s) ?: s
+        return objSel(s.optString("obj")) ?: parentOf(s) ?: mateSel(s) ?: s
+    }
+
     private fun members(s: JSONObject): List<JSONObject> {
         val m = s.optJSONArray("members") ?: return listOf(s)
         return (0 until m.length()).mapNotNull { item(m.getString(it)) }
     }
 
-    private fun isGroupSel() = sel?.optString("kind").let { it == "block" || it == "frame" }
+    private fun isGroupSel() = sel?.has("members") == true
+    private fun isDrawing() = sel?.optString("kind").let { it == "obj" || it == "mates" }
 
     fun canUndo() = edits.isNotEmpty() && !busy
     fun canRedo() = redo.isNotEmpty() && !busy
@@ -730,6 +758,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     }
 
     // ───────────── 고르기 ─────────────
+
+    fun selected() = sel != null
 
     fun clear() {
         sel = null
@@ -807,7 +837,36 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             return
         }
         val s = shapeHit()
-        if (s == null) clear() else { ra = 0; rb = 0; select(s) }
+        if (s == null) clear() else { ra = 0; rb = 0; select(whole(s)) }
+    }
+
+    /** '글 넣기': 다음에 누르는 곳에 글 칸을 연다 */
+    fun placeText() {
+        if (!active) return
+        if (pe != null) finishPara(true)
+        clear(); placing = true
+        Ui.toast(a, "글을 넣을 곳을 눌러 주세요")
+    }
+
+    private fun askInsert(x: Float, y: Float) {
+        val e = EditText(a).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            minLines = 1; maxLines = 8; gravity = Gravity.TOP or Gravity.START
+        }
+        val d = AlertDialog.Builder(a).setTitle("글 넣기").setView(pad(e))
+            .setPositiveButton("넣기") { _, _ ->
+                val t = e.text.toString().trim('\n', ' ')
+                if (t.isNotEmpty()) commit(JSONObject().put("op", "insert").put("x", x.toDouble()).put("y", y.toDouble()).put("text", t))
+            }.setNegativeButton("취소", null).create()
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        d.show(); e.requestFocus()
+    }
+
+    private fun duplicate() {
+        val s = sel ?: return
+        val ids = JSONArray(); for (m in members(s)) ids.put(m.getString("id"))
+        val step = 24.0
+        commit(JSONObject().put("op", "dup").put("ids", ids).put("dx", step).put("dy", step))
     }
 
     fun drag(x0: Float, y0: Float, x1: Float, y1: Float) {
@@ -830,7 +889,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             ra = ra.coerceIn(0, n - 1); rb = rb.coerceIn(ra + 1, n)
             rects += RectF(ch.getJSONArray(ra).optDouble(0).toFloat(), it.optDouble("top").toFloat(),
                 ch.getJSONArray(rb - 1).optDouble(1).toFloat(), it.optDouble("bottom").toFloat())
-        } else if (it.optString("kind") == "block" || it.optString("kind") == "frame") {
+        } else if (it.has("members")) {
             val b = arr4(it, "bbox")!!
             rects += RectF(b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4)
         } else {
@@ -877,6 +936,13 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
     }
 
+    /** 손잡이로 크기 바꾸기: (ax, ay)는 제자리 */
+    fun scaled(k: Float, ax: Float, ay: Float) {
+        if (sel == null) return
+        reselectAfterDrag = null
+        act("scale") { it.put("factor", k.toDouble()).put("cx", ax.toDouble()).put("cy", ay.toDouble()) }
+    }
+
     // ───────────── 작업 ─────────────
 
     fun moved(dx: Float, dy: Float) {
@@ -899,6 +965,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         if (op != null) { edits.add(op); redo.clear() }
         val keepId = when {
             op == null -> null
+            op.optString("op") == "dup" -> "dup:"
+            op.optString("op") == "insert" -> "new:"
             op.optString("op") == "multi" -> op.optString("sel").takeIf { it.isNotEmpty() && op.optJSONArray("ops")?.optJSONObject(0)?.optString("op") != "delete" }
             op.optString("op") == "delete" || op.optString("op") == "totext" -> null
             op.optString("op") == "text" -> op.optString("id")
@@ -947,7 +1015,15 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             afterCommit?.let { afterCommit = null; it(); return@background }
             val keepId = j.keepId
             val reselect = {
-                if (keepId != null && (keepId.startsWith("block:") || keepId.startsWith("frame:"))) {
+                if (keepId == "dup:" || keepId == "new:") {   // 방금 만든 것
+                    val rx = Regex(if (keepId == "dup:") "d(\\d+)n1" else "n(\\d+)\\.1")
+                    val q = items.mapNotNull { rx.matchEntire(it.optString("id"))?.let { r -> r.groupValues[1].toInt() to it } }.maxByOrNull { it.first }?.second
+                    if (q != null) { if (q.optString("kind") == "text") { ra = 0; rb = q.optString("text").length }; select(whole(q)) } else clear()
+                } else if (keepId != null && (keepId.startsWith("obj:") || keepId.startsWith("mates:"))) {
+                    val id = keepId.substringAfter(":")
+                    val g = objSel(id) ?: item(id)?.let { whole(it) }
+                    if (g != null) select(g) else clear()
+                } else if (keepId != null && (keepId.startsWith("block:") || keepId.startsWith("frame:"))) {
                     val id = keepId.substringAfter(":")
                     val g = if (keepId.startsWith("block:")) block(id)?.let { blockSel(it) } else frameSel(id)
                     if (g != null) select(g) else clear()
@@ -955,7 +1031,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                     val again = keepId?.let { id -> items.firstOrNull { it.optString("id") == id } }
                     if (again != null) {
                         if (again.optString("kind") == "text") { ra = 0; rb = again.optString("text").length }
-                        select(again)
+                        select(whole(again))
                     } else clear()
                 }
             }
@@ -998,11 +1074,15 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             "unread" -> "읽지 못한 글자"
             "hand" -> "빈칸 손글씨"
             "image" -> "사진"
+            "obj" -> "그림"
+            "mates" -> "도형"
             "part" -> "조각"
             else -> if (s.optBoolean("group")) "그림 묶음" else "도형"
         }
         val nar = a.resources.configuration.screenWidthDp < 600
-        bar.addView(Ui.text(a, label, 14f, Ui.ON, bold = true).apply {
+        // 좁은 화면의 그림: '그림째·조각' 칩이 이름을 겸하고, 크기는 손잡이로 바꾼다(단추가 한 줄에 다 들어오게)
+        val slim = nar && kind !in listOf("text", "block", "frame", "unread", "hand", "math")
+        if (!slim) bar.addView(Ui.text(a, label, 14f, Ui.ON, bold = true).apply {
             maxWidth = Ui.dpi(a, if (nar) 110 else 200); isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 10), 0)
@@ -1031,6 +1111,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             chip("글자", unit == Unit_.CHAR) { unit = Unit_.CHAR; reselect() }
             chip("낱말", unit == Unit_.WORD) { unit = Unit_.WORD; reselect() }
             chip("줄", unit == Unit_.LINE) { unit = Unit_.LINE; reselect() }
+            objSel(s.optString("in_obj"))?.let { o -> chip("그림째", false) { ra = 0; rb = 0; select(o) } }
             if (inBlock) chip("글상자", unit == Unit_.BLOCK && kind == "block") { unit = Unit_.BLOCK; reselectBlock() }
             val fr = if (kind == "block") s.optString("frame", "") else s.optString("block", "").let { b -> block(b)?.optString("frame", "") ?: "" }
             if (fr.isNotEmpty() || kind == "frame") chip("테두리째", kind == "frame") {
@@ -1047,14 +1128,21 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             if (kind == "text" && s.optJSONArray("context")?.length() ?: 0 > 0) icon(R.drawable.ic_spellcheck, "문맥 검사") { contextFor(s) }
         } else {
             if (inBlock) chip("글상자", false) { unit = Unit_.BLOCK; reselectBlock() }
-            chip("조각", !groupMode) { groupMode = false; Ui.toast(a, "다시 눌러 조각을 고르세요") }
-            chip("묶음", groupMode) { groupMode = true; parentOf(s)?.let { ra = 0; rb = 0; select(it) } ?: buildBar() }
+            chip("그림째", groupMode) {
+                groupMode = true; ra = 0; rb = 0
+                val one = if (s.has("members")) members(s).firstOrNull { it.optString("kind") != "text" } ?: s else s
+                select(whole(one))
+            }
+            chip("조각", !groupMode) { groupMode = false; ra = 0; rb = 0; val q = lastTap; tap(q[0], q[1]) }
             if (kind == "math") icon(R.drawable.ic_function, "수식 고치기") { editLatex() }
             if (kind == "unread" || kind == "hand") icon(R.drawable.ic_text_fields, "글자로 바꾸기") { toText() }
             icon(R.drawable.ic_palette, "색") { pickColor(it) }
-            icon(R.drawable.ic_text_increase, "크게") { scaleBy(1.1) }
-            icon(R.drawable.ic_text_decrease, "작게") { scaleBy(1 / 1.1) }
+            if (!slim) {
+                icon(R.drawable.ic_text_increase, "크게") { scaleBy(1.1) }
+                icon(R.drawable.ic_text_decrease, "작게") { scaleBy(1 / 1.1) }
+            }
         }
+        icon(R.drawable.ic_content_copy, "복제") { duplicate() }
         icon(R.drawable.ic_delete, "지우기") { act("delete") }
         icon(R.drawable.ic_close, "고르기 해제") { clear() }
     }
@@ -1184,15 +1272,37 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     private fun pickColor(anchor: View) {
         val s = sel ?: return
+        // 도형은 채우기와 테두리를 따로 칠한다(테두리만 있던 도형도 안을 칠할 수 있다)
+        val mem = members(s).flatMap { m -> if (m.optBoolean("group")) items.filter { it.optString("parent") == m.getString("id") } else listOf(m) }
+        val fills = mem.filter { it.optString("role") == "fill" }
+        val outs = mem.filter { it.optString("role") == "line" }
+        val open = outs.filter { it.optBoolean("closed") }
+        val names = listOf("fill" to "채우기", "line" to "테두리", "text" to "글자").filter { (r, _) ->
+            if (r == "fill") fills.isNotEmpty() || open.isNotEmpty() else mem.any { it.optString("role") == r } }
+        var part = if (s.optString("kind") == "block" || s.optString("kind") == "frame" || s.optString("kind") == "text") "" else names.firstOrNull()?.first ?: ""
         val rep = if (isGroupSel()) members(s).firstOrNull { it.optString("kind") == "text" } ?: members(s).firstOrNull() ?: s else s
-        val cur = try { Color.parseColor(rep.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK }
+        var cur = try { Color.parseColor(rep.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK }
+        fun now() = mem.firstOrNull { it.optString("role") == part }?.let { colorOf(it) }
         // 펜과 같은 팔레트(+로 색을 만들 수 있다)
         val row = android.widget.FrameLayout(a)
         var pw: android.widget.PopupWindow? = null
         fun build() {
             row.removeAllViews()
-            row.addView(PenBox.palette(a, false, cur, { build(); pw?.let { if (it.isShowing) Ui.fitPopup(it, anchor) } }) { c ->
+            if (part.isNotEmpty()) now()?.let { cur = it }
+            val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+            if (part.isNotEmpty() && names.size > 1) col.addView(LinearLayout(a).apply {
+                for ((r, n) in names) addView(Ui.chip(a, n, r == part) { part = r; build() }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4); bottomMargin = Ui.dpi(a, 6) })
+            })
+            row.addView(col)
+            col.addView(PenBox.palette(a, false, cur, { build(); pw?.let { if (it.isShowing) Ui.fitPopup(it, anchor) } }) { c ->
                 pw?.dismiss()
+                val hex = String.format("#%06X", c and 0xFFFFFF)
+                if (part.isNotEmpty()) {
+                    val ops = JSONArray()
+                    if (part == "fill" && fills.isEmpty()) for (m in open) ops.put(JSONObject().put("op", "fill").put("id", m.getString("id")).put("color", hex))
+                    else for (m in mem) if (m.optString("role") == part) ops.put(JSONObject().put("op", "color").put("id", m.getString("id")).put("color", hex))
+                    if (ops.length() > 0) { commit(JSONObject().put("op", "multi").put("ops", ops).put("sel", (if (s.has("members")) s.optString("kind") else "obj") + ":" + s.getString("id"))); return@palette }
+                }
                 // 테두리째 고른 때도 글자 색만 바꾼다(상자 선 색은 상자를 따로 골라 바꾼다)
                 act("color", only = { m -> s.optString("kind") != "frame" || m.optString("kind") != "shape" }) {
                     it.put("color", String.format("#%06X", c and 0xFFFFFF))

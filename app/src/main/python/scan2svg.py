@@ -4591,6 +4591,51 @@ def _cell_ink(gray, box, u):
 _NUM_HEAD = re.compile(r"^(\(?\d{1,2}[.)])([가-힣(<\[].*)$")
 
 
+def mark_spaces(f):
+    """문장 부호 뒤의 띄어쓰기: 두 번째 글자 읽기는 '쓰시오.(2)7번', '태양,달,지구가', '약5°기울어져'처럼 부호 옆 칸을 자주 빠뜨린다(1058).
+    한꺼번에 띄워 그려 보고, 하나씩 다시 붙여 보아 가장 잘 맞는 것으로. 고쳤으면 True"""
+    r, w0 = f.result, list(f.words)
+    at = []
+    for k, w in enumerate(w0):
+        for p in range(1, len(w)):
+            a, b = w[p - 1], w[p]
+            if a in ",.?!:;" and not a == b and not (b.isdigit() and w[max(0, p - 2)].isdigit()) and b not in ",.)]?!'\"’”" \
+                    or b == "(" and a in ".)" or a in ")]" and b.isalnum() and w[:p].lstrip("([").rstrip(")]").isalnum() and p <= 4 \
+                    or a in "°℃%" and _is_hangul(b) or b.isdigit() and _is_hangul(a):
+                at.append((k, p))
+    if not at or len(at) > 8:
+        return False
+
+    def words(on):
+        out = []
+        for k, w in enumerate(w0):
+            e = [0] + [p for q, p in on if q == k] + [len(w)]
+            out += [w[a:b] for a, b in zip(e, e[1:])]
+        return out
+
+    def score(on):
+        f.set_words(words(on))
+        q = f.fine(r["face"])
+        return q if q is not None else dict(score=0.0)
+
+    best = (r, [])
+    q = score(at)
+    if q["score"] > best[0]["score"]:
+        best = (q, at)
+    for c in at if len(at) > 1 else ():
+        on = [x for x in best[1] if x != c] if c in best[1] else sorted(best[1] + [c])
+        q = score(on)
+        if q["score"] > best[0]["score"] + 0.004:
+            best = (q, on)
+    if best[1] and best[0]["score"] >= r["score"] + 0.02:
+        f.set_words(words(best[1]))
+        f.result, f.ctx = best[0], []
+        log(f"    부호 뒤 띄어쓰기({r['score']:.2f} → {best[0]['score']:.2f}): {f.text}")
+        return True
+    f.set_words(w0)
+    return False
+
+
 def split_gaps(fits_all, comps, stats):
     """한 줄 안의 띄어쓰기가 고르지 않으면(굵은 '3.' 뒤의 넓은 틈, '(가) 발산형   (나) 수렴형', '1학년  반  번   이름') 한 글꼴·한 간격으로 그린
     줄은 뒤쪽 글자가 통째로 밀린다: 글꼴은 맞는데도 겹침이 0.6~0.78에 머물러 글자로 못 들어가거나 엉뚱한 글꼴로 바뀌었다(1055, 시험지 3번).
@@ -4608,6 +4653,11 @@ def split_gaps(fits_all, comps, stats):
         if not f.text or r is None or r["score"] >= 0.9 or not _is_hangul_any(f.text):
             out.append(f)
             continue
+        if mark_spaces(f):
+            r = f.result
+            if r["score"] >= 0.9:
+                out.append(f)
+                continue
         keep = list(f.words)
         m = _NUM_HEAD.match(f.words[0])
         if m:
@@ -4629,10 +4679,20 @@ def split_gaps(fits_all, comps, stats):
             head = bool(re.fullmatch(r"\(?\d{1,2}[.)]|[①-⑳]", f.words[0])) and len(ex) > 1 and ex[0] - float(np.median(ex[1:])) > 0.17 * f.H
             far = [] if head else sorted(range(len(ex)), key=lambda i: -ex[i])[:2]
             trial, w0 = None, list(f.words)
+            # 띄어 쓸 자리는 사진에도 비어 있어야 한다(1058): 두 칸 띄운 '시간표  1학년'을 '1 학년'으로 띄워 줄을 맞춘 척했다
+            em_, blank = float(np.median([q_[1] / max(1, len(w_)) for q_, w_ in zip(pl, w0)])), f.soft.max(0) < 0.3
+            on_ = np.diff(np.r_[0, blank.astype(np.int8), 0])
+            holes = list(zip(np.nonzero(on_ == 1)[0], np.nonzero(on_ == -1)[0]))
+            wide_ = max(0.24 * em_, 1.6 * float(np.median([b_ - a_ for a_, b_ in holes])) if len(holes) > 5 else 0)   # 글자 사이 틈보다 뚜렷이 넓어야
+            holes = [(a_, b_) for a_, b_ in holes if b_ - a_ >= wide_
+                     and not any(a_ < q1_[0] + 0.3 * em_ and b_ > q0_[0] + q0_[1] - 0.3 * em_ for q0_, q1_ in zip(pl, pl[1:]))]   # 이미 띄운 틈은 뺀다
             for wi in dict.fromkeys(j for i in far for j in (i + 1, i)):
                 w_ = w0[wi]
                 for p in range(1, len(w_)) if 3 <= len(w_) <= 8 else ():
                     if w_[p] in ".,)]!?%" or w_[p - 1] in "([<" or w_[p - 1].isdigit() and w_[p].isdigit():
+                        continue
+                    at_ = pl[wi][0] + pl[wi][1] * p / len(w_)
+                    if not any(a_ - 0.6 * em_ <= at_ <= b_ + 0.6 * em_ for a_, b_ in holes):
                         continue
                     f.set_words(w0[:wi] + [w_[:p], w_[p:]] + w0[wi + 1:])
                     rr = f.fine(fc)
@@ -9044,6 +9104,33 @@ A4_RANGE = (1.22, 1.62)        # 종이 테두리로 편 쪽: 이 안이면 A4�
 A4_RANGE_WHOLE = (1.33, 1.50)  # 사진 전체를 쪽으로 쓴 경우(잘라 낸 스캔·화면 캡처): 화면 비율(16:10=1.6)은 건드리지 않게 좁게
 
 
+def clean_rim(flat, depth=0.012):
+    """쪽 네 변의 맨 끝(1.2%)에만 얇게 걸린 것(밑에 깔린 종이의 글자 끝, 종이 끝의 그늘)을 흰 종이로 지운다. 그 자리에서.
+    안쪽까지 이어지는 것(쪽 끝까지 찬 사진·색 면·선)은 그대로 둔다. 돌려주는 값: 지운 변의 수"""
+    H, W = flat.shape[:2]
+    done = 0
+    for side in range(4):
+        v = np.rot90(flat, side)          # 늘 위쪽 변으로 돌려 본다(같은 자리를 가리키는 그림)
+        h, w = v.shape[:2]
+        d = max(4, int(round(depth * h)))
+        z = v[:3 * d].astype(np.int16)
+        m = ((z.min(2) < 236) | (np.ptp(z, axis=2) > 14)).astype(np.uint8)
+        if not m[:2].any():
+            continue
+        n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 9), np.uint8)), 8)
+        top = np.unique(cc[:2])
+        # 바로 안쪽에 이어지는 것이 있으면(쪽 끝에 잘린 글자의 윗부분) 이 종이의 내용이다
+        clear = lambda s_: m[s_[1] + s_[3] + 1:s_[1] + s_[3] + 1 + d, max(0, s_[0] - d):s_[0] + s_[2] + d].mean() < 0.01
+        bad = [i for i in top if i and st[i, 1] + st[i, 3] <= d and clear(st[i])]
+        if not bad:
+            continue
+        lo = max(int(st[i, 1] + st[i, 3]) for i in bad)
+        near = [i for i in range(1, n) if i not in bad and st[i, 1] + st[i, 3] <= lo + 2 and st[i, 4] < 0.02 * w * d]   # 그 띠 안의 부스러기
+        v[:3 * d][cv2.dilate(np.isin(cc, bad + near).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0] = 255
+        done += 1
+    return done
+
+
 def snap_a4(flat, page_mm, max_side=2400):
     """편 쪽의 비율이 A4에 가까우면 A4 비율(세로 297:가로 210)로 늘이거나 줄인다. 짧은 변은 그대로 두고 긴 변을 맞춘다
     (해상도를 잃지 않게). 영수증·카드·정사각 메모지처럼 A4와 먼 종이는 잰 비율 그대로 둔다."""
@@ -9321,6 +9408,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    초점이 흐린 글자를 또렷하게(쪽의 {n_ * (28 * u) ** 2 / (W * H):.0%})")
     except Exception as e:
         log(f"    ! 흐린 글자 고치기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = clean_rim(flat)
+        if n_:
+            log(f"    쪽 끝에 걸린 다른 종이·그늘 {n_}곳을 지움")
+    except Exception as e:
+        log(f"    ! 쪽 끝 정리 실패({type(e).__name__}: {str(e)[:80]})")
     # 겹친 도형(고리 있는 행성, 축이 지나는 지구, 맞닿은 공)은 층으로 읽어 통째로 떼어 둔다. 아래 단계는 비운 그림을 보고, 저장할 때 원래 스캔을 되돌린다
     figs, fig_src, fig_at = [], flat, None
     try:
@@ -9917,6 +10010,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             review.append(f'<rect x="{f.x0 + a:.1f}" y="{f.y0 - 2}" width="{max(4.0, b - a):.1f}" height="{f.H + 4}" '
                           f'fill="#e03131" fill-opacity="0.25"><title>글자 \'{escape(f.text[j])}\' 일치 {sc_:.2f}</title></rect>')
         text_report[-1]["weak_chars"] = [[f.text[j], round(sc_, 2)] for j, a, b, sc_ in weak]
+        def small_(cov):
+            q = cv2.connectedComponentsWithStats(cov.astype(np.uint8), connectivity=8)
+            return [(q[3][k][0], q[3][k][1], q[2][k][2] - 4, q[2][k][3] - 4) for k in range(1, q[0])]
+
         # 글자가 있던 자리는 바탕(종이/색 면)으로 메운다. 단, 새로 그린 글자가 덮지 못하는 잉크 조각(OCR이 빠뜨린 ①·② 같은 기호)은
         # 지우지 않는다 → 아래 5)에서 원래 모양(윤곽)으로 남는다
         sub = cmap[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W]
@@ -9930,12 +10027,23 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 continue
             if int((pm & cov).sum()) >= 0.5 * a_:
                 ids_c.append(i_)
-            elif (r["score"] < 0.86 or f.wordy) and getattr(f, "spans", None):
+            else:
+                # 점수가 좋은 줄도 띄어쓰기 하나를 놓치면 그 뒤 글자가 옆으로 밀려 원래 획(ㅣ, 1)이 새 글자에 겹쳐 남았다(1058, "글자 위에
+                # 다른 요소랑 겹쳐보이지 않는다는 것을 고려해야 함"). 글에 없는 작은 점과 고리 번호는 남긴다
+                if r["score"] >= 0.86 and not f.wordy:
+                    _, _, _, w_, h_, _ = comps[i_]
+                    if max(w_, h_) < 0.3 * f.H:
+                        py_, px_ = np.nonzero(pm)
+                        if not any(max(cw_, ch_) < 0.34 * f.H and abs(cx_ - px_.mean()) + abs(cy_ - py_.mean()) < 0.6 * f.H
+                                   for cx_, cy_, cw_, ch_ in small_(cov)):
+                            continue
+                    elif min(w_, h_) > 0.7 * f.H and abs(w_ - h_) < 0.15 * max(w_, h_) and not set(f.text) & set("OQ0oD") and (~pm).any():
+                        continue
                 # 맞는 글꼴이 없어 글자 자리가 조금씩 밀린 줄: 덮였는지로는 가릴 수 없다. OCR이 읽은 낱말 안의 잉크면
                 # 이미 글자로 옮긴 것이다(1051: 영어 학습지에서 '/'와 l·t의 원래 획이 새 글자 옆에 겹쳐 남았다)
                 xs_ = np.nonzero(pm.any(0))[0]
                 cx_, tol_ = 0.5 * (xs_[0] + xs_[-1]), 0.12 * f.H
-                if any(p0 - tol_ <= cx_ <= p1 + tol_ for p0, p1 in f.spans):
+                if any(p0 - tol_ <= cx_ <= p1 + tol_ for p0, p1 in getattr(f, "spans", None) or [(0, f.W)]):   # 두 번째 읽기로 바뀐 줄은 낱말 자리가 없다
                     ids_c.append(i_)
         sel = np.isin(sub, ids_c)
         labels[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W][sel] = f.bg

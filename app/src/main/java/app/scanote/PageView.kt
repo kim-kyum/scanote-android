@@ -51,6 +51,8 @@ class PageView(ctx: Context) : View(ctx) {
         fun onSelectDrag(x0: Float, y0: Float, x1: Float, y1: Float, done: Boolean) {}
         /** 고르기 도구: 고른 것을 (dx, dy)만큼 끌어 옮겼다 */
         fun onSelectMoved(dx: Float, dy: Float) {}
+        /** 고르기 도구: 고른 것을 (ax, ay)를 그대로 두고 k배로 키우거나 줄였다 */
+        fun onSelectScaled(k: Float, ax: Float, ay: Float) {}
         /** 고르기 도구: 쪽 좌표 (x, y)를 두 번 톡(글자면 그 문단을 바로 고치기) */
         fun onSelectDoubleTap(x: Float, y: Float) {}
     }
@@ -117,7 +119,22 @@ class PageView(ctx: Context) : View(ctx) {
     private val prevSrc = RectF()
     private val prevD = FloatArray(2)
 
-    fun isDragging() = selDragging
+    fun isDragging() = selDragging || selScaling
+
+    // 크기 바꾸기: 오른쪽 아래 손잡이를 끈다. 왼쪽 위 귀퉁이는 제자리
+    private var selScaling = false
+    private var scaleK = 1f
+
+    private fun marksBox(): RectF { val u = RectF(marks[0]); for (r in marks) u.union(r); u.offset(markOffset[0], markOffset[1]); return u }
+
+    private fun sizeCenter(): FloatArray? {
+        if (!marksMovable || marks.isEmpty() || tool != TOOL_SELECT || selDragging) return null
+        val u = marksBox()
+        if (selScaling) { u.right = u.left + u.width() * scaleK; u.bottom = u.top + u.height() * scaleK }
+        m.mapRect(u)
+        val off = Ui.dp(context, 14f)
+        return floatArrayOf((u.right + off).coerceIn(off, width - off), (u.bottom + off).coerceIn(off, height - off))
+    }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val handleLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
@@ -614,7 +631,12 @@ class PageView(ctx: Context) : View(ctx) {
                 }
                 selDown = p; selDownScreen = floatArrayOf(e.x, e.y); selDownTime = now
                 val hc = handleCenter()
-                if (hc != null && hypot(e.x - hc[0], e.y - hc[1]) < Ui.dp(context, 30f)) {
+                val sc = sizeCenter()
+                if (sc != null && hypot(e.x - sc[0], e.y - sc[1]) < Ui.dp(context, 26f) &&
+                    (hc == null || hypot(e.x - sc[0], e.y - sc[1]) < hypot(e.x - hc[0], e.y - hc[1]))) {
+                    selScaling = true; scaleK = 1f
+                    invalidate()
+                } else if (hc != null && hypot(e.x - hc[0], e.y - hc[1]) < Ui.dp(context, 30f)) {
                     // 손잡이를 눌렀을 때만 끌기(고른 것 안을 눌러도 옮겨지지 않는다)
                     // 앞 옮기기가 아직 저장 중이면 고른 표시는 markOffset만큼 옮겨진 채다 → 거기서 이어서 끈다
                     dragBase[0] = markOffset[0]; dragBase[1] = markOffset[1]
@@ -639,6 +661,14 @@ class PageView(ctx: Context) : View(ctx) {
                 }
             }
             MotionEvent.ACTION_MOVE -> when {
+                selScaling -> {
+                    val u = marksBox()
+                    // 대각선 쪽으로 끈 만큼(가로세로 비율은 그대로)
+                    val w = u.width(); val h = u.height()
+                    val t = ((p[0] - selDown[0]) * w + (p[1] - selDown[1]) * h) / max(1f, w * w + h * h)
+                    scaleK = (1f + t).coerceIn(0.2f, 6f)
+                    invalidate()
+                }
                 selDragging -> {
                     ghostD[0] = p[0] - selDown[0]; ghostD[1] = p[1] - selDown[1]
                     markOffset[0] = dragBase[0] + ghostD[0]; markOffset[1] = dragBase[1] + ghostD[1]
@@ -662,6 +692,13 @@ class PageView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val up = e.actionMasked == MotionEvent.ACTION_UP
                 when {
+                    selScaling -> {
+                        selScaling = false
+                        val u = marksBox(); val k = scaleK
+                        scaleK = 1f
+                        invalidate()
+                        if (up && kotlin.math.abs(k - 1f) > 0.02f) callback?.onSelectScaled(k, u.left, u.top) else callback?.onSelectMoved(0f, 0f)
+                    }
                     selDragging -> {
                         val dx = ghostD[0]; val dy = ghostD[1]
                         if (up && hypot(dx, dy) * scale() > Ui.dp(context, 4f)) {
@@ -1132,6 +1169,10 @@ class PageView(ctx: Context) : View(ctx) {
             for (r0 in marks) {
                 val r = RectF(r0)
                 r.offset(markOffset[0], markOffset[1])
+                if (selScaling) {
+                    val u = marksBox()
+                    r.set(u.left + (r.left - u.left) * scaleK, u.top + (r.top - u.top) * scaleK, u.left + (r.right - u.left) * scaleK, u.top + (r.bottom - u.top) * scaleK)
+                }
                 c.drawRect(r, markFill)
                 c.drawRect(r, selPaint)
             }
@@ -1172,6 +1213,16 @@ class PageView(ctx: Context) : View(ctx) {
             }
         }
         c.restore()
+        sizeCenter()?.let { (hx, hy) ->
+            val r = Ui.dp(context, 11f)
+            handlePaint.color = Ui.ACCENT
+            c.drawCircle(hx, hy, r, handlePaint)
+            handleLine.color = Ui.ON_ACCENT; handleLine.strokeWidth = Ui.dp(context, 2f)
+            val a = r * 0.45f; val h = r * 0.55f
+            c.drawLine(hx - a, hy - a, hx + a, hy + a, handleLine)
+            c.drawLine(hx + a, hy + a, hx + a - h, hy + a, handleLine); c.drawLine(hx + a, hy + a, hx + a, hy + a - h, handleLine)
+            c.drawLine(hx - a, hy - a, hx - a + h, hy - a, handleLine); c.drawLine(hx - a, hy - a, hx - a, hy - a + h, handleLine)
+        }
         // 옮기기 손잡이(✥): 이것을 눌러 끌어야 옮겨진다
         handleCenter()?.let { (hx, hy) ->
             val r = Ui.dp(context, 17f)

@@ -1,0 +1,38 @@
+<link rel=stylesheet href=base.css>
+<style>
+body{font:14.2px/1.7 Pret;padding:44px 50px 0}
+.h{background:#2b3240;color:#fff;font:700 21px/1 Pret;padding:12px 18px;display:flex;justify-content:space-between;align-items:center}.h small{font:13px Pret}
+.g{margin:14px 0 12px}
+svg{display:block;font:12px Pret}
+.b{display:grid;grid-template-columns:352px 1fr;column-gap:22px;margin-top:20px}
+table{width:100%;text-align:center;font-size:13px}th{background:#e4e8ef;font-weight:600}td,th{border:1px solid #555;height:37px}
+.q{margin-bottom:5px}.l{border-bottom:1px solid #888;height:27px;margin-bottom:11px}
+</style>
+<div class=h>성도 읽기: 여름철 별자리<small>지구과학 활동지 ②　　1학년 (　)반 (　)번 이름 (　　　　)</small></div>
+<div class=g>성도의 가로축은 <b>적경</b>, 세로축은 <b>적위</b>이다. 별이 밝을수록 점을 크게 그렸다. 성도를 보고 아래 물음에 답해 보자.</div>
+<svg id=s width=727 height=742 viewBox="0 0 727 742"></svg>
+<div class=b><table><tr><th>천체<th>적경<th>적위<th>겉보기 등급<tr><td>직녀성<td>18h 37m<td>+38.8°<td>0.0<tr><td>데네브<td>20h 41m<td>+45.3°<td>1.3<tr><td>견우성<td><td><td>0.8<tr><td>M57<td><td><td>8.8</table>
+<div><div class=q><b>1.</b> 성도에서 견우성과 M57의 적경과 적위를 읽어 표를 완성하시오.</div><div class=q><b>2.</b> 직녀성, 견우성, 데네브를 이은 삼각형의 이름을 쓰시오.</div><div class=l></div><div class=q><b>3.</b> 세 별 가운데 가장 먼저 남중하는 별과 그 까닭을 쓰시오.</div><div class=l></div></div></div>
+<script>
+const S=`Vega 18.616 38.78 .03;Deneb 20.690 45.28 1.25;Altair 19.846 8.87 .76;Al 19.512 27.96 3.05;Sad 20.370 40.26 2.23;Gi 20.770 33.97 2.48;dC 19.749 45.13 2.87;eC 19.938 35.08 3.89;iC 19.495 51.73 3.77;nC 20.953 41.17 3.94;oC 20.227 46.74 3.8;qC 20.490 30.37 4;rC 20.76 30.72 4.2
+e1 18.739 39.67 4.6;zL 18.746 37.61 4.36;dL 18.908 36.90 4.22;gL 18.982 32.69 3.25;bL 18.835 33.36 3.52;RL 18.922 43.95 4;tL 19.273 38.13 4.35;hL 19.229 39.15 4.4
+gA 19.771 10.61 2.72;bA 19.922 6.41 3.71;zA 19.090 13.86 2.99;eA 18.994 15.07 4.02;dA 19.425 3.11 3.36;lA 19.104 -4.88 3.43;tA 20.188 -.82 3.24;hA 19.875 1.01 3.9;iA 19.612 -1.29 4.36;xA 19.028 -5.74 4.02
+eD 20.554 11.30 4.03;bD 20.626 14.60 3.63;aD 20.661 15.91 3.77;gD 20.777 16.12 3.9;dD 20.724 15.07 4.43;gS 19.979 19.49 3.51;dS 19.790 18.53 3.68;aS 19.668 18.01 4.37;bS 19.684 17.48 4.37;aV 19.478 24.67 4.44;H1 18.761 20.55 4.19;H2 18.784 18.18 4.34;tS 18.937 4.2 4;bT 18.786 -4.75 4.22`.split(/[;\n]/).map(t=>t.split(' ')),
+P={},X=r=>712-(r-18.4)/2.6*664,Y=d=>706-(d+8)/62*698,o=[];
+S.forEach(([n,a,b,m])=>P[n]=[X(+a),Y(+b),+m]);
+const T=(x,y,t,s='')=>`<text x="${x}" y="${y}" ${s}>${t}</text>`;
+o.push(`<clipPath id=k><rect x=48 y=8 width=664 height=698 /></clipPath><g clip-path=url(#k)><path d="M${X(21.1)} ${Y(56)}L${X(19.9)} ${Y(56)}Q${X(19.35)} ${Y(32)} ${X(18.3)} ${Y(3)}V${Y(-9)}H${X(19.05)}Q${X(19.9)} ${Y(22)} ${X(21.1)} ${Y(37)}Z" fill=#e9edf3 /></g>`);
+for(let h=18.5;h<=21;h+=.5)o.push(`<path d="M${X(h)} 8V706" stroke=#b9c1cc stroke-width=.9 />`,T(X(h),724,(h==20?'적경 ':'')+Math.floor(h)+'h'+(h%1?' 30m':''),'text-anchor=middle'));
+for(let d=0;d<=50;d+=10)o.push(`<path d="M48 ${Y(d)}H712" stroke=#b9c1cc stroke-width=.9 />`,T(41,Y(d)+4,(d?'+':'')+d+'°','text-anchor=end'));
+o.push('<rect x=48 y=8 width=664 height=698 fill=none stroke=#141414 stroke-width=1.6 />',T(4,20,'적위','font-weight=600'));
+['Deneb Sad eC Al','iC dC Sad Gi','Vega zL dL gL bL zL','gA Altair bA','zA Altair dA lA xA','Altair hA tA','zA eA','aS dS gS','bS dS','eD bD aD gD dD bD'].forEach(l=>{const q=l.split(' ');o.push(`<path d="M${q.map(n=>P[n].slice(0,2)).join('L')}" fill=none stroke=#4a76b8 stroke-width=1.4 />`)});
+o.push(`<path d="M${['Vega','Deneb','Altair'].map(n=>P[n].slice(0,2)).join('L')}Z" fill=none stroke=#c0392b stroke-width=1.2 stroke-dasharray="7 5"/>`);
+Object.values(P).forEach(([x,y,m])=>o.push(`<circle cx=${x} cy=${y} r=${7.6-1.27*m+.9} fill=#fff /><circle cx=${x} cy=${y} r=${Math.max(1.5,7.6-1.27*m)} fill=#141414 />`));
+[['M57',18.893,33.03,9],['M27',19.994,22.72,9],['M56',19.277,30.18,9],['M29',20.398,38.52,9],['M71',19.896,18.78,9],['M11',18.851,-6.27,9]].forEach(([n,a,b])=>o.push(`<circle cx=${X(a)} cy=${Y(b)} r=4.4 fill=#fff stroke=#b5352a stroke-width=1.8 />`,T(X(a)+(n=='M57'?-9:9),Y(b)+(n=='M71'?15:n=='M57'?17:4),n,`style="fill:#b5352a" font-weight=600 ${n=='M57'?'text-anchor=end':''}`)));
+[['Vega','직녀성',16,-13,'middle'],['Deneb','데네브',-12,-10,'end'],['Altair','견우성',-15,-3,'end'],['Al','알비레오',9,13,'start']].forEach(([n,k,x,y,a])=>o.push(T(P[n][0]+x,P[n][1]+y,k,`text-anchor=${a} font-size=13.5 font-weight=600`)));
+[['백조자리',20.17,48.6],['거문고자리',18.72,29.8],['독수리자리',19.62,-4.3],['화살자리',19.68,21.0],['돌고래자리',20.86,18.6]].forEach(([k,a,b])=>o.push(T(X(a),Y(b),k,'text-anchor=middle font-size=15 font-weight=700 style="fill:#2c5597"')));
+o.push(T(X(20.05),Y(31.6),'은하수','text-anchor=middle font-size=13 style="fill:#77818f;letter-spacing:.5em"'));
+o.push('<rect x=58 y=640 width=196 height=56 fill=#fff stroke=#777 stroke-width=.9 />',T(68,658,'겉보기 등급','font-weight=600'));
+[0,1,2,3,4].forEach(m=>o.push(`<circle cx=${76+m*38} cy=676 r=${7.6-1.27*m} fill=#141414 />`,T(87+m*38,680,m,'')));
+document.getElementById('s').innerHTML=o.join('');
+</script>

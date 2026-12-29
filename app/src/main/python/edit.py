@@ -13,6 +13,9 @@
   {"op":"font",   "id":…, "family":…, "weight":…, "italic":false, "range":[a,b]?}  또는 {"default":"sans"|"serif"|"auto"}
   {"op":"scale",  "id":…, "factor":…, "range":[a,b]?}
   {"op":"latex",  "id":…, "latex":"…"}
+  {"op":"fill",   "id":…, "color":"#rrggbb"}   테두리만 있는 도형의 안을 칠한다(칠한 것은 도형과 짝이 되어 함께 다닌다)
+  {"op":"dup",    "ids":[…], "dx":…, "dy":…}   같은 것을 하나 더 만들어 옮겨 놓는다
+  {"op":"insert", "x":…, "y":…, "text":"…", "size":…?, "color":…?}   빈 곳에 글을 넣는다(y는 글의 가운데)
   {"op":"para",   "ids":[줄 id…], "text":"문단1\n문단2"}   워드처럼: 그 줄들을 지우고 글을 같은 글꼴·크기·너비로 다시 줄바꿈해 놓는다
                                                             (\n은 문단 나눔). 줄 수가 바뀌면 같은 글상자의 아래 요소를 그만큼 올리고 내린다.
   {"op":"line",   "ids":[줄의 조각 id…], "text":"…", "right":x}   한 줄을 그 자리에서 고친다(커서로 치기). 안 바뀐 조각은 제자리,
@@ -155,6 +158,11 @@ KIND = {"text": "text", "math": "math", "images": "image", "rules": "rule", "sha
         "illustrations": "drawing", "unread": "unread", "hand": "hand"}
 
 
+def _objects(page, items):
+    import objects
+    return objects.annotate(page, items)
+
+
 def write_index(page_dir, page):
     W, H = page["W"], page["H"]
     items = []
@@ -196,7 +204,7 @@ def write_index(page_dir, page):
     blocks = _blocks_index(page.get("blocks") or [], items)
     paras = _paras_index(page)
     more = {}
-    for name, fn in (("lines", lambda: _lines_index(page, items)), ("cells", lambda: _cells_index(page)), ("fonts", lambda: _fonts_index(page))):
+    for name, fn in (("objs", lambda: _objects(page, items)), ("lines", lambda: _lines_index(page, items)), ("cells", lambda: _cells_index(page)), ("fonts", lambda: _fonts_index(page))):
         try:
             more[name] = fn()
         except Exception as e:   # 줄·칸 목록이 없어도 예전처럼 문단째 고칠 수 있다
@@ -1157,6 +1165,77 @@ class _Page:
         self._reindex()
         return True
 
+    def _layer(self, name):
+        for L in self.p["layers"]:
+            if L[0] == name:
+                return L[2]
+        new = (name, name, [])
+        self.p["layers"].append(new)
+        return new[2]
+
+    def fill(self, op):
+        import objects
+        e = self.get(op["id"])
+        if not objects.closed(e):
+            return False
+        c = op["color"].lstrip("#")
+        q = objects.fill_of(e, np.array([int(c[4:6], 16), int(c[2:4], 16), int(c[0:2], 16)], np.uint8))
+        if q["id"] in self.index:                   # 이미 칠한 도형: 색만 바꾼다
+            old = self.get(q["id"])
+            old["bgr"], old["deleted"] = q["bgr"], False
+            return True
+        li, k, j = self.index[op["id"]]
+        els = self.p["layers"][li][2]
+        if j is None:
+            els.insert(k, q)
+        else:
+            els[k]["items"].insert(j, q)
+        self._reindex()
+        return True
+
+    def dup(self, op):
+        self.gen = getattr(self, "gen", 0) + 1
+        dx, dy, ok = float(op.get("dx", 0)), float(op.get("dy", 0)), False
+        ids = [i for i in op.get("ids", []) if i in self.index and not self.get(i).get("deleted")]
+        for n, i in enumerate(ids):
+            li, k, j = self.index[i]
+            e = self.get(i)
+            q = {a: (v if a in ("face", "bgr", "alpha") else copy.deepcopy(v)) for a, v in e.items()}
+            q["id"] = f"d{self.gen}n{n + 1}"
+            q["own"] = self.gen
+            for m, it in enumerate(q.get("items") or []):
+                it["id"] = f"{q['id']}.{m + 1}"
+            par = self.parent(i)
+            if par is not None and par.get("xf"):
+                q["xf"] = _mul(par["xf"], q.get("xf") or (1, 0, 0, 1, 0, 0))
+            els = self.p["layers"][li][2]
+            els.append(q)                           # 묶음의 조각도 낱개로 나와 맨 위에 놓인다
+            self._reindex()
+            ok = self.apply(dict(op="move", id=q["id"], dx=dx, dy=dy)) or ok
+        return ok
+
+    def insert(self, op):
+        text = (op.get("text") or "").strip("\n")
+        T = [e for lid, _, L in self.p["layers"] if lid == "text" for e in L if not e.get("deleted")]
+        if not text.strip():
+            return False
+        size = float(op.get("size") or (np.median([e["size"] for e in T]) if T else 0.016 * self.p["H"]))
+        x, y = float(op["x"]), float(op["y"])
+        near = min(T, key=lambda e: abs(e["y"] - y) + 0.3 * abs(e["x"] - x) + 40 * abs(e["size"] - size), default=None)
+        face = near["face"] if near is not None else S.default_face(self.faces, None, weight=400, kind="sans")
+        if face is None:
+            return False
+        c = (op.get("color") or "#000000").lstrip("#")
+        self.gen = getattr(self, "gen", 0) + 1
+        L = self._layer("text")
+        for k, row in enumerate(text.split("\n")):
+            if row.strip():
+                L.append(dict(type="text", text=row.strip(), face=face, size=size, x=x, y=y + (0.35 + 1.45 * k) * size, wsp=0.0,
+                              bgr=np.array([int(c[4:6], 16), int(c[2:4], 16), int(c[0:2], 16)], np.uint8), score=1.0, lang=None,
+                              locl=S.KO_LOCL, edited=True, id=f"n{self.gen}.{k + 1}", ctx=[], alts=[]))
+        self._reindex()
+        return True
+
     def shift_below(self, skip, left, right, first, old_last, pitch, dy, bid):
         W, H = self.p["W"], self.p["H"]
         gone = {id(e) for e in skip}
@@ -1213,9 +1292,13 @@ class _Page:
             return self.line(op)
         if op.get("op") == "cell":
             return self.cell(op)
+        if op.get("op") in ("dup", "insert"):
+            return getattr(self, op["op"])(op)
         id_ = op.get("id")
         if id_ not in self.index:
             return False
+        if op["op"] == "fill":
+            return self.fill(op)
         if "range" in op and self.get(id_)["type"] == "text" and op["op"] not in ("text",):
             id_ = self.split(id_, *op["range"])
             if id_ is None:

@@ -1,0 +1,22 @@
+/* 예시 문서 공통: A4 = 827×1170px(100dpi), 두 배로 찍어 1654×2340 */
+@font-face{font-family:Batang2;src:url(FONTS/HCRBatang-Regular.ttf)}
+@font-face{font-family:Batang2;font-weight:700;src:url(FONTS/HCRBatang-Bold.ttf)}
+@font-face{font-family:Serif;src:url(FONTS/NotoSerifKR-Regular.ttf)}
+@font-face{font-family:Serif;font-weight:700;src:url(FONTS/NotoSerifKR-Bold.ttf)}
+@font-face{font-family:Sans;src:url(FONTS/NotoSansKR-Regular.ttf)}
+@font-face{font-family:Sans;font-weight:700;src:url(FONTS/NotoSansKR-Bold.ttf)}
+@font-face{font-family:Pret;src:url(FONTS/Pretendard-Regular.ttf)}
+@font-face{font-family:Pret;font-weight:600;src:url(FONTS/Pretendard-SemiBold.ttf)}
+@font-face{font-family:Pret;font-weight:700;src:url(FONTS/Pretendard-Bold.ttf)}
+@font-face{font-family:Maru;src:url(FONTS/MaruBuri-Regular.ttf)}
+@font-face{font-family:Maru;font-weight:700;src:url(FONTS/MaruBuri-Bold.ttf)}
+@font-face{font-family:Lora;src:url(FONTS/Lora-Regular.ttf)}
+@font-face{font-family:Lora;font-weight:700;src:url(FONTS/Lora-Bold.ttf)}
+@font-face{font-family:Lora;font-style:italic;src:url(FONTS/Lora-Italic.ttf)}
+@font-face{font-family:Pen;src:url(FONTS/NanumPenScript-Regular.ttf)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:827px;height:1170px;overflow:hidden;background:#fff;color:#141414;word-break:keep-all;overflow-wrap:break-word}
+table{border-collapse:collapse}
+svg text{fill:#141414}
+.m{display:inline-block;vertical-align:baseline;overflow:visible}
+.c{text-align:center}

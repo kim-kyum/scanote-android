@@ -28,6 +28,10 @@ def spots(flat, u, black=False):
             continue
         turn = np.unique(((np.arctan2(dy, dx) + np.pi) / (2 * np.pi) * 24).astype(int)[rim] % 24)
         band = float(((d > 0.62) & (d <= 0.74)).sum()) / (np.pi * R * R * (0.74 ** 2 - 0.62 ** 2))
+        if black and band > 0.55:              # 제목 속의 굵은 고리(③): 빈 자리가 더 안쪽에 있다(1058)
+            r_ = _inner(d, np.ones(len(d)), R)
+            if r_:
+                band = float(((d > r_ - 0.05) & (d <= r_)).sum()) / (np.pi * R * R * (r_ ** 2 - (r_ - 0.05) ** 2))
         if len(turn) < 23 or band > 0.55:      # 고리가 한 바퀴 이어지고, 고리와 숫자 사이는 비어 있다
             continue
         # 고리 밖으로 이어진 잉크가 없다(글자의 ㅇ이 아니다)
@@ -37,6 +41,14 @@ def spots(flat, u, black=False):
             continue
         out.append((x, y, w, h, np.clip(paper - L[y:y + h, x:x + w], 0, None).astype(np.float32)))
     return out
+
+
+def _inner(d, v, R):
+    """고리와 숫자 사이 빈 자리의 반지름(고리 반지름의 몇 배): 반지름마다 채워진 정도로 찾는다. 없으면 None"""
+    for r in np.arange(0.74, 0.49, -0.03):
+        if float(v[(d > r - 0.05) & (d <= r)].sum()) / (np.pi * R * R * (r ** 2 - (r - 0.05) ** 2)) < 0.3:
+            return float(r)
+    return None
 
 
 def light(s):
@@ -58,7 +70,7 @@ def in_line(ws, box, dark, T):
             continue
         q = _score(ink, T)
         o = sorted(q.items(), key=lambda t: -t[1])
-        if not o or o[0][1] < 0.8 or len(o) > 1 and o[0][1] < o[1][1] + 0.03:
+        if not o or o[0][1] < 0.8 or len(o) > 1 and o[0][1] < o[1][1] + (0.015 if o[0][1] >= 0.9 else 0.03):
             continue
         ch, X0, X1 = chr(0x245F + o[0][0]), x - box[0], x + w - box[0]
         hit = [i for i, v in enumerate(ws) if "x" in v and float(v["x"]) < X1 - 0.25 * w and float(v["x"]) + float(v["w"]) > X0 + 0.25 * w]
@@ -78,7 +90,15 @@ def in_line(ws, box, dark, T):
             t, a, b = v["text"], float(v["x"]), float(v["x"]) + float(v["w"])
             n = max(1, len(t))
             pre = "".join(c for k, c in enumerate(t) if a + (k + 0.5) * (b - a) / n < X0)
-            post = "".join(c for k, c in enumerate(t) if a + (k + 0.5) * (b - a) / n > X1)
+            # 고리 자리에 있어도 고리를 읽은 글자(그 번호, 0·@·C 같은 동그란 것)가 아니면 낱말의 글자다: 번호를 아예 못 읽고 낱말의
+            # 폭만 번호까지 늘어난 것('포도당이', '(가)', '6초')
+            post, cut = "", False
+            for k, c in enumerate(t):
+                m = a + (k + 0.5) * (b - a) / n
+                if m > X1 or m >= X0 and not (c == str(o[0][0]) or c in "0OoQ@©®CGeㅇ◎○●⊙" or c in ").," and cut):
+                    post, cut = post + c, False
+                elif m >= X0:
+                    cut = True
             if pre and (X0 - a) > 0.3 * w:
                 out.append(dict(v, text=pre, w=X0 - a))
             if not done:
@@ -108,7 +128,10 @@ def _score(ink, T):
     """고리 안의 숫자가 1~9와 닮은 정도 {번호: 0..1}"""
     h, w = ink.shape
     yy, xx = np.mgrid[:h, :w]
-    ins = np.hypot(xx - (w - 1) / 2, yy - (h - 1) / 2) < 0.68 * (w + h) / 4
+    R = (w + h) / 4
+    d = np.hypot(xx - (w - 1) / 2, yy - (h - 1) / 2) / R
+    r_ = _inner(d, ink > 0.4 * float(ink.max(initial=1)), R) or 0.68
+    ins = d < min(0.68, r_)
     g = np.where(ins, ink, 0)
     top = float(np.percentile(g[ins], 97))
     if top < 15:

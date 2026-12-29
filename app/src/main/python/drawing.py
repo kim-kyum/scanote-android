@@ -753,6 +753,48 @@ def _by_color(q, crop, u):
     return (max(w0)[1], out[::-1]), q & edge          # 색 선이 검은 선 위에 놓이게
 
 
+def _fills(q, crop, sw, u, S, x, y):
+    """선들이 에워싼 자리가 고르게 옅은 색이면 그 색 면(정적분 넓이의 회색 칠) → (요소들, 칠한 자리 마스크).
+    선 그림을 먼저 떼어 내면 옅은 면은 테두리를 잃고 종이에 묻히므로 여기서 함께 읽는다."""
+    h, w = q.shape
+    wall = np.pad(cv2.dilate(q.astype(np.uint8), np.ones((3, 3), np.uint8)), 1)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(1 - wall, 4)
+    lab = S.to_lab(crop).astype(np.float32)
+    out = cc[1:-1, 1:-1] == cc[0, 0]
+    if out.sum() < 50:
+        return [], None
+    paper = np.median(lab[out], 0)
+    els, mask, k = [], None, int(round(sw / 2)) + 1
+    for i in range(1, n):
+        if i == cc[0, 0] or st[i, 4] < (16 * u) ** 2 or cc[0, 0] == 0:
+            continue
+        r = cc[1:-1, 1:-1] == i
+        core = cv2.erode(r.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        if core.sum() < 60:
+            continue
+        c = np.median(lab[core], 0)
+        d = np.linalg.norm(lab[core] - c, axis=1)
+        if np.linalg.norm(c - paper) < 2.5 or (d < 6).mean() < 0.7:
+            continue
+        ys, xs = np.nonzero(core)   # 네 쪽이 고른가(그림자처럼 한쪽만 어두운 것이 아닌가)
+        mx, my = np.median(xs), np.median(ys)
+        if max(np.linalg.norm(np.median(lab[ys[s_], xs[s_]], 0) - c) for s_ in (xs < mx, xs >= mx, ys < my, ys >= my) if s_.any()) > 4:
+            continue
+        big = np.pad(r.astype(np.uint8), k + 2)
+        big = cv2.dilate(big, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1,) * 2))   # 선 가운데까지
+        subs = S.trace_mask(big, tol=0.6)
+        if not subs:
+            continue
+        o = np.float64([x - k - 2, y - k - 2])
+        mv = lambda p: tuple(np.asarray(p, np.float64) + o)
+        els.append(dict(type="path", bgr=S.lab_to_bgr(c),
+                        subpaths=[[mv(sp[0])] + [(g[0],) + tuple(mv(p) for p in g[1:]) for g in sp[1:]] for sp in subs]))
+        z = cv2.dilate(r.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+        z &= (np.linalg.norm(lab - c, axis=2) < 14) | ~core & (lab[..., 0] > c[0] - 14)     # 면 위의 글자는 남겨 둔다
+        mask = z if mask is None else mask | z
+    return els, mask
+
+
 def graphs(flat, u, S, log=lambda *_: None, rounds=None):
     """그래프처럼 이어진 큰 선 그림을 선 찾기보다 먼저 떼어 낸다 → (묶음들, 비운 그림, 자리 마스크).
     가로·세로 선만으로 된 것(표, 상자)은 표를 읽는 단계에 맡긴다."""
@@ -852,7 +894,12 @@ def graphs(flat, u, S, log=lambda *_: None, rounds=None):
         ag = _agree(els, q, x, y, S)
         if ag < (0.8 if any(s.get("ell") for s in res[1]) else 0.93):
             continue
-        figs.append(dict(type="group", items=els, _fig=True, _box=(x, y, x + w, y + h)))
+        try:
+            tint, area = _fills(q, crop, res[0], u, S, x, y)
+        except Exception as e:
+            log(f"    (선 그림 속 칠 읽기 실패: {type(e).__name__}: {str(e)[:60]})")
+            tint, area = [], None
+        figs.append(dict(type="group", items=tint + els, _fig=True, _box=(x, y, x + w, y + h)))
         if touched is None:
             out, touched = flat.copy(), np.zeros((H, W), bool)
         z = cv2.dilate(q.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
@@ -863,6 +910,9 @@ def graphs(flat, u, S, log=lambda *_: None, rounds=None):
         sub = out[Y0:Y0 + z.shape[0], X0:X0 + z.shape[1]]
         sub[:] = _nearest(sub, z) if not z.all() else 255
         touched[Y0:Y0 + z.shape[0], X0:X0 + z.shape[1]] |= z
+        if area is not None:
+            out[y:y + h, x:x + w][area] = 255
+            touched[y:y + h, x:x + w] |= area
     return figs, out, touched
 
 

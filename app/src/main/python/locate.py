@@ -108,6 +108,8 @@ def better(img, r, q, edges=None):
     v = r["score"]
     if v < GOOD:
         return False, f"테두리가 흐림({v:.2f})"
+    if r.get("top"):
+        return True, "겹친 종이에서 맨 위 장"
     if q is None:
         return True, f"테두리 {v:.2f}"
     lab, k = _lab(img)
@@ -419,6 +421,19 @@ def _inner(lab, k, G):
 
 
 def find(runner, img, hint=None):
+    """종이를 짚고, 다른 종이 위에 놓였으면 맨 위 장만 다시 짚는다(onepaper). top: 겹친 종이에서 골라냈나"""
+    r = _find(runner, img, hint)
+    try:
+        import onepaper
+        t = onepaper.top_sheet(runner, img, r["grid"])
+    except Exception:
+        t = None
+    if t is not None:
+        r = dict(grid=t[0], sides=[float(x) for x in t[1]["support"]], score=max(0.92, r["score"]), top=True)
+    return r
+
+
+def _find(runner, img, hint=None):
     """돌려주는 값: dict(grid (45,31,2) 사진 px, sides 변마다의 뚜렷함, score). hint: 종이가 있을 만한 네 꼭짓점(없어도 된다)"""
     lab, k = _lab(img)
     h, w = img.shape[:2]
