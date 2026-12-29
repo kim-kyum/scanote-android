@@ -743,6 +743,7 @@ def _ink_segments(img, side=1200, tracks=False, short=False):
         ys = np.clip((y1 + t * (y2 - y1)).astype(int), 0, sh - 1)
         return on_paper[ys, xs].mean()
 
+    solid = cv2.dilate((bg < 0.75 * paper).astype(np.uint8), np.ones((9, 9), np.uint8)) if tracks else None
     segs = []
     htr, vtr = [], []
     ends_l, ends_r = [], []
@@ -783,6 +784,11 @@ def _ink_segments(img, side=1200, tracks=False, short=False):
             # 줄을 짧은 토막으로 나눠 토막마다 가운데 높이(휘어짐을 따라가게)
             cwid = max(10, int(0.02 * sw))
             xs_, ys_ = xs + x, ys + y
+            # 진하게 칠한 딱지·막대 안의 점은 글자가 아니다(인쇄 망점): 줄에 붙어 있으면 그 자리만 줄 높이가 튀어, 펼 때 딱지가 비스듬히 늘어났다(1060)
+            fine = solid[ys_, xs_] == 0
+            if fine.sum() < 50:
+                continue
+            xs_, ys_ = xs_[fine], ys_[fine]
             tp = []
             for c0 in range(int(xs_.min()), int(xs_.max()) + 1, cwid):
                 sel = (xs_ >= c0) & (xs_ < c0 + cwid)
@@ -10103,7 +10109,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if LINE_READER is not None:
         try:
             import ranked
-            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits)
+            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits) + ranked.circled(fits)
             if a_ or b_:
                 log(f"    또렷이 읽은 글자 {a_}개 되돌림, 기호 {b_}개를 그려 보고 바꿈")
         except Exception as e:
@@ -10898,6 +10904,24 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    번진 윤곽으로 남은 획 {n_}개를 깨끗한 선으로")
     except Exception as e:
         log(f"    ! 획 정리 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = fills.regions(shapes, illus, rules, tables, flat, u, sys.modules[__name__])
+        if n_:
+            log(f"    선으로 둘러싸인 옅은 칠 {n_}곳을 채움")
+    except Exception as e:
+        log(f"    ! 옅은 칠 채우기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = fills.faint_lines(shapes, illus, unread, rules, texts, flat, u, sys.modules[__name__])
+        if n_:
+            log(f"    그림 속 옅은 무늬를 선 {n_}개로 다시 그림")
+    except Exception as e:
+        log(f"    ! 옅은 무늬 그리기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = fills.alike(shapes, illus, unread, texts, flat, u, sys.modules[__name__])
+        if n_:
+            log(f"    되풀이된 같은 모양 {n_}개의 크기를 맞춤")
+    except Exception as e:
+        log(f"    ! 같은 모양 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     for e_ in heads:   # 화살표 하나 = 선 + 화살촉(양끝이면 둘). 한 묶음이라 함께 눌리고 움직인다
         for L_ in (shapes, rules):
             k_ = next((i for i, s_ in enumerate(L_) if s_.get("_arrow") == e_["_arrow"]), None)

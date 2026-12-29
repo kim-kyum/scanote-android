@@ -298,6 +298,99 @@ def symbols(fits):
     return n
 
 
+HANC = "㉠㉡㉢㉣"
+_IN = {"㉠": "ㄱ", "㉡": "ㄴ", "㉢": "ㄷ", "㉣": "ㄹ"}
+_SUS = re.compile(r"(?<![가-힣A-Za-z0-9.])[0-9OoQCGD@©®ㄱㄴㄷㅇ](?=(?:[과와의은는이가을를에로,~]|\s|$))(?!\s*[.)])")
+
+
+def rings(m):
+    """줄 그림에서 속에 글자가 든 동그라미들의 [왼쪽 x, 오른쪽 x] — 겉은 원이고 크기가 줄 높이만 하고 속에 잉크가 더 있다"""
+    H = m.shape[0]
+    q = (m > 0).astype(np.uint8)
+    q = np.pad(q, 2)
+    cn, hi = cv2.findContours(q, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    out = []
+    for i, c in enumerate(cn):
+        if hi[0][i][3] >= 0:
+            continue
+        x, y, w, h = cv2.boundingRect(c)
+        if not (0.55 * H <= h and 0.8 <= w / h <= 1.25 and h >= 9):
+            continue
+        a = cv2.contourArea(c)
+        if not 0.88 < a / (0.7854 * max(1, (w - 1) * (h - 1))) < 1.1:
+            continue
+        k = hi[0][i][2]                                       # 가장 큰 구멍이 원 넓이의 3분의 1은 돼야 테두리다
+        holes = []
+        while k >= 0:
+            holes.append(cv2.contourArea(cn[k]))
+            k = hi[0][k][0]
+        yy, xx = np.ogrid[:h, :w]
+        core = (xx - w / 2 + 0.5) ** 2 / (0.3 * w) ** 2 + (yy - h / 2 + 0.5) ** 2 / (0.3 * h) ** 2 <= 1
+        ink = float(q[y:y + h, x:x + w][core].mean())
+        if sum(holes) > 0.3 * a and 0.08 < ink < 0.75:
+            out.append((x - 2, x + w - 2))
+    return sorted(out)
+
+
+def circled(fits):
+    """줄 안의 ㉠·㉡을 6·ㄴ·0으로 읽은 것: 그 자리의 잉크가 속에 글자가 든 동그라미면 ㉠~㉣을 그려 보고 가장 잘 맞는 것으로"""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        if r is None or r["score"] < 0.55 or not re.search("[가-힣]", f.text):
+            continue
+        at = [m.start() for m in _SUS.finditer(f.text)]
+        if not at:
+            continue
+        ring = rings(f.mask)
+        done = [i for i, c in enumerate(f.text) if c in CIRC or c in HANC or 0x24D0 <= ord(c) <= 0x24E9]
+        # 동그라미가 줄의 어디쯤인지로 글자와 짝짓는다
+        W, L = f.mask.shape[1], max(1, len(f.text))
+        free = [g for g in ring if not any(abs((g[0] + g[1]) / 2 / W - (i + 0.5) / L) < 0.06 for i in done)]
+        near = [min(at, key=lambda i: abs((g[0] + g[1]) / 2 / W - (i + 0.5) / L)) for g in free]
+        if not free or len(set(near)) != len(near) or any(abs((g[0] + g[1]) / 2 / W - (i + 0.5) / L) > 0.12 for g, i in zip(free, near)):
+            continue
+        at = near
+        seen = set()
+        for i in at:
+            old, best = f.text, None
+            for c in HANC:
+                if not r["face"].supports(c) or c in seen:
+                    continue
+                f.set_words((old[:i] + c + old[i + 1:]).split(" "))
+                rr = f.refit(r["face"], r["s"], r["d"])
+                if rr is not None:
+                    v = rr["score"] + (0.02 if old[i] == _IN[c] else 0.0)
+                    if best is None or v > best[0]:
+                        best = (v, c, rr)
+            if best and best[0] > r["score"] - 0.03:
+                f.set_words((old[:i] + best[1] + old[i + 1:]).split(" "))
+                f.result = r = best[2]
+                seen.add(best[1])
+                n += 1
+            else:
+                f.set_words(old.split(" "))
+    # 그림 이름표: 쪽에 (가)가 있으면 홀로 선 (4)는 (나)다
+    if any("(가)" in f.text for f in fits):
+        for f in fits:
+            r = getattr(f, "result", None)
+            m = re.fullmatch(r"\(\s*([47L])\s*\)", f.text.strip())
+            if r is None or not m:
+                continue
+            t = "(나)" if m.group(1) in "4L" else "(가)"
+            if not r["face"].supports(t[1]) or m.group(1) == "7" and any(g.text.strip() == "(가)" for g in fits):
+                continue
+            old = f.text
+            f.set_words([t])
+            rr = f.refit(r["face"], r["s"], r["d"])
+            if rr is not None and rr["score"] > r["score"] - 0.12:
+                f.result = rr
+                n += 1
+            else:
+                f.set_words(old.split(" "))
+    return n
+
+
 _DIG = {"6": "Sb", "5": "S", "0": "Oo", "1": "lI", "8": "B", "9": "g", "3": "B"}
 _UNIT = re.compile(r"\d+(?:st|nd|rd|th|s|mm|cm|km|kg|mg|ml|mL|min|sec|hr|am|pm|px|nm|kcal|cal|mol|bit|h|m|g)$", re.I)
 

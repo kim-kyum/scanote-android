@@ -1079,19 +1079,20 @@ def tidy(lists, flat, u, S):
         if L < 3.2 * res[0] or res[0] > 10 * u + 1:
             return None
         els = elements(res, x0, y0, e["bgr"])
-        return els[0] if _agree(els, m, x0, y0, S) >= (0.86 if s["line"] or s.get("ell") else 0.93) else None
+        # 화살표는 몸통과 촉 두 요소다: 첫째 것만 돌려주어 굽은 화살표의 몸통이 사라졌다(1060)
+        return els if _agree(els, m, x0, y0, S) >= (0.86 if s["line"] or s.get("ell") else 0.93) else None
     for L in lists:
         for k, e in enumerate(L):
             its = e["items"] if e["type"] == "group" and not e.get("_fig") and not e.get("table") else None
             if its is not None:
-                for j, q in enumerate(its):
-                    r = one(q)
+                for j in range(len(its) - 1, -1, -1):
+                    r = one(its[j])
                     if r is not None:
-                        its[j] = r
+                        its[j:j + 1] = r
                         n += 1
             elif e["type"] == "path":
                 r = one(e)
                 if r is not None:
-                    L[k] = r
+                    L[k] = r[0] if len(r) == 1 else dict(type="group", items=r)
                     n += 1
     return n
