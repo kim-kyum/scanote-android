@@ -223,7 +223,7 @@ object Saver {
                 val out = File(dir, name)
                 when (kind) {
                     "ori" -> { doc.pages[i].src(doc).copyTo(out, true); items += Item(out, name, "image/jpeg") }
-                    "scn" -> { doc.pages[i].scan(doc).copyTo(out, true); items += Item(out, name, "image/jpeg") }
+                    "scn" -> { doc.pages[i].let { q -> if (q.scan(doc).exists()) q.scan(doc) else q.viewScan(doc) }.copyTo(out, true); items += Item(out, name, "image/jpeg") }
                     "rec_svg" -> { doc.pages[i].svg(doc).copyTo(out, true); items += Item(out, name, "image/svg+xml") }
                     "rec_png" -> {
                         val p = doc.pages[i]

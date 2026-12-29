@@ -217,6 +217,10 @@ def find_page_quad(img, side=900.0, refine=True):
     if otsu_q is not None and scores[0] >= 0.9 * max(scores):
         best, bi = otsu_q, 0
     _QUAD_DEBUG["bi"] = bi
+    # 꼭짓점은 언제나 왼쪽 위부터 시계 방향으로(1057: 거꾸로 도는 후보가 이기면 쪽이 거울에 비친 듯 뒤집혀 펴졌다)
+    c_ = best.mean(0)
+    best = best[np.argsort(np.arctan2(best[:, 1] - c_[1], best[:, 0] - c_[0]))]
+    best = np.roll(best, -int(np.argmin(best.sum(1))), axis=0)
     if not refine:  # 카메라 미리보기: 빠르게(작은 그림 좌표 그대로)
         return best.astype(np.float32) / k
     return _refine_quad(img, best.astype(np.float32) / k, use_paperness=bi >= n_old)
@@ -1287,6 +1291,8 @@ def curl_flatten(page, max_frac=0.10):
     base_x = np.repeat(gxo[None, :] * w / max(1, Wn), len(gyo), 0)
     base_y = np.repeat(gyo[:, None] * h / max(1, Hn), len(gxo), 1)
     move = float(np.max(np.hypot(MX - base_x, MY - base_y)))
+    if abs(math.log((Wn / Hn) / (w / h))) > 0.14:   # 구김을 휨으로 잘못 보면 쪽이 옆으로 늘어났다(1057)
+        return page, 0.0
     if move < 2.0 or move > max_frac * s:
         return page, 0.0 if move > max_frac * s else move
     X, Yg = np.meshgrid(np.arange(Wn, dtype=np.float32) / st, np.arange(Hn, dtype=np.float32) / st)
@@ -1783,8 +1789,8 @@ def flatten_illumination(img):
     a = np.clip(den / 0.2, 0, 1)[..., None]
     bg = num / np.maximum(den, 1e-3)[..., None] * a + (S0[..., None] * pch) * (1 - a)
     bg = cv2.resize(bg, (w, h), interpolation=cv2.INTER_CUBIC)
-    out = img.astype(np.float32) / np.maximum(bg, 1) * 255 * 1.03
-    return np.clip(out, 0, 255).astype(np.uint8)
+    out = cv2.divide(img.astype(np.float32), cv2.max(bg.astype(np.float32), 1.0), scale=255 * 1.03)
+    return np.clip(out, 0, 255, out=out).astype(np.uint8)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1844,6 +1850,44 @@ def _find_palette(px, min_count, r_in=6.0, r_out=13.0, sharp=0.5, kmax=24):
     return pal
 
 
+def picture_boxes(fg, photo, lab, u):
+    """종이 위에 꽉 찬 네모로 놓인 사진의 상자들(1057, 사용자: "사진 같은 거를 하나로 처리 안하는 것 같아").
+    밤하늘처럼 천천히 어두워지는 사진은 색 몇 개로 설명돼 버려, 물결 진 색 면 수십 조각이 되었다
+    → 속이 꽉 찬 네모이고 색이 이쪽 끝에서 저쪽 끝까지 끊기는 데 없이 이어져 변하면(또는 사진 조각을 품었으면) 통째로 사진 한 장이다."""
+    n, _, st, _ = cv2.connectedComponentsWithStats(fg.astype(np.uint8), connectivity=4)
+    out = []
+    for i in range(1, n):
+        x, y, w, h, area = (int(v) for v in st[i])
+        if min(w, h) < 70 * u or area < 0.86 * w * h:
+            continue
+        m = fg[y:y + h, x:x + w]
+        r0, c0 = np.flatnonzero(m.mean(1) > 0.6), np.flatnonzero(m.mean(0) > 0.6)
+        if not len(r0) or not len(c0):
+            continue
+        x, y, w, h = x + int(c0[0]), y + int(r0[0]), int(c0[-1] - c0[0]) + 1, int(r0[-1] - r0[0]) + 1
+        if min(w, h) < 70 * u or fg[y:y + h, x:x + w].mean() < 0.93:   # 네 변이 곧은 네모(색칠한 원·별은 귀퉁이가 빈다)
+            continue
+        k = int(4 * u) + 2
+        q = lab[y + k:y + h - k, x + k:x + w - k]
+        gy, gx = max(6, min(24, q.shape[0] // 8)), max(6, min(24, q.shape[1] // 8))
+        B = np.array([[np.median(c.reshape(-1, 3), 0) for c in np.array_split(r, gx, 1)] for r in np.array_split(q, gy, 0)], np.float32)
+        P = B.reshape(-1, 3)
+        c = P - P.mean(0)
+        t = np.sort(c @ np.linalg.svd(c, full_matrices=False)[2][0])
+        n_all = len(t)
+        t = max(np.split(t, np.flatnonzero(np.diff(t) > 3.0) + 1), key=len)   # 사진 속의 뚜렷한 것(목성)은 빼고, 이어져 변하는 색만
+        lo, hi = float(t[0]), float(t[-1])
+        slope = hi - lo > 9 and len(t) > max(20, 0.65 * n_all)
+        # 한 가지 색이 대부분이면(글이 든 노란 상자) 칠한 면이다
+        slope = slope and max(np.searchsorted(t, v + 0.2 * (hi - lo)) - k_ for k_, v in enumerate(t)) < 0.5 * len(t)
+        # 이웃 칸끼리는 조금씩만 달라야 이어진 색이다(표처럼 색 칸이 늘어선 것은 뚝뚝 끊긴다)
+        step = np.concatenate([np.linalg.norm(np.diff(B, axis=0), axis=2).ravel(), np.linalg.norm(np.diff(B, axis=1), axis=2).ravel()])
+        slope = slope and float(np.percentile(step, 85)) < 0.3 * (hi - lo) and (step > 0.12 * (hi - lo) / max(gx, gy)).mean() > 0.25
+        if slope or (photo[y:y + h, x:x + w] > 0).mean() > 0.06:
+            out.append((x, y, w, h))
+    return out
+
+
 def segment(flat, u):
     """페이지를 라벨 맵으로 분할. 0=종이, k≥1=팔레트 색. 사진 같은 영역은 별도 마스크로 떼어 낸다.
 
@@ -1890,19 +1934,25 @@ def segment(flat, u):
     for i in range(1, n):
         if st[i][4] >= (40 * u) ** 2:
             photo[cc == i] = 1
-    photos = []
+    photos, boxes = [], picture_boxes(fg, photo, lab, u)
+    for x, y, w, h in boxes:
+        photo[y:y + h, x:x + w] = 1
     if photo.any():  # 사진이 꽤(15%↑) 섞인 덩어리는 통째로 사진으로 본다. 단색 그림은 거의 100% 팔레트로 설명되므로
         # 이만큼 설명이 안 되면 사진·그라디언트다(사진 안의 밋밋한 부분이 색 면으로 잘못 떨어져 나가는 것을 막는다)
         n, cc, st, _ = cv2.connectedComponentsWithStats((fg | (photo > 0)).astype(np.uint8), 8)
         for i in np.unique(cc[photo > 0]):
             x, y, w, h, area = st[i]
             m = cc[y:y + h, x:x + w] == i
+            if i and any(bx <= x + 4 and by <= y + 4 and x + w <= bx + bw + 4 and y + h <= by + bh + 4 for bx, by, bw, bh in boxes):
+                continue
             if i == 0 or (photo[y:y + h, x:x + w][m] > 0).mean() < 0.15:
                 m = m & (photo[y:y + h, x:x + w] > 0)
             photo[y:y + h, x:x + w][m] = 1
         cn, _ = cv2.findContours(photo, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(photo, cn, -1, 1, cv2.FILLED)
         photo = cv2.dilate(photo, np.ones((3, 3), np.uint8))
+        for x, y, w, h in boxes:   # 네모난 사진은 귀퉁이까지 반듯하게
+            photo[max(0, y - 1):y + h + 1, max(0, x - 1):x + w + 1] = 1
         photos = [cv2.boundingRect(c) for c in cn if cv2.contourArea(c) >= (40 * u) ** 2]
         photos = [(max(0, x - 1), max(0, y - 1), min(W, x + w + 1) - max(0, x - 1), min(H, y + h + 1) - max(0, y - 1))
                   for x, y, w, h in photos]
@@ -7351,6 +7401,7 @@ def _math_raster(polys, s, tx, ty, W, H):
     return out
 
 
+UNWARP_RUNNER = None   # 구김 펴기 모델(unwarp.onnx)을 돌리는 것. 없으면 건너뛴다
 HAND_RUNNER = None   # 손글씨 찾기 모델(hand.onnx)을 돌리는 것. 없으면 손글씨 확인을 건너뛴다
 _HAND = [None, None]
 
@@ -7869,6 +7920,60 @@ def write_svg(path, W, H, page_mm, layers, reference=None, review=None):
 # ─────────────────────────────────────────────────────────────────────────────
 # 8. 전체 흐름
 # ─────────────────────────────────────────────────────────────────────────────
+_MODEL_AT = None   # 이번 사진에서 펴기 모델이 찾은 종이(locate.find)
+
+
+def _by_model(img, max_side, quad=None, edges=None, was=None, src=None, ci=None):
+    """펴기 모델로 종이를 찾아 편다(locate.py). 지금까지 찾은 테두리(quad, edges)가 종이를 잘랐거나 옆쪽·바닥을 넣었을 때,
+    또는 was(그것으로 편 쪽의 글줄 휨 %)보다 뚜렷이 더 곧을 때만 (쪽, 크기 mm, True). 아니면 None"""
+    global _LAST_3D, _LAST_HOW, _MODEL_AT, FOCAL_HINT, PRINCIPAL, FULL_MAX
+    if UNWARP_RUNNER is None:
+        return None
+    try:
+        import crumple
+        import locate
+        t = time.time()
+        if was is None:
+            _MODEL_AT = None
+            r = locate.find(UNWARP_RUNNER, img, quad)
+            if ci is not None and src is not None:      # 잘라 둔 원본: 종이가 잘린 자리에 닿으면 찍은 사진 전체에서
+                d, h, w = os.path.dirname(os.path.abspath(src)), *img.shape[:2]
+                (x0, y0), (x1, y1) = r["grid"].reshape(-1, 2).min(0), r["grid"].reshape(-1, 2).max(0)
+                ink, full = os.path.join(d, "ink.json"), os.path.join(d, "src_full.jpg")
+                if (r["score"] < 0.9 or min(x0 / w, y0 / h, 1 - x1 / w, 1 - y1 / h) < 0.004) and os.path.isfile(full)                         and not (os.path.isfile(ink) and os.path.getsize(ink) > 40):
+                    im = cv2.imread(full)
+                    r2 = locate.find(UNWARP_RUNNER, im) if im is not None else None
+                    if r2 is not None and r2["score"] >= max(0.85, r["score"]):
+                        img, r, PRINCIPAL, FULL_MAX = im, r2, None, None
+                        off = np.array(ci[:2], np.float64)
+                        quad = None if quad is None else np.asarray(quad, np.float64) + off
+                        edges = None if edges is None else [np.asarray(e, np.float64) + off for e in edges]
+            ok, why = locate.better(img, r, quad, edges)
+            f = locate.flat_quad(img, r["grid"]) if r["score"] >= locate.GOOD else None
+            if not ok and f is not None and f[1] and r["score"] >= 0.9:
+                ok, why = True, why + ", 가려진 귀퉁이"
+            _MODEL_AT = r if r["score"] >= locate.GOOD else None
+            if not ok:
+                log(f"    펴기 모델: {why} → 쓰지 않음 ({time.time() - t:.1f}s)")
+                return None
+            page, straight, holes = locate.page_of(img, r, FOCAL_HINT, true_aspect, max_side, f=f)
+        else:
+            r = _MODEL_AT
+            page, straight, holes = locate.page_of(img, r, FOCAL_HINT, true_aspect, max_side)
+            now = crumple.waviness(page, _ink_segments, flatten_illumination)
+            why = f"글줄 휨 {was:.2f}→{'?' if now is None else f'{now:.2f}'}%"
+            if now is None or now > 0.8 * was:
+                log(f"    펴기 모델: {why} → 쓰지 않음 ({time.time() - t:.1f}s)")
+                return None
+        H, W = page.shape[:2]
+        log(f"    펴기 모델: {why} → {'곧은 네모로' if straight else '휜 모양대로'} 폄 {W}x{H}{', 가려진 귀퉁이를 비움' if holes else ''} ({time.time() - t:.1f}s)")
+        _LAST_HOW, _LAST_3D = "펴기 모델", False
+        return page, (210.0, round(210.0 * H / W, 1)), True
+    except Exception as e:
+        log(f"    (펴기 모델 실패: {type(e).__name__}: {e})")
+        return None
+
+
 def prepare(src, max_side=2400, do_rectify=True):
     """1단계(빠름): 용지를 찾아 펴고 조명을 고른 사진. 돌려주는 값: (flat, page_mm, 용지를 찾았나).
     앱은 이것을 먼저 '스캔'으로 보여 주고(필기 가능), 재구성은 뒤에서 이어 한다. 좌표는 재구성과 같다."""
@@ -7890,13 +7995,19 @@ def prepare(src, max_side=2400, do_rectify=True):
     PAPER_FOUND = False
     if do_rectify:
         img, ci = _paper_first(src, img, ci)
-    if do_rectify and CROP_ORIGINAL and ci is None and QUAD_HINT is not None:
+    model = None      # 펴기 모델로 찾아 편 쪽
+    if do_rectify:
+        model = _by_model(img, max_side, QUAD_HINT, EDGE_HINT, src=src, ci=ci)
+    if model is None and do_rectify and CROP_ORIGINAL and ci is None and QUAD_HINT is not None:
         try:
             img, QUAD_HINT = _crop_to_hint(src, img, QUAD_HINT)
         except Exception as e:
             log(f"    (원본 잘라 두기 실패: {e})")
     try:
-        page, page_mm, found = rectify_auto(img, max_side) if do_rectify else (None, None, False)
+        if model is not None:
+            page, page_mm, found = model
+        else:
+            page, page_mm, found = rectify_auto(img, max_side) if do_rectify else (None, None, False)
     finally:
         PRINCIPAL = FULL_MAX = None   # 카메라 화면의 종이 찾기(같은 파이썬)에 남지 않게
     if page is None:
@@ -7912,7 +8023,31 @@ def prepare(src, max_side=2400, do_rectify=True):
                 log(f"    쪽 밑에 드러난 다른 종이·책상 띠를 덮음({n_}변)")
         except Exception as e:
             log(f"    (쪽 가장자리 정리 실패: {e})")
+    if found and do_rectify and model is None and _MODEL_AT is not None:
+        try:
+            import crumple
+            was = crumple.waviness(page, _ink_segments, flatten_illumination)
+            if was is not None and was >= 0.9:     # 글줄이 아직 휘었다 → 모델로 편 것이 뚜렷이 더 곧으면 그것으로
+                m_ = _by_model(img, max_side, was=was)
+                if m_ is not None:
+                    page, page_mm, found = model = m_
+        except Exception as e:
+            log(f"    (휨 재기 실패: {type(e).__name__}: {e})")
     flat = flatten_illumination(page)
+    if model is not None:
+        try:
+            import crumple
+            import relief
+            flat, mv = relief.flatten(flat, lambda p: _ink_segments(p, side=1400, tracks=True), passes=3)
+            if mv:
+                log(f"    글줄·표 선으로 아는 곳의 기울기로 폄(최대 {mv:.0f}px)")
+            v_, c_ = crumple.score(flat), crumple.creases(flat)
+            if v_ > 0.03 and c_ > 0.12:
+                t_ = time.time()
+                flat = crumple.relight(flat)
+                log(f"    구김 그늘 지움(쪽의 {v_:.0%}, 빗금 {c_:.0%}, {time.time() - t_:.1f}s)")
+        except Exception as e:
+            log(f"    (구김 펴기 실패: {type(e).__name__}: {e})")
     if found:
         flat = refine_geometry(flat)
         if PAPER_A4:
@@ -7935,7 +8070,7 @@ def prepare(src, max_side=2400, do_rectify=True):
             log(f"    (스프링 지우기 실패: {e})")
         flat = _flatten_last(flat, src)
         flat = cover_staples_holes(flat)
-    if UPSCALE_SMALL:
+    if UPSCALE_SMALL and (found or not do_rectify or _paper_fills_image(img)):   # 종이를 못 찾아 바닥까지 든 사진을 키우면 나뭇결을 읽느라 끝이 안 난다(1056)
         flat = upscale_small_text(flat)
     return flat, page_mm, found
 
@@ -8768,7 +8903,7 @@ def rectify_auto(img, max_side=2400):
     #  - 아니면 엔진이 찾은 사각형. 네 변이 사진 안에 있으면 무조건 그것으로 자른다
     #  글자 방향으로 펴기는 사각형이 없거나 종이가 사진 밖으로 넘칠 때만 쓴다
     #  (예전엔 찾은 사각형을 글자 방향과 견줘 버리곤 해서, 옆 종이에 끌려 책상째 펴는 일이 있었다)
-    global _LAST_HOW, _LAST_3D
+    global _LAST_HOW, _LAST_3D, _LAST_QUAD
     quad, hinted = None, False
     if QUAD_HINT is not None:
         quad, hinted = _quad_from_hint(img, QUAD_HINT), True
@@ -8815,6 +8950,7 @@ def rectify_auto(img, max_side=2400):
             vp = None
     page, page_mm, how = None, None, ""
     _LAST_3D = False
+    _LAST_QUAD = quad
     if quad is not None and (inside_ok or vp is None or quad_agrees(quad, vp, img.shape)):
         page, page_mm = rectify(img, quad, max_side)
         how = "테두리"
@@ -8869,33 +9005,38 @@ def rectify_auto(img, max_side=2400):
 
 
 def detect_spread(flat):
-    """펼친 책처럼 한 사진에 두 쪽이 나란히 있으면 나눌 자리(가로 비율 0..1), 아니면 None.
-    조건: 가로로 긴 쪽(가로/세로 1.15~2.1)이고, 가운데(40~60%)에 위에서 아래까지 글자가 없는 틈이나 접힌 곳 그늘(어두운 세로 골)이
-    있으며, 왼쪽·오른쪽 반 모두에 글자가 꽤 있다. 판단은 사용자에게 묻는 데만 쓴다(저절로 나누지 않는다)."""
+    """펼친 책처럼 한 사진에 두 쪽이 나란히 있으면 나눌 자리(가로 비율 0..1), 아니면 None. 판단은 사용자에게 묻는 데만 쓴다.
+    가로로 긴 쪽이고, 가운데(40~60%)에 접힌 골이 맨 위부터 맨 아래까지 이어지며(표·그림 테두리는 여백에서 끝난다), 골 둘레에는
+    글자가 없고, 왼쪽·오른쪽 모두에 글이 있다. 골이 안 보여도 가운데가 위에서 아래까지 완전히 비어 있으면 묻는다."""
     h, w = flat.shape[:2]
     if not (1.15 <= w / h <= 2.1):
         return None
-    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    g = cv2.resize(g, (800, max(50, int(800 * h / w))), interpolation=cv2.INTER_AREA)
-    hh, ww = g.shape
-    band = g[int(0.08 * hh):int(0.92 * hh)]
-    bg = cv2.GaussianBlur(band, (0, 0), 12)
-    ink = (band < bg - 25).astype(np.float32)            # 글자(주변보다 어두운 작은 것)
-    prof = cv2.GaussianBlur(ink.mean(0)[None, :], (0, 0), 3)[0]
-    bright = cv2.GaussianBlur(band.mean(0)[None, :], (0, 0), 4)[0]
-    a, b = int(0.4 * ww), int(0.6 * ww)
-    L = float(prof[int(0.08 * ww):int(0.4 * ww)].mean())
-    R = float(prof[int(0.6 * ww):int(0.92 * ww)].mean())
-    if min(L, R) < 0.012:
-        return None
-    xg = a + int(np.argmin(prof[a:b]))                     # 글자가 가장 적은 세로 줄
-    gap = prof[xg] < 0.2 * min(L, R)
-    side = 0.5 * (np.percentile(bright[int(0.15 * ww):int(0.4 * ww)], 70) + np.percentile(bright[int(0.6 * ww):int(0.85 * ww)], 70))
-    xs = a + int(np.argmin(bright[a:b]))                   # 가장 어두운 세로 골(책이 접힌 곳 그늘)
-    shadow = bright[xs] < side - 18 and abs(xs - xg) < 0.06 * ww
-    if not (gap or shadow):
-        return None
-    return float((xs if shadow else xg) / ww)
+    g = cv2.cvtColor(cv2.resize(flat, (800, max(50, int(h * 800 / w))), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(np.float32)
+    H = g.shape[0]
+    y0, y1, e = int(0.03 * H), int(0.97 * H), int(0.05 * H)
+    ink = (g < cv2.GaussianBlur(g, (0, 0), 9) - 18).astype(np.float32)[y0:y1]
+
+    def near(x):          # 골 바로 양옆에 글자가 있는 높이의 몫
+        st = np.hstack([ink[:, x - 24:x - 9], ink[:, x + 10:x + 25]]).max(axis=1)
+        return float((cv2.blur(st[:, None], (1, 3)) > 0.3).mean())
+
+    m, d = cv2.GaussianBlur(g, (0, 0), 1.5), 7
+    A, B, M = m[:, :-2 * d], m[:, 2 * d:], m[:, d:-d]
+    c = np.zeros_like(g)
+    c[:, d:-d] = (2 * np.maximum(0, np.minimum(A, B) - M) + np.abs(A - B)) / np.maximum(40, np.maximum(A, B))
+    f = lambda a, b: cv2.dilate(np.median(c[a:b], axis=0)[None], np.ones((1, 9), np.uint8))[0]
+    v = np.percentile(np.stack([f(y0 + i * (y1 - y0) // 16, y0 + (i + 1) * (y1 - y0) // 16) for i in range(16)]), 30, axis=0)
+    v = cv2.GaussianBlur(v[None], (0, 0), 2)[0]
+    x = 320 + int(np.argmax(v[320:480]))
+    ends = min(f(y0, y0 + e)[x - 6:x + 7].max(), f(y1 - e, y1)[x - 6:x + 7].max())
+    text = min(ink[:, 60:x - 30].mean(), ink[:, x + 30:740].mean())
+    if text >= 0.006 and v[x] >= 0.025 and v[x] >= 4 * max(0.003, float(np.median(v[80:720]))) and ends >= 0.04 and near(x) < 0.4:
+        return float(x / 800)
+    p = cv2.GaussianBlur(ink.mean(axis=0)[None], (0, 0), 6)[0]
+    x = 320 + int(np.argmin(p[320:480]))
+    if near(x) < 0.01 and ink[:, x - 9:x + 10].max(axis=1).mean() < 0.01 and min(ink[:, 60:x - 30].mean(), ink[:, x + 30:740].mean()) >= 0.02:
+        return float(x / 800)
+    return None
 
 
 PAPER_A4 = True  # 앱 설정 "종이를 A4 비율로 펴기": 잰 비율이 A4에 가까우면 A4(1:√2)로 맞춘다
@@ -8929,6 +9070,7 @@ PAGE_3D = True   # 종이를 3차원(한 방향으로 휜 판)으로 맞춰 펴�
 # 크게 휜 종이(활꼴 8%↑, 펼친 책 쪽)를 믿는 조건: 네 변이 모두 또렷하고 글자 줄이 30개↑이며 휜 모델 오차가 이만큼 작을 때
 STRONG_COST, STRONG_RATIO = 4.0, 0.8
 _LAST_3D = False
+_LAST_QUAD = None   # 이번 쪽을 편 네 꼭짓점(사진 좌표)
 FOCAL_HINT = None  # 사진의 초점거리(px, 긴 변 기준 비율이 아닌 실제 px). prepare가 EXIF에서 읽어 넣는다
 
 
@@ -9342,9 +9484,33 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 n_ += 1
         return n_ >= 2
 
+    def solid_blob(i_, lh_):
+        """속이 꽉 찬 볼록한 덩어리(원·막대·원뿔)인가: 글자 획은 줄 높이에 비해 가늘다"""
+        _, x_, y_, w_, h_, a_ = comps[i_]
+        if min(w_, h_) < 0.45 * lh_ or a_ < 0.6 * w_ * h_:
+            return False
+        q_ = cv2.copyMakeBorder((cmap[y_:y_ + h_, x_:x_ + w_] == i_).astype(np.uint8), 2, 2, 2, 2, cv2.BORDER_CONSTANT)
+        if float(cv2.distanceTransform(q_, cv2.DIST_L2, 3).max()) < 0.21 * lh_:
+            return False
+        c_ = max(cv2.findContours(q_, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
+        return cv2.contourArea(c_) > 0.92 * cv2.contourArea(cv2.convexHull(c_))
+
     for ln in find_text_lines(cmap, comps, cand, H, W, u, paper_ink or 0):
         x0, y0, x1, y1 = ln["box"]
         ids = ln["ids"]
+        if len(ids) <= 12 and y1 - y0 >= 14 * u:   # 달·그림자처럼 속이 꽉 찬 볼록한 덩어리는 글자가 아니다('cYalowb'로 읽혔다, 1057)
+            keep = np.array([not solid_blob(int(i_), y1 - y0) for i_ in ids])
+            if not keep.all():
+                for i_ in ids[~keep]:   # 그 덩어리의 테두리·속(고리와 원)도 도형이다
+                    b_ = comps[i_]
+                    keep &= ~((comps[ids, 1] >= b_[1] - 6 * u) & (comps[ids, 2] >= b_[2] - 6 * u) & (comps[ids, 1] + comps[ids, 3] <= b_[1] + b_[3] + 6 * u)
+                              & (comps[ids, 2] + comps[ids, 4] <= b_[2] + b_[4] + 6 * u))
+                ids = ids[keep]
+                if len(ids) == 0:
+                    continue
+                x0, y0 = int(comps[ids, 1].min()), int(comps[ids, 2].min())
+                x1, y1 = int((comps[ids, 1] + comps[ids, 3]).max()), int((comps[ids, 2] + comps[ids, 4]).max())
+                ln["box"] = (x0, y0, x1, y1)
         if len(ids) <= 2:  # 요소 한두 개가 전부 원·사각형이면 글자("O", "ㅁ")보다 도형일 가능성이 높다
             prim = []
             for i in ids:
@@ -9430,7 +9596,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         tt = (pc @ v) / max(float(v @ v), 1e-6)
         same = (np.linalg.norm(pc - tt[:, None] * v[None], axis=1) < 30) & (tt > 0.25)
         same |= comps[ids, 0] == ink_label
-        if not same.all():
+        if not same.any():      # 번진 얼룩뿐인 줄(1057: 여기서 변환 전체가 멈췄다)
+            continue
+        if same.any() and not same.all():
             ids = ids[same]
             x0, y0 = int(comps[ids, 1].min()), int(comps[ids, 2].min())
             x1, y1 = int((comps[ids, 1] + comps[ids, 3]).max()), int((comps[ids, 2] + comps[ids, 4]).max())
@@ -9493,7 +9661,18 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     t = time.time()
     LineFit.inkmap = InkMap(flat, [p_["box"] for p_ in pre]) if pre else None
     fits_all = []
+    try:
+        dark_ = [s_ for s_ in rings.spots(flat, u, True) if not rings.light(s_)]
+        ring_t = rings._digits(faces, sys.modules[__name__]) if dark_ else None
+    except Exception as e:
+        log(f"    ! 동그라미 번호 찾기 실패({type(e).__name__}: {str(e)[:80]})")
+        dark_ = []
     for p_, ws in zip(pre, words):
+        if dark_ and ws:
+            ws2 = rings.in_line(ws, p_["box"], dark_, ring_t)
+            if ws2 is not ws:
+                log("    동그라미 번호: " + " ".join(w["text"] for w in ws) + " → " + " ".join(w["text"] for w in ws2))
+                ws = ws2
         # 숫자 뒤의 'C는 도(°C)다(막대그래프 아래의 40'C, 1055)
         ws = [dict(w, text=re.sub(r"(?<=\d)['’`]C(?![a-zA-Z])", "°C", w["text"])) for w in ws]
         if len(ws) == 1 and re.fullmatch(r"\d{1,4}°[CF]", ws[0]["text"]):
@@ -9714,6 +9893,11 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             el["bgr"], el["_own"] = f.run_bgr, True
         elif paper_ink and f.ink_label == paper_ink:   # 색 상자 속의 흰 글자는 흰색 그대로(가는 획은 바탕이 번져 회색으로 재진다)
             el["bgr"], el["_own"], el["_rev"] = np.array([255, 255, 255], np.uint8), True, True
+            g_ = gray_full[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W]
+            al = text_alpha(el, f.x0, f.y0, f.x0 + f.W, f.y0 + f.H)[:g_.shape[0], :g_.shape[1]]
+            in_, out_ = al > 0.8, al < 0.02
+            if in_.sum() >= 5 and out_.sum() >= 20 and float(np.median(g_[in_])) < float(np.median(g_[out_])) - 25:
+                el["bgr"], el["_own"], el["_rev"] = np.array([0, 0, 0], np.uint8), False, False   # 색칸 속 밝은 얼룩에 놓인 검은 글자('목', 1057)
         # 색 바탕의 흰 글자가 옆의 검은 제목과 한 줄로 읽혔다 나뉜 것('탐구' 딱지)은 검정을 물려받는다 → 글자 자리와 둘레의 실제 밝기로 가린다
         g_ = gray_full[f.y0:f.y0 + f.H, f.x0:f.x0 + f.W]
         if g_.size and float(np.median(g_)) < 190:

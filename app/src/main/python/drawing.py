@@ -233,8 +233,10 @@ def head(m, p, d, sw, u, ahead=None):
     return p + d * s[k], p + d * (s[min(i, len(s) - 1)] + 0.5), float(pw)
 
 
-def vectorize(m, u, w=None, skip=None):
-    """가는 선 그림 마스크 → (굵기, [이어진 줄 dict(P=점들, line=곧은 선인가, closed)]) 또는 None. 좌표는 마스크 왼쪽 위 기준."""
+def vectorize(m, u, w=None, skip=None, over=None):
+    """가는 선 그림 마스크 → (굵기, [이어진 줄 dict(P=점들, line=곧은 선인가, closed)]) 또는 None. 좌표는 마스크 왼쪽 위 기준.
+    over: 다른 색 선까지 합친 잉크(그 밑으로 지나간 것으로 보고 끊긴 곡선을 잇는다)"""
+    ov = m if over is None else over
     dt = cv2.distanceTransform(np.pad(m.astype(np.uint8), 1), cv2.DIST_L2, 5)[1:-1, 1:-1]
     sk = thin(m)
     if sk.sum() < 6:
@@ -528,10 +530,10 @@ def vectorize(m, u, w=None, skip=None):
                 Z = p + (Z - p) if abs(v @ np.array([-(q - p)[1], (q - p)[0]])) > 0 else Z
                 # 겹친 자리의 잉크 위를 지나게: 다리를 잉크 안으로 눌러 본다
                 z = np.clip(np.floor(Z).astype(int), 0, (W - 1, H - 1))
-                if m[z[:, 1], z[:, 0]].mean() < 0.6:
+                if ov[z[:, 1], z[:, 0]].mean() < 0.6:
                     Z = p + (q - p) * t
                     z = np.clip(np.floor(Z).astype(int), 0, (W - 1, H - 1))
-                    if m[z[:, 1], z[:, 0]].mean() < 0.8:
+                    if ov[z[:, 1], z[:, 0]].mean() < 0.8:
                         continue
                 if best is None or d < best[0]:
                     best = (d, E[i], E[j], Z)
@@ -663,6 +665,94 @@ def _shed(res, q):
     return (w, [dict(P=P, line=False, closed=True, w=w, tips=[])]), q & ~((b > 0) & (a == 0))
 
 
+def _through(L, q, w):
+    """다른 색 선이 위를 지나 끊긴 곧은 선들을 하나로: 한 줄 위에 있고, 끊긴 사이가 모두 잉크(q)일 때"""
+    q = cv2.dilate(q.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    H, W = q.shape
+    while True:
+        ls = [s for s in L if s["line"] and np.linalg.norm(s["P"][-1] - s["P"][0]) > 2 * w]
+        for i in range(len(ls)):
+            for j in range(i):
+                a, b = sorted((ls[i], ls[j]), key=lambda s: -np.linalg.norm(s["P"][-1] - s["P"][0]))
+                A, B = a["P"], b["P"]
+                n = np.linalg.norm(A[-1] - A[0])
+                d = (A[-1] - A[0]) / n
+                t, off = (B - A[0]) @ d, (B - A[0]) @ np.array([-d[1], d[0]])
+                if np.abs(off).max() > 0.7 * w + 1:
+                    continue
+                g0, g1 = (n, t.min()) if t.min() > n / 2 else (t.max(), 0.0)          # 끊긴 사이
+                if g1 - g0 > 0.5 * n or g1 < g0 - 3 * w:
+                    continue
+                z = np.clip((A[0] + d * np.linspace(g0, max(g0, g1), 30)[:, None]).astype(int), 0, (W - 1, H - 1))
+                if q[z[:, 1], z[:, 0]].mean() < 0.95:
+                    continue
+                P = np.array([A[0] + d * min(0.0, t.min()), A[0] + d * max(n, t.max())])
+                for ax in (0, 1):
+                    if abs(d[1 - ax]) < 0.022:
+                        P[:, 1 - ax] = P[:, 1 - ax].mean()
+                L = [s for s in L if s is not a and s is not b] + [dict(a, P=P, tips=a["tips"] + b["tips"])]
+                break
+            else:
+                continue
+            break
+        else:
+            return L
+
+
+def _by_color(q, crop, u):
+    """색이 다른 선이 겹친 그림(검은 축을 비스듬히 지나는 빨간 곡선): 색마다 따로 읽고, 밑으로 지나간 선은 이어 준다(1057).
+    → ((굵기, 줄들), 남긴 잉크) 또는 None(한 가지 색이거나 가를 수 없음)"""
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+    a, b = lab[..., 1] - 128, lab[..., 2] - 128
+    c = np.hypot(a, b)
+    n = int(q.sum())
+    left, parts = q & (c > 22), []
+    if not 0.08 * n < left.sum() < 0.94 * n:
+        return None
+    hue = np.degrees(np.arctan2(b, a))
+    for _ in range(3):
+        if left.sum() < 0.06 * n:
+            break
+        h = np.histogram(hue[left], 36, (-180, 180))[0]
+        h0 = -175 + 10 * int(np.argmax(h + np.roll(h, 1) + np.roll(h, -1)))
+        g = left & (np.abs((hue - h0 + 180) % 360 - 180) < 40)
+        left &= ~g
+        if g.sum() > 0.06 * n:
+            parts.append(cv2.morphologyEx(g.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0)
+    if not parts:
+        return None
+    col = np.any(parts, axis=0)
+    parts.append(q & ~(cv2.dilate(col.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (c < 22))
+    out, keep, w0 = [], np.zeros_like(q), []
+    for k, g in enumerate(parts):
+        n_, cc, st, _ = cv2.connectedComponentsWithStats(g.astype(np.uint8), 8)
+        ok = np.zeros(n_, bool)
+        big = [i for i in range(1, n_) if max(st[i][2], st[i][3]) >= 34 * u]
+        ok[big] = True
+        if k == len(parts) - 1:          # 다른 색 선에 잘린 짧은 토막도 살린다: 긴 선의 연장 위에 있는 것만. 글자('O', '²')는 놓아준다
+            for i in range(1, n_):
+                x, y, w, h, ar = st[i]
+                if not ok[i] and min(w, h) <= 6 * u and max(w, h) >= 2.5 * min(w, h):
+                    ok[i] = any((w < h and abs(st[j][0] + st[j][2] / 2 - x - w / 2) < 4 * u and st[j][2] <= 8 * u) or
+                                (h < w and abs(st[j][1] + st[j][3] / 2 - y - h / 2) < 4 * u) for j in big)
+        g = ok[cc]
+        if g.sum() < 0.03 * n:
+            continue
+        r = vectorize(g, u, over=q)
+        if not r:
+            return None
+        L = _through(r[1], q, r[0])
+        for s in L:
+            s["w"] = s.get("w", r[0])
+        out += L
+        w0.append((int(g.sum()), r[0]))
+        keep |= g
+    if len(w0) < 2 or keep.sum() < 0.6 * n:
+        return None
+    edge = cv2.dilate(keep.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    return (max(w0)[1], out[::-1]), q & edge          # 색 선이 검은 선 위에 놓이게
+
+
 def graphs(flat, u, S, log=lambda *_: None, rounds=None):
     """그래프처럼 이어진 큰 선 그림을 선 찾기보다 먼저 떼어 낸다 → (묶음들, 비운 그림, 자리 마스크).
     가로·세로 선만으로 된 것(표, 상자)은 표를 읽는 단계에 맡긴다."""
@@ -694,13 +784,18 @@ def graphs(flat, u, S, log=lambda *_: None, rounds=None):
         q = cc[y:y + h, x:x + w] == i
         try:
             sk_ = cv2.dilate(dotm[y:y + h, x:x + w], np.ones((3, 3), np.uint8)) > 0
-            res = vectorize(q, u, skip=sk_ if sk_.any() else None)
+            two = _by_color(q, flat[y:y + h, x:x + w], u)
+            if two is not None and _agree(elements(two[0], x, y, (0, 0, 0)), two[1], x, y, S) > 0.93:
+                res, q = two
+            else:
+                two, res = None, vectorize(q, u, skip=sk_ if sk_.any() else None)
         except Exception as e:
             log(f"    (선 그림 읽기 실패: {type(e).__name__}: {str(e)[:60]})")
             continue
         if not res or res[0] > 9 * u + 1 or len(res[1]) > 30:
             continue
-        res, q = _shed(res, q)
+        if two is None:
+            res, q = _shed(res, q)
         tot = slant = short = 0.0
         for s in res[1]:
             d = np.diff(s["P"], axis=0)
@@ -736,7 +831,7 @@ def graphs(flat, u, S, log=lambda *_: None, rounds=None):
         crop = flat[y:y + h, x:x + w]
 
         def color(P):
-            t = np.linspace(0, len(P) - 1, 40)
+            t = np.linspace(0.18, 0.82, 40) * (len(P) - 1) if two is not None and len(P) == 2 else np.linspace(0, len(P) - 1, 40)      # 끝에 닿은 점·축의 색이 섞이지 않게
             i_ = np.minimum(t.astype(int), len(P) - 2)
             p = P[i_] + (P[i_ + 1] - P[i_]) * (t - i_)[:, None]
             p = np.clip(np.floor(p).astype(int), 0, (w - 1, h - 1))

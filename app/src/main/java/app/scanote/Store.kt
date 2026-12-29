@@ -21,7 +21,7 @@ import java.util.UUID
  */
 class Page(
     val id: String,
-    var status: String = STATUS_QUEUED,   // queued, running, done, failed
+    var status: String = STATUS_QUEUED,   // queued, running, ask, done, failed
     var bg: String = BG_VECTOR,           // 화면·PDF의 바탕: vector(재구성) 또는 scan(보정한 사진)
     var message: String = "",             // 마지막 진행 메시지나 오류
     var widthPx: Int = 0,
@@ -36,6 +36,10 @@ class Page(
     var pdfIndex: Int = 0,
     var spread: Double = 0.0,             // 펼친 책 두 쪽으로 보이면 나눌 자리(스캔 가로 비율 0..1), 아니면 0
     var spreadAsked: Boolean = false,     // 나눌지 이미 물었다
+    var quickW: Int = 0,                  // 먼저 보여 주는 빠른 스캔(result_quick.jpg)의 크기. 없으면 0
+    var quickH: Int = 0,
+    var onQuick: Boolean = false,         // 지금 스캔 보기와 필기가 빠른 스캔의 좌표다(다듬은 스캔으로 아직 옮기지 않음)
+    var inkOnScan: Boolean = false,       // 변환이 끝난 뒤에도 스캔 보기에 필기를 보인다(더 보기에서 켠다)
     var flat: Boolean = false,            // 이미 편 그림(두 쪽 나누기로 생긴 반쪽): 다시 종이를 찾아 펴지 않는다(안쪽 상자를 종이로 잡아 바깥이 잘리던 것)
 ) {
     /** 변환하지 않고 그대로 쓰는 쪽(불러온 PDF, 빈 노트) */
@@ -45,25 +49,33 @@ class Page(
     fun src(doc: Doc) = File(dir(doc), "src.jpg")
     fun svg(doc: Doc) = File(dir(doc), "result.svg")
     fun scan(doc: Doc) = File(dir(doc), "result_scan.jpg")
+    fun quick(doc: Doc) = File(dir(doc), "result_quick.jpg")
+    fun inkMap(doc: Doc) = File(dir(doc), "ink_map.json")
+    /** 스캔 보기에 띄울 그림과 그 크기(= 필기 좌표) */
+    fun viewScan(doc: Doc) = if (onQuick) quick(doc) else scan(doc)
+    val inkW get() = if (onQuick) quickW else widthPx
+    val inkH get() = if (onQuick) quickH else heightPx
     fun pdf(doc: Doc) = File(dir(doc), "page.pdf")
     fun preview(doc: Doc) = File(dir(doc), "result_preview.png")
     fun ink(doc: Doc) = File(dir(doc), "ink.json")
     fun report(doc: Doc) = File(dir(doc), "result_report.json")
     val done get() = status == STATUS_DONE
     /** 스캔(펴고 보정한 사진)을 볼 수 있다 */
-    val scannable get() = done || scanReady
+    val scannable get() = done || scanReady || onQuick
     /** 화면 갱신 판단용: 상태 + 스캔 준비 */
-    val stage get() = status + (if (scanReady) "+scan" else "")
+    val stage get() = status + (if (onQuick) "+quick" else "") + (if (scanReady) "+scan" else "")
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("status", status).put("bg", bg).put("message", message)
         .put("w", widthPx).put("h", heightPx).put("sec", seconds).put("lines", textLines).put("tries", tries).put("scan", scanReady)
         .put("kind", kind).put("paper", paper).put("pdf", pdfName).put("pi", pdfIndex)
         .put("spread", spread).put("spreadAsked", spreadAsked).put("flat", flat)
+        .put("qw", quickW).put("qh", quickH).put("onQuick", onQuick).put("inkOnScan", inkOnScan)
 
     companion object {
         const val STATUS_QUEUED = "queued"
         const val STATUS_RUNNING = "running"
+        const val STATUS_ASK = "ask"          // 펼친 책으로 보여 두 쪽으로 나눌지 묻는 중(답할 때까지 변환하지 않는다)
         const val STATUS_DONE = "done"
         const val STATUS_FAILED = "failed"
         const val STATUS_SHEET = "sheet"      // 변환하지 않은 쪽(PDF·노트): 보고 필기만
@@ -77,17 +89,21 @@ class Page(
             o.getString("id"), o.optString("status", STATUS_QUEUED), o.optString("bg", BG_VECTOR),
             o.optString("message"), o.optInt("w"), o.optInt("h"), o.optDouble("sec", 0.0), o.optInt("lines"), o.optInt("tries"), o.optBoolean("scan"),
             o.optString("kind", KIND_PHOTO), o.optString("paper"), o.optString("pdf"), o.optInt("pi"),
-            o.optDouble("spread", 0.0), o.optBoolean("spreadAsked"), o.optBoolean("flat"),
+            o.optDouble("spread", 0.0), o.optBoolean("spreadAsked"),
+            o.optInt("qw"), o.optInt("qh"), o.optBoolean("onQuick"), o.optBoolean("inkOnScan"), o.optBoolean("flat"),
         )
     }
 }
 
 class Doc(val id: String, val dir: File, var title: String, val created: Long, val pages: MutableList<Page>) {
+    /** 펼친 책 쪽을 이 문서에서는 늘 어떻게 할지: ""(물어본다), split(나눈다), keep(한 쪽으로 둔다) */
+    var splitAll: String = ""
+
     fun page(id: String) = pages.firstOrNull { it.id == id }
 
     fun save() {
         dir.mkdirs()
-        val o = JSONObject().put("id", id).put("title", title).put("created", created)
+        val o = JSONObject().put("id", id).put("title", title).put("created", created).put("splitAll", splitAll)
             .put("pages", JSONArray().apply { pages.forEach { put(it.toJson()) } })
         val tmp = File(dir, "doc.json.tmp")
         tmp.writeText(o.toString(1))
@@ -123,6 +139,7 @@ object Store {
                 val arr = o.getJSONArray("pages")
                 val pages = MutableList(arr.length()) { Page.fromJson(arr.getJSONObject(it)) }
                 docs[o.getString("id")] = Doc(o.getString("id"), d, o.optString("title", "문서"), o.optLong("created"), pages)
+                    .apply { splitAll = o.optString("splitAll") }
             } catch (e: Exception) {
                 android.util.Log.w(Pipeline.TAG, "문서 읽기 실패 $d", e)
             }

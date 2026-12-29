@@ -62,7 +62,7 @@ class ScanCameraActivity : ComponentActivity() {
         auto = Settings.autoShoot(this)
         silent = Settings.silentShot(this)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+        preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         overlay = QuadOverlay(this)
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
@@ -103,6 +103,12 @@ class ScanCameraActivity : ComponentActivity() {
         }
         bottom.addView(countView, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // 화면에 보이는 것 = 찍히는 것: 미리보기를 자르지 않고(4:3 그대로) 아래 막대와 겹치지 않게 둔다
+        bottom.addOnLayoutChangeListener { _, _, t, _, b, _, _, _, _ ->
+            for (v in listOf<View>(preview, overlay)) (v.layoutParams as FrameLayout.LayoutParams).let {
+                if (it.bottomMargin != b - t) { it.bottomMargin = b - t; v.post { v.requestLayout() } }
+            }
+        }
         setContentView(root)
         updateCount()
 
@@ -134,7 +140,9 @@ class ScanCameraActivity : ComponentActivity() {
             try {
                 val provider = fut.get()
                 @Suppress("DEPRECATION") val rot = windowManager.defaultDisplay.rotation
-                val pv = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+                val pv = Preview.Builder().setResolutionSelector(androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build())
+                    .build().also { it.setSurfaceProvider(preview.surfaceProvider) }
                 // 찍는 사진은 카메라가 낼 수 있는 가장 큰 크기로(작으면 글자를 못 읽는다). 4:3이 센서 전체를 쓴다
                 val sel = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
                     .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
@@ -158,7 +166,7 @@ class ScanCameraActivity : ComponentActivity() {
                     val an = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .setTargetResolution(android.util.Size(640, 480)).build()
                     an.setAnalyzer(analysisPool) { img -> analyze(img) }
-                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, cap, an)
+                    camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, cap, an)
                     capture = cap
                 }
             } catch (e: Exception) {
@@ -324,7 +332,7 @@ class ScanCameraActivity : ComponentActivity() {
                     var x = qq[2 * k] * iw0; var y = qq[2 * k + 1] * ih0
                     val (rx, ry) = when (rot) { 90 -> (ih0 - y) to x; 180 -> (iw0 - x) to (ih0 - y); 270 -> y to (iw0 - x); else -> x to y }
                     x = rx; y = ry
-                    val s = max(vw / iw, vh / ih)
+                    val s = min(vw / iw, vh / ih)   // 미리보기와 같은 맞춤(FIT_CENTER)
                     out[2 * k] = x * s + (vw - iw * s) / 2
                     out[2 * k + 1] = y * s + (vh - ih * s) / 2
                 }
@@ -398,25 +406,36 @@ class ScanCameraActivity : ComponentActivity() {
                 burstFirst = null
                 burstFile = f
             }
-            val cam = camera
-            val q = overlay.quad
-            if (cam != null && preview.width > 0) {
-                val cx = q?.let { (it[0] + it[2] + it[4] + it[6]) / 4 } ?: preview.width / 2f
-                val cy = q?.let { (it[1] + it[3] + it[5] + it[7]) / 4 } ?: preview.height / 2f
-                try {
-                    val pt = preview.meteringPointFactory.createPoint(cx, cy)
-                    val act = androidx.camera.core.FocusMeteringAction.Builder(pt,
-                        androidx.camera.core.FocusMeteringAction.FLAG_AF or androidx.camera.core.FocusMeteringAction.FLAG_AE)
-                        .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS).build()
-                    cam.cameraControl.startFocusAndMetering(act)
-                        .addListener(go, androidx.core.content.ContextCompat.getMainExecutor(this))
-                } catch (_: Exception) { go.run() }
-                overlay.postDelayed(go, 1500)  // 초점이 늦으면 그냥 찍는다
-            } else go.run()
+            focusThen(go)
             return
         }
         val cap = capture ?: return
         busy = true
+        hint.text = "찍는 중… 가만히 들고 있어요"
+        var shot = false
+        focusThen(Runnable { if (!shot) { shot = true; take(cap, f) } })
+    }
+
+    /** 종이 가운데에 초점·밝기를 맞춘 뒤 go(여러 번 불릴 수 있다: 초점이 늦으면 1.5초 뒤 그냥) */
+    private fun focusThen(go: Runnable) {
+        val cam = camera
+        val q = overlay.quad
+        if (cam == null || preview.width <= 0) { go.run(); return }
+        val cx = q?.let { (it[0] + it[2] + it[4] + it[6]) / 4 } ?: preview.width / 2f
+        val cy = q?.let { (it[1] + it[3] + it[5] + it[7]) / 4 } ?: preview.height / 2f
+        try {
+            val pt = preview.meteringPointFactory.createPoint(cx, cy)
+            val act = androidx.camera.core.FocusMeteringAction.Builder(pt,
+                androidx.camera.core.FocusMeteringAction.FLAG_AF or androidx.camera.core.FocusMeteringAction.FLAG_AE)
+                .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS).build()
+            cam.cameraControl.startFocusAndMetering(act)
+                .addListener(go, androidx.core.content.ContextCompat.getMainExecutor(this))
+        } catch (_: Exception) { go.run() }
+        overlay.postDelayed(go, 1500)
+    }
+
+    /** 셔터로 찍기(소리 남): 기기의 사진 찍기 화질 */
+    private fun take(cap: ImageCapture, f: File) {
         overlay.flash()
         // 화면에 보여 준 종이 사각형도 함께 남긴다(무음 찍기와 같은 quad.txt: 엔진이 이 사각형대로 잘라 편다)
         val bq = if (System.currentTimeMillis() - shownAt < 2500) shownQ?.copyOf() else null

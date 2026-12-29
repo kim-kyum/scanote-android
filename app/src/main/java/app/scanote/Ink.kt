@@ -89,6 +89,41 @@ object Ink {
         }
     }
 
+    /** 빠른 스캔에 쓴 필기를 다듬은 스캔(= 변환한 쪽)의 같은 글자 자리로 옮겨 저장한다. 자리표(ink_map.json)는 엔진이 만든다 */
+    fun settle(doc: Doc, p: Page) {
+        if (!p.onQuick || !p.scanReady) return
+        val s = load(p.ink(doc))
+        if (s.isNotEmpty() && p.quickW > 0 && p.widthPx > 0) {
+            val g = try { Warp(JSONObject(p.inkMap(doc).readText())) } catch (e: Exception) { null }
+            val kx = p.widthPx / p.quickW.toFloat(); val ky = p.heightPx / p.quickH.toFloat()
+            save(p.ink(doc), s.map { q ->
+                val o = q.pts.copyOf()
+                for (i in 0 until q.n) {
+                    if (g != null) { val (x, y) = g.at(o[3 * i], o[3 * i + 1]); o[3 * i] = x; o[3 * i + 1] = y }
+                    else { o[3 * i] *= kx; o[3 * i + 1] *= ky }
+                }
+                Stroke(q.tool, q.color, q.width * (kx + ky) / 2, o, q.alpha)
+            })
+        }
+        p.onQuick = false
+        Store.save(doc)
+    }
+
+    /** 칸마다의 옮김표(quick.remap): 칸 안은 네 꼭짓점 사이를 고르게 */
+    private class Warp(o: JSONObject) {
+        val w = o.getDouble("w").toFloat(); val h = o.getDouble("h").toFloat()
+        val nx = o.getInt("nx"); val ny = o.getInt("ny")
+        val p = o.getJSONArray("p").let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } }
+        fun at(x: Float, y: Float): Pair<Float, Float> {
+            val fx = x / w * nx; val fy = y / h * ny
+            val i = fx.toInt().coerceIn(0, nx - 1); val j = fy.toInt().coerceIn(0, ny - 1)
+            val u = fx - i; val v = fy - j
+            fun c(a: Int, b: Int, k: Int) = p[2 * (b * (nx + 1) + a) + k]
+            fun m(k: Int) = (1 - u) * (1 - v) * c(i, j, k) + u * (1 - v) * c(i + 1, j, k) + (1 - u) * v * c(i, j + 1, k) + u * v * c(i + 1, j + 1, k)
+            return m(0) to m(1)
+        }
+    }
+
     fun save(f: File, strokes: List<Stroke>) {
         val o = JSONObject().put("version", 1).put("strokes", JSONArray().apply { strokes.forEach { put(it.toJson()) } })
         val tmp = File(f.parentFile, f.name + ".tmp")

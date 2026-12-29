@@ -30,5 +30,9 @@ KO=https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/m
 curl -fsSL --retry 3 -o "$D/ko_rec.onnx" "$KO/inference.onnx" && curl -fsSL --retry 3 -o "$D/ko_rec.yml" "$KO/inference.yml" \
   && $(command -v python3 || command -v python) ci/ko_dict.py "$D/ko_rec.yml" "$D/ko_rec_dict.txt" \
   && echo "ok   ko_rec.onnx $(stat -c %s "$D/ko_rec.onnx")" || { echo "FAIL ko_rec"; rm -f "$D/ko_rec.onnx" "$D/ko_rec_dict.txt"; }
+# 휜·구겨진 종이 펴기: UVDoc (PaddlePaddle/UVDoc_onnx, Apache-2.0). 그림 대신 격자가 나오도록 뒤를 잘라 쓴다
+curl -fsSL --retry 3 -o "$D/uvdoc.onnx" "https://huggingface.co/PaddlePaddle/UVDoc_onnx/resolve/main/inference.onnx" \
+  && $(command -v python3 || command -v python) ci/uvdoc_cut.py "$D/uvdoc.onnx" "$D/unwarp.onnx" \
+  && echo "ok   unwarp.onnx $(stat -c %s "$D/unwarp.onnx")" || { echo "FAIL unwarp"; rm -f "$D/unwarp.onnx"; }
 for f in preprocessor_config.json generation_config.json config.json tokenizer.json; do echo "== $f"; head -c 1500 "$D/$f"; echo; done
 ls -la "$D" "$D/q"

@@ -6,13 +6,13 @@ import cv2
 import numpy as np
 
 
-def spots(flat, u):
-    """작은 색 고리 후보 [(왼쪽, 위, 폭, 높이, 줄 그림)]"""
+def spots(flat, u, black=False):
+    """작은 고리 후보 [(왼쪽, 위, 폭, 높이, 줄 그림)]. black이면 무채색 고리만(옅은 회색이든 검정이든)."""
     lab = cv2.cvtColor(flat, cv2.COLOR_BGR2LAB)
     L = lab[..., 0].astype(np.int16)
     a, b = lab[..., 1].astype(np.int16) - 128, lab[..., 2].astype(np.int16) - 128
     paper = int(np.percentile(L[::4, ::4], 90))
-    ink = ((paper - L > 9) & (np.abs(a) + np.abs(b) > 6)).astype(np.uint8)
+    ink = ((paper - L > 14) if black else (paper - L > 9) & (np.abs(a) + np.abs(b) > 6)).astype(np.uint8)
     n, cc, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     lo, hi, out = 17 * u, 46 * u, []
     for i in np.flatnonzero((st[:, 2] >= lo) & (st[:, 2] <= hi) & (st[:, 3] >= lo) & (st[:, 3] <= hi)):
@@ -24,6 +24,8 @@ def spots(flat, u):
         dx, dy = xs - (w - 1) / 2, ys - (h - 1) / 2
         d = np.hypot(dx, dy) / R
         rim = d > 0.74
+        if black and float(np.median((np.abs(a) + np.abs(b))[y:y + h, x:x + w][ys[rim], xs[rim]])) > 8:
+            continue
         turn = np.unique(((np.arctan2(dy, dx) + np.pi) / (2 * np.pi) * 24).astype(int)[rim] % 24)
         band = float(((d > 0.62) & (d <= 0.74)).sum()) / (np.pi * R * R * (0.74 ** 2 - 0.62 ** 2))
         if len(turn) < 23 or band > 0.55:      # 고리가 한 바퀴 이어지고, 고리와 숫자 사이는 비어 있다
@@ -35,6 +37,59 @@ def spots(flat, u):
             continue
         out.append((x, y, w, h, np.clip(paper - L[y:y + h, x:x + w], 0, None).astype(np.float32)))
     return out
+
+
+def light(s):
+    """고리가 그 안의 숫자보다 뚜렷이 옅은가(가늘게 찍혀 회색이 된 고리): 색을 나누면 숫자만 글자 줄에 남는다"""
+    ink = s[4]
+    h, w = ink.shape
+    yy, xx = np.mgrid[:h, :w]
+    d = np.hypot(xx - (w - 1) / 2, yy - (h - 1) / 2) / ((w + h) / 4)
+    t = (np.arctan2(yy - (h - 1) / 2, xx - (w - 1) / 2) + np.pi) / (2 * np.pi) * 16
+    rim = [float(ink[(d > 0.7) & (d < 1.1) & (t.astype(int) == k)].max(initial=0)) for k in range(16)]
+    return float(np.median(rim)) < 0.68 * float(np.percentile(ink[d < 0.6], 97))
+
+
+def in_line(ws, box, dark, T):
+    """검은 고리 번호(③)를 글자 읽기가 '3'이나 'C3'으로 읽었으면 고리째 한 글자로 바로잡는다(1057, '정보 수행평가 ③ —')"""
+    for x, y, w, h, ink in dark:
+        cx, cy = x + w / 2, y + h / 2
+        if not (box[0] - 2 <= x and x + w <= box[2] + 2 and box[1] <= cy <= box[3] and h >= 0.45 * (box[3] - box[1])):
+            continue
+        q = _score(ink, T)
+        o = sorted(q.items(), key=lambda t: -t[1])
+        if not o or o[0][1] < 0.8 or len(o) > 1 and o[0][1] < o[1][1] + 0.03:
+            continue
+        ch, X0, X1 = chr(0x245F + o[0][0]), x - box[0], x + w - box[0]
+        hit = [i for i, v in enumerate(ws) if "x" in v and float(v["x"]) < X1 - 0.25 * w and float(v["x"]) + float(v["w"]) > X0 + 0.25 * w]
+        if any(0x2460 <= ord(c) <= 0x24FF for i in hit for c in ws[i]["text"]):
+            continue
+        new = dict(text=ch, x=float(X0), w=float(w), h=float(h), conf=90.0)
+        if ws and "y" in ws[0]:
+            new["y"] = float(y - box[1])
+        out, done = [], False
+        for i, v in enumerate(ws):
+            if i not in hit:
+                if not done and "x" in v and float(v["x"]) >= X1 - 0.25 * w:
+                    out.append(new)
+                    done = True
+                out.append(v)
+                continue
+            t, a, b = v["text"], float(v["x"]), float(v["x"]) + float(v["w"])
+            n = max(1, len(t))
+            pre = "".join(c for k, c in enumerate(t) if a + (k + 0.5) * (b - a) / n < X0)
+            post = "".join(c for k, c in enumerate(t) if a + (k + 0.5) * (b - a) / n > X1)
+            if pre and (X0 - a) > 0.3 * w:
+                out.append(dict(v, text=pre, w=X0 - a))
+            if not done:
+                out.append(new)
+                done = True
+            if post and (b - X1) > 0.3 * w:
+                out.append(dict(v, text=post, x=X1, w=b - X1))
+        if not done:
+            out.append(new)
+        ws = out
+    return ws
 
 
 def _digits(faces, S):
@@ -83,6 +138,7 @@ def _score(ink, T):
 def find(flat, u, faces_of, S):
     """→ (글자 요소들, 번호를 비운 그림, 비운 자리). 번호가 없으면 ([], flat, None). faces_of()는 글꼴 목록(후보가 있을 때만 부른다)."""
     sp = spots(flat, u)
+    sp += [s for s in spots(flat, u, True) if light(s) and not any(abs(s[0] - q[0]) < 4 and abs(s[1] - q[1]) < 4 for q in sp)]
     if not sp:
         return [], flat, None
     faces = faces_of()

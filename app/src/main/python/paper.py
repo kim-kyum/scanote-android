@@ -286,6 +286,10 @@ def find(img, side=480, fine=1200, n=16, min_iou=0.985, spread=True):
     """돌려주는 값: dict(quad (4,2) TL TR BR BL, edges 변 네 개 [(n+1,2)], poly 윤곽, iou, area(사진 대비), color) 또는 None. 좌표는 img의 px."""
     cut = cut_spread(img) if spread else None
     if cut is not None:                                                         # 옆쪽이 같이 찍힌 펼친 공책: 스프링에서 잘라 큰 쪽만
+        # 네 변이 다 보이는 온전한 종이 한 장이면 스프링이 아니라 줄지은 글자였다(1057: 문제 번호 줄에서 종이 왼쪽이 잘렸다)
+        r = find(img, side, fine, n, min_iou, False)
+        if r is not None and (r["quad"] > 3).all() and (r["quad"] < np.float64(img.shape[1::-1]) - 3).all():
+            return r
         r = find(cut, side, fine, n, 0.93, False)
         if r is not None:
             r["cut"] = True
@@ -298,16 +302,17 @@ def find(img, side=480, fine=1200, n=16, min_iou=0.985, spread=True):
     cv2.setRNGSeed(1)
     _, lb, ce = cv2.kmeans(Z, 7, None, (3, 12, 0.8), 1, cv2.KMEANS_PP_CENTERS)
     cnt, ce = np.bincount(lb.ravel(), minlength=7) / float(len(lb)), ce / wt
-    res = []
+    res, loose = [], []
     for i in np.argsort(-cnt):
         if cnt[i] < 0.04 or ce[i][0] < 45 or math.hypot(ce[i][1], ce[i][2]) > 28:   # 아주 어둡거나 색이 진한 것은 종이가 아니다
             continue
-        last = None
+        last, near = None, []
         for T in (5, 8, 12):
             c = _blob(lab, ce[i], T)
             if c is None:
                 continue
             A = cv2.contourArea(c) / (H * W)
+            near.append(A)
             if not 0.08 <= A <= 0.93 or last and abs(A - last) < 0.003:
                 continue
             last = A
@@ -326,6 +331,19 @@ def find(img, side=480, fine=1200, n=16, min_iou=0.985, spread=True):
             v = _iou(M, Q)
             if v >= min_iou:
                 res.append((A, T, v, ce[i], q, Q))
+            elif v >= 0.965 and not edge.any():
+                loose.append((A, T, v, ce[i], q, Q, near, M))
+    if not res:
+        # 귀가 말리거나 여러 장을 겹쳐 네모에서 조금 벗어난 종이(1057: 0.984가 기준 0.985에 걸려 바닥까지 종이로 봤다):
+        # 색을 넉넉히 잡아도 넓이가 그대로이고 둘레와 뚜렷이 갈리면 종이다
+        for r in loose:
+            m = r[7]
+            ring = (_grow(m, 0.03 * D) > 0) & (_grow(m, 0.008 * D) == 0)
+            a, b = np.median(lab[_shrink(m, 0.02 * D) > 0], 0), np.median(lab[ring], 0)
+            near = (np.hypot(lab[..., 1] - r[3][1], lab[..., 2] - r[3][2]) < 8) & (lab[..., 0] > 0.7 * r[3][0]) & ring
+            if len(r[6]) == 3 and max(r[6]) < 1.04 * min(r[6]) and near.sum() < 0.12 * ring.sum() and \
+                    (a[0] - b[0] > 10 or math.hypot(a[1] - b[1], a[2] - b[2]) > 9):
+                res.append(r[:6])
     if not res:
         return None
     top = max(res, key=lambda r: r[0])

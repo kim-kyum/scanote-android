@@ -41,6 +41,8 @@ class PageView(ctx: Context) : View(ctx) {
     interface Callback {
         fun onInkChanged()
         fun onSelectionChanged(count: Int)
+        /** 필기를 감춘 보기(변환이 끝난 쪽의 스캔)에 펜을 댔다 */
+        fun onInkBlocked() {}
         /** 고르기 도구: 쪽 좌표 (x, y)를 톡 눌렀다 */
         fun onSelectTap(x: Float, y: Float) {}
         /** 고르기 도구: 쪽 좌표 (x, y)를 길게 눌렀다(글자를 고치지 않고 고르기만) */
@@ -231,6 +233,11 @@ class PageView(ctx: Context) : View(ctx) {
     var hlWidth = 28f
     var fingerDraws = false
     var inkEnabled = true
+    /** 필기를 감추고 쓰지도 못하게(변환이 끝난 쪽의 스캔 보기: 필기는 변환한 쪽에 있다) */
+    var hideInk = false
+        set(v) { if (field != v) { field = v; clearSelection(); invalidate() } }
+    /** 지금 획을 긋거나 지우거나 옮기는 중 */
+    val busyDrawing get() = cur != null || erasing || lasso != null || moving
     /** 펜 종류(Stroke.TOOL_PEN·BALL·PENCIL·BRUSH·CALLI·DASH) */
     var penType = Stroke.TOOL_PEN
     /** 화면 고정: 확대·축소·이동을 막는다(필기·고르기는 된다) */
@@ -569,6 +576,10 @@ class PageView(ctx: Context) : View(ctx) {
             if (ignoreSeq) { panPointers = 0; panOn = false; zoomOn = false; return true }
         }
         if (tool == TOOL_SELECT && mode != Mode.PHOTO) return selectTouch(e, stylus)
+        if (hideInk && (stylus || fingerDraws) && tool != TOOL_SELECT && mode != Mode.PHOTO) {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) callback?.onInkBlocked()
+            return gesture(e)
+        }
         if (draws && (cur != null || erasing || lasso != null || moving || e.actionMasked == MotionEvent.ACTION_DOWN)) {
             if (e.pointerCount > 1 && !stylus) { cancelDrawing(); return gesture(e) }
             draw(e, stylus)
@@ -1126,7 +1137,7 @@ class PageView(ctx: Context) : View(ctx) {
             }
         }
         val sel = selection
-        for ((i, s) in strokes.withIndex()) {
+        if (!hideInk) for ((i, s) in strokes.withIndex()) {
             if (moving && i in sel) {
                 c.save(); c.translate(moveD[0], moveD[1]); Ink.draw(c, s); c.restore()
             } else Ink.draw(c, s)

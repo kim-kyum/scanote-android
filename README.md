@@ -50,6 +50,11 @@
 (PaddlePaddle, Apache-2.0, 13 MB)가 한 번 더 읽습니다. 두 읽기가 다른 글자는 둘 다 그려 보고 원본과 더 잘 겹치는 쪽을 씁니다.
 이 모델도 빌드 때 받아 넣습니다.
 
+## 휜 종이 펴기
+
+휜 책과 구겨진 종이는 [UVDoc](https://huggingface.co/PaddlePaddle/UVDoc_onnx)(PaddlePaddle, Apache-2.0, 30 MB)으로 종이 모양을
+격자로 짐작한 뒤, 글줄과 표 선으로 확실히 아는 곳만 써서 마무리합니다. 이 모델도 빌드 때 받아 넣습니다.
+
 ## 빌드
 
 `main`에 올리면 GitHub Actions가 APK가 만들어지는지 보고, 에뮬레이터(태블릿)에서 예시 사진과 수학 문제지를 변환하고,

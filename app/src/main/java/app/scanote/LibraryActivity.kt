@@ -421,10 +421,12 @@ class LibraryActivity : Activity(), Engine.Listener {
             val done = d.pages.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
             val run = d.pages.sumOf { (Engine.progress(d.id, it.id)?.first ?: 0f).toDouble() }
             val failed = d.pages.count { it.status == Page.STATUS_FAILED }
+            val ask = d.pages.count { it.status == Page.STATUS_ASK }
             val day = SimpleDateFormat(if (isThisYear(d.created)) "M월 d일" else "yyyy.M.d", Locale.KOREA).format(Date(d.created))
             meta.text = when {
                 failed > 0 && busy == 0 -> "${failed}쪽 실패"
                 busy > 0 -> "${n}쪽 중 ${busy}쪽 변환 중"
+                ask > 0 -> "나눌지 물어볼 쪽 $ask"
                 n == 0 -> "아직 쪽이 없어요"
                 else -> "${n}쪽, $day"
             }
@@ -443,9 +445,9 @@ class LibraryActivity : Activity(), Engine.Listener {
             thumbInk[d.id] = inkAt
             thumbs[d.id] = null
             thumbPool.execute {
-                val f = listOf(first.preview(d), first.src(d)).firstOrNull { it.exists() }
+                val f = listOf(if (first.done) first.preview(d) else first.viewScan(d), first.preview(d), first.src(d)).firstOrNull { it.exists() }
                 val small = f?.let { decodeSmall(it, 320) }
-                val b = if (f == first.src(d)) small else Ink.onto(small, first.ink(d), first.widthPx, first.heightPx)
+                val b = if (f == first.src(d)) small else Ink.onto(small, first.ink(d), first.inkW, first.inkH)
                 runOnUiThread {
                     thumbs[d.id] = b
                     if (tag == d.id) paper.bmp = b

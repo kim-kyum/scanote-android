@@ -34,6 +34,7 @@ object Ort {
         } catch (e: Exception) {
             "0"
         }
+        if (stamp.exists() && stamp.readText() == version) return dir   // 다른 모델이 도는 동안 기다리지 않게
         synchronized(this) {
             if (!stamp.exists() || stamp.readText() != version) {
                 close()
@@ -60,16 +61,18 @@ object Ort {
         kept.clear()
     }
 
-    private fun session(ctx: Context, name: String): OrtSession = sessions.getOrPut(name) {
+    private val mapLock = Any()
+
+    private fun session(ctx: Context, name: String): OrtSession = synchronized(mapLock) { sessions.getOrPut(name) {
         val opts = OrtSession.SessionOptions()
         opts.setIntraOpNumThreads(4)
         opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        if (name == "mfd" || name == "hand") {   // 쪽마다 한 번만 도는 큰 모델: 쓴 메모리를 붙잡아 두지 않는다(메모리가 적은 기기에서 변환 중 앱이 꺼졌다)
+        if (name == "mfd" || name == "hand" || name == "unwarp") {   // 쪽마다 한 번만 도는 큰 모델: 쓴 메모리를 붙잡아 두지 않는다(메모리가 적은 기기에서 변환 중 앱이 꺼졌다)
             opts.setCPUArenaAllocator(false)
             opts.setMemoryPatternOptimization(false)
         }
         env.createSession(File(modelDir(ctx), "$name.onnx").absolutePath, opts)
-    }
+    } }
 
     private fun readBuf(path: String): ByteBuffer {
         RandomAccessFile(path, "r").use { f ->
@@ -95,8 +98,13 @@ object Ort {
         else OnnxTensor.createTensor(env, b.asFloatBuffer(), shape)
     }
 
-    @Synchronized
-    fun run(ctx: Context, request: String): String = try {
+    private val unwarpLock = Any()
+
+    /** 펴기 모델(빠른 스캔)은 앞 쪽의 긴 수식·글자 모델이 도는 동안에도 기다리지 않게 따로 잠근다 */
+    fun run(ctx: Context, request: String): String =
+        if (request.contains("\"model\": \"unwarp\"")) synchronized(unwarpLock) { exec(ctx, request) } else synchronized(this) { exec(ctx, request) }
+
+    private fun exec(ctx: Context, request: String): String = try {
         val req = JSONObject(request)
         val sess = session(ctx, req.getString("model"))
         val ins = req.getJSONObject("inputs")

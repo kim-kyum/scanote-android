@@ -36,6 +36,7 @@ object Pipeline {
         fun ort(request: String): String = Ort.run(ctx, request)
     }
 
+    @Synchronized
     fun python(ctx: Context): Python {
         if (!Python.isStarted()) Python.start(AndroidPlatform(ctx.applicationContext))
         return Python.getInstance()
@@ -84,6 +85,22 @@ object Pipeline {
             (listOf(bundledFontDir(ctx)) + extraDirs).map { it.absolutePath }.toTypedArray(),
         ).toString()
 
+    /** 찍자마자 보여 줄 스캔(종이 찾기·펴기·밝기만). 변환과 다른 스레드에서 부른다. 못 만들면 null.
+     *  spread: 펼친 책 두 쪽으로 보이면 나눌 자리(0..1), 아니면 0. large를 주면 나눌 때 쓸 큰 스캔을 그 파일에 만든다 */
+    class Quick(val w: Int, val h: Int, val spread: Double)
+
+    @Synchronized
+    fun quickScan(ctx: Context, input: File, pageDir: File, flat: Boolean, large: File? = null): Quick? = try {
+        val r = JSONObject(python(ctx).getModule("android_main").callAttr(
+            "quick_scan", input.absolutePath, pageDir.absolutePath, flat, Settings.options(ctx),
+            Bridge(ctx, {}), Ort.modelDir(ctx).absolutePath, cacheDir(ctx).absolutePath, large?.absolutePath ?: "").toString())
+        Log.i(TAG, "quick scan $r")
+        if (r.optBoolean("ok")) Quick(r.getInt("w"), r.getInt("h"), r.optDouble("spread", 0.0)) else null
+    } catch (e: Throwable) {
+        Log.e(TAG, "quick scan failed", e)
+        null
+    }
+
     /** 사진 한 장을 변환해 page_dir에 결과를 남긴다. 오래 걸린다(수십 초): 백그라운드 스레드에서만 부른다. */
     fun runPage(ctx: Context, input: File, pageDir: File, onLog: (String) -> Unit,
                 onProgress: (Float, String) -> Unit = { _, _ -> }, onScan: (Int, Int) -> Unit = { _, _ -> },
@@ -105,6 +122,15 @@ object Pipeline {
     } catch (e: Throwable) {
         Log.e(TAG, "pipeline failed", e)
         JSONObject().put("ok", false).put("error", e.toString())
+    }
+
+    /** 지금 도는 변환을 그 자리에서 그만두게 한다. 아무 스레드에서나 */
+    fun stop(ctx: Context) {
+        try {
+            Log.i(TAG, "stop ${python(ctx).getModule("android_main").callAttr("stop")}")
+        } catch (e: Throwable) {
+            Log.e(TAG, "stop failed", e)
+        }
     }
 
     /** 편집 작업 목록을 쪽에 처음부터 다시 적용한다(result.svg·page.pdf·elements.json 갱신). 백그라운드 스레드에서만. */
@@ -155,6 +181,7 @@ object Pipeline {
         val arr = JSONArray()
         for ((doc, p) in pages) {
             if (!p.svg(doc).exists()) continue
+            if (p.done) Ink.settle(doc, p)   // 아직 스캔에 있는 필기도 변환한 쪽의 자리로
             val o = JSONObject().put("svg", p.svg(doc).absolutePath)
             if (p.ink(doc).exists()) o.put("ink", p.ink(doc).absolutePath)
             if (!forceVector && p.bg == Page.BG_SCAN && p.scan(doc).exists()) o.put("scan", p.scan(doc).absolutePath)
@@ -193,6 +220,38 @@ object Engine {
     /** 변환 중인 쪽의 진행도(0~1)와 단계 이름. 변환 중이 아니면 null. */
     fun progress(docId: String, pageId: String): Pair<Float, String>? = synchronized(progressMap) { progressMap["$docId/$pageId"] }
 
+    // ── 멈추기(1057): 한 쪽이 멈춰도 뒤의 쪽이 막히지 않게 한다
+    private const val QUIET_MS = 4 * 60_000L     // 이만큼 아무 소식이 없거나
+    private const val TOTAL_MS = 12 * 60_000L    // 이만큼 걸리면 그 쪽은 그만두고 다음 쪽으로
+    private val stopped = java.util.concurrent.ConcurrentHashMap<String, String>()   // 멈춘 쪽 → 보여 줄 말
+    @Volatile private var runKey: String? = null
+    @Volatile private var runStart = 0L
+    @Volatile private var lastNews = 0L
+
+    private fun watch(app: Context, doc: Doc, page: Page, key: String) {
+        main.postDelayed({
+            if (runKey == key && !stopped.containsKey(key)) {
+                val now = System.currentTimeMillis()
+                if (now - lastNews > QUIET_MS || now - runStart > TOTAL_MS) stop(app, doc, page, "너무 오래 걸려서 멈췄어요. '다시 변환'으로 다시 할 수 있어요")
+                else watch(app, doc, page, key)
+            }
+        }, 15_000)
+    }
+
+    /** 이 쪽의 변환을 멈춘다(변환 중이든 기다리는 중이든). 다음 쪽은 이어서 변환한다 */
+    fun stop(ctx: Context, doc: Doc, page: Page, why: String = "변환을 멈췄어요. '다시 변환'으로 다시 할 수 있어요") {
+        val app = ctx.applicationContext
+        val key = doc.id + "/" + page.id
+        synchronized(queued) { if (key !in queued) return }
+        stopped[key] = why
+        // 앱을 껐다 켜도 이 쪽이 다시 맨 앞에서 막지 않게 바로 적어 둔다
+        page.status = Page.STATUS_FAILED
+        page.message = why
+        Store.save(doc)
+        notify(doc, page)
+        if (runKey == key) side.execute { if (runKey == key) Pipeline.stop(app) }
+    }
+
     /** 대기 중인 쪽 수(문서 전체) */
     fun pending(): Int = synchronized(queued) { queued.size }
     private var resumed = false
@@ -213,7 +272,9 @@ object Engine {
         val pref = ctx.getSharedPreferences("engine", Context.MODE_PRIVATE)
         val updated = pref.getInt("version", 0) != BuildConfig.VERSION_CODE
         if (updated) pref.edit().putInt("version", BuildConfig.VERSION_CODE).apply()
-        for (d in Store.all(ctx)) for (p in d.pages) {
+        // 변환하다 끊긴 쪽(시작한 적이 있는 쪽)은 맨 뒤로: 그 쪽이 문제였다면 나머지부터 끝낸다
+        val rest = Store.all(ctx).flatMap { d -> d.pages.map { d to it } }.sortedBy { (_, p) -> if (p.tries > 0) 1 else 0 }
+        for ((d, p) in rest) {
             if (p.status != Page.STATUS_QUEUED && p.status != Page.STATUS_RUNNING) continue
             if (updated) p.tries = 0
             // 변환하다 앱이 두 번 멈춘 쪽은 다시 돌리지 않는다(열 때마다 다시 멈추는 일을 막는다)
@@ -228,23 +289,74 @@ object Engine {
         }
     }
 
+    // 빠른 스캔은 변환과 따로 돈다: 앞 장을 변환하는 동안에도 새 쪽의 스캔이 바로 나와 필기할 수 있다
+    private val quickPool = Executors.newSingleThreadExecutor()
+    private val quickJobs = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<*>>()
+
+    private fun quick(app: Context, doc: Doc, page: Page) {
+        if (page.kind != Page.KIND_PHOTO || page.scannable) return
+        val key = doc.id + "/" + page.id
+        quickJobs[key] = quickPool.submit {
+            val wh = Pipeline.quickScan(app, page.src(doc), page.dir(doc), page.flat)
+            if (wh != null && wh.spread > 0 && !page.spreadAsked) page.spread = wh.spread   // 변환 차례가 오기 전에 알아야 한다
+            if (wh != null) main.post {
+                if (Store.get(app, doc.id)?.page(page.id) != null && !page.scanReady && !page.done) {
+                    page.quickW = wh.w; page.quickH = wh.h; page.onQuick = true
+                    // 펼친 책이면 차례가 오기 전에 바로 묻는다
+                    if (page.status == Page.STATUS_QUEUED && page.spread > 0 && !page.spreadAsked && doc.splitAll != "keep") {
+                        page.status = Page.STATUS_ASK
+                        page.message = "두 쪽으로 나눌지 알려 주세요"
+                    }
+                    Store.save(doc)
+                    notify(doc, page)
+                }
+            }
+        }
+    }
+
     // 기다리는 변환 일. 일꾼은 차례가 올 때 이 줄의 맨 앞 것을 꺼내 한다 → front로 넣은 쪽이 다음 차례가 된다
     private val order = java.util.ArrayDeque<() -> Unit>()
 
     /** front: 대기 줄 맨 앞에(지금 변환 중인 쪽 바로 다음). 두 쪽 나누기로 생긴 쪽 등 사용자가 지금 보는 쪽 */
     fun enqueue(ctx: Context, doc: Doc, page: Page, manual: Boolean = true, front: Boolean = false) {
         val key = doc.id + "/" + page.id
-        synchronized(queued) { if (!queued.add(key)) return }
+        if (!synchronized(queued) { queued.add(key) }) {
+            if (runKey != key && (stopped.remove(key) != null || page.status == Page.STATUS_ASK)) {   // 기다리다 멈춘 쪽, 나눌지 답한 쪽: 줄에는 아직 서 있다
+                page.status = Page.STATUS_QUEUED
+                page.message = "변환 대기 중"
+                Store.save(doc)
+                notify(doc, page)
+            }
+            return
+        }
+        stopped.remove(key)
         page.status = Page.STATUS_QUEUED
         page.message = "변환 대기 중"
         if (manual) page.tries = 0
         Store.save(doc)
         notify(doc, page)
         val app = ctx.applicationContext
+        quick(app, doc, page)
         ConvertService.sync(app)   // 다른 앱으로 가도 변환이 이어지게(알림의 '변환 중')
         val job: () -> Unit = job@{
+            var held = false
             try {
                 if (Store.get(app, doc.id)?.page(page.id) == null) return@job  // 그 사이 지워짐
+                // 이 쪽의 빠른 스캔을 먼저 끝낸다(같은 사진 파일을 함께 만지지 않게)
+                try { quickJobs.remove(key)?.get(30, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) {}
+                // 펼친 책으로 보이면 먼저 묻는다. 답할 때까지 이 쪽은 줄에서 빼고 다음 쪽을 변환한다
+                if (page.kind == Page.KIND_PHOTO && page.spread > 0 && !page.spreadAsked && !page.flat) {
+                    if (doc.splitAll == "keep") page.spreadAsked = true
+                    else {
+                        held = true
+                        page.status = Page.STATUS_ASK
+                        page.message = "두 쪽으로 나눌지 알려 주세요"
+                        return@job
+                    }
+                }
+                if (stopped.containsKey(key)) { held = true; return@job }
+                runStart = System.currentTimeMillis(); lastNews = runStart; runKey = key
+                watch(app, doc, page, key)
                 page.status = Page.STATUS_RUNNING
                 page.message = "변환 시작"
                 page.tries += 1
@@ -255,20 +367,22 @@ object Engine {
                 var last = 0L
                 synchronized(progressMap) { progressMap[key] = 0.02f to "준비" }
                 val r = Pipeline.runPage(app, page.src(doc), page.dir(doc), { msg ->
-                    page.message = msg.trim().lines().firstOrNull() ?: ""
+                    lastNews = System.currentTimeMillis()
+                    if (!stopped.containsKey(key)) page.message = msg.trim().lines().firstOrNull() ?: ""
                     val now = System.currentTimeMillis()
                     if (now - last > 300) {
                         last = now
                         notify(doc, page)
                     }
                 }, { frac, label ->
+                    lastNews = System.currentTimeMillis()
                     synchronized(progressMap) { progressMap[key] = frac.coerceIn(0f, 1f) to label }
                     CrashLog.mark(app, CrashLog.context + " · 단계: $label")
                     last = System.currentTimeMillis()
                     notify(doc, page)
                 }, { w, h ->
                     page.widthPx = w; page.heightPx = h; page.scanReady = true
-                    page.message = "스캔이 준비됐어요. 재구성하는 동안 스캔에 필기할 수 있어요"
+                    if (!stopped.containsKey(key)) page.message = "변환하는 동안 스캔에 필기할 수 있어요"
                     Store.save(doc)
                     notify(doc, page)
                 }, noRectify = page.kind == Page.KIND_PDF || page.flat)
@@ -295,14 +409,16 @@ object Engine {
                 page.status = Page.STATUS_FAILED
                 page.message = "변환 실패: $e"
             } finally {
+                if (runKey == key) runKey = null
                 synchronized(progressMap) { progressMap.remove(key) }
+                stopped[key]?.let { if (page.status != Page.STATUS_DONE) { page.status = Page.STATUS_FAILED; page.message = it } }
                 page.tries = 0
                 CrashLog.context = ""
                 CrashLog.mark(app, null)
                 synchronized(queued) { queued.remove(key) }
                 if (Store.get(app, doc.id)?.page(page.id) != null) {
                     Store.save(doc)
-                    Outbox.add(app, doc, page)   // 인식 고치기용 자료(설정에서 끌 수 있음)
+                    if (!held) Outbox.add(app, doc, page)   // 인식 고치기용 자료(설정에서 끌 수 있음)
                 }
                 notify(doc, page)
                 main.post { ConvertService.sync(app) }

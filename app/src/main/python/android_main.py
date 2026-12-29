@@ -13,6 +13,33 @@ import cv2
 import scan2svg as S
 
 
+class Stopped(BaseException):
+    """사용자가 멈추었거나 너무 오래 걸려 앱이 멈춘 변환. Exception이 아니어야 중간의 except Exception에 걸리지 않는다"""
+
+
+_RUN = dict(tid=None, stop=False)
+
+
+def stop():
+    """변환하고 있는 스레드를 그 자리에서 그만두게 한다(1057: 한 쪽이 멈추면 뒤의 쪽이 모두 막히던 것). 다른 스레드에서 부른다"""
+    import ctypes
+    _RUN["stop"] = True          # 다음 진행 알림에서도 멈춘다
+    t = _RUN["tid"]
+    if t is None:
+        return False
+    for lib in (lambda: ctypes.PyDLL("libpython3.10.so"), lambda: ctypes.pythonapi):
+        try:
+            return lib().PyThreadState_SetAsyncExc(ctypes.c_ulong(t), ctypes.py_object(Stopped)) > 0
+        except Exception:
+            pass
+    return False
+
+
+def _alive():
+    if _RUN["stop"]:
+        raise Stopped()
+
+
 class _DeviceOcr:
     char_y = True  # 글자 상자의 세로 중심도 준다 → 다시 읽기를 줄들을 쌓은 몇 장으로 끝낼 수 있다
 
@@ -97,6 +124,37 @@ def _progress(bridge):
     return p
 
 
+def quick_scan(image_path, page_dir, flat=False, opts="", bridge=None, model_dir="", cache_dir="", large=""):
+    """찍자마자 보여 줄 스캔(result_quick.jpg). 다른 쪽을 변환하는 동안에도 다른 스레드에서 부른다. 돌려주는 값(JSON): {"ok", "w", "h", "sec", "spread"}
+    large: 두 쪽으로 나눌 큰 스캔을 이 파일에 만든다(같은 자리, 더 촘촘하게)"""
+    try:
+        import time as _t
+        import quick
+        t0 = _t.time()
+        try:
+            a4 = bool(json.loads(str(opts)).get("paper_a4", True)) if opts else True
+        except Exception:
+            a4 = True
+        runner = None
+        try:
+            import crumple
+            import math_ocr
+            if bridge is not None and crumple.available(model_dir):
+                runner = math_ocr.DeviceRunner(bridge, os.path.join(str(cache_dir), "ort_quick"))
+        except Exception:
+            pass
+        info = {}
+        big = str(large or "")
+        w, h = quick.scan(str(image_path), big or os.path.join(str(page_dir), "result_quick.jpg"), flat=bool(flat), a4=a4, runner=runner,
+                          side=3400 if big else 2400, sharp=not big, info=info)
+        r = json.dumps(dict(ok=True, w=w, h=h, sec=round(_t.time() - t0, 2), spread=round(info.get("spread") or 0.0, 4)))
+        with open(os.path.join(str(page_dir), "quick.json"), "w") as fp:          # 폰에서 바로 스캔에 걸린 시간을 진단 묶음에
+            fp.write(r)
+        return r
+    except BaseException as e:
+        return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}"), ensure_ascii=False)
+
+
 def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""):
     """사진 한 장을 변환한다. 결과 파일은 out_dir에: result.svg, result_preview.png, result_compare.jpg, result_report.json
     돌려주는 값은 JSON 문자열: {"ok": true, "stats": {...}} 또는 {"ok": false, "error": "...", "trace": "..."}"""
@@ -105,7 +163,10 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         os.makedirs(out_dir, exist_ok=True)
         os.makedirs(cache_dir, exist_ok=True)
         _fault_on(cache_dir)
-        S.LOG_SINK = lambda s: bridge.log(str(s))
+        def sink(s):
+            _alive()
+            bridge.log(str(s))
+        S.LOG_SINK = sink
         S.PROGRESS = _progress(bridge)
         o = _options(opts)
         rect = not bool(o.get("no_rectify"))  # 불러온 PDF 쪽: 이미 반듯하다
@@ -136,7 +197,14 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
             except Exception as e:
                 bridge.log(f"    ! 수식 인식을 준비하지 못함({type(e).__name__}: {e})")
         S.LINE_READER = None
-        S.HAND_RUNNER = None
+        S.HAND_RUNNER = S.UNWARP_RUNNER = None
+        try:
+            import crumple
+            import math_ocr
+            if bridge is not None and crumple.available(model_dir):
+                S.UNWARP_RUNNER = math_ocr.DeviceRunner(bridge, os.path.join(cache_dir, "ort_unwarp"))
+        except Exception:
+            pass
         try:
             import hand
             import math_ocr
@@ -161,6 +229,17 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         cv2.imwrite(tmp + ".jpg", flat, [cv2.IMWRITE_JPEG_QUALITY, 90])
         os.replace(tmp + ".jpg", os.path.join(out_dir, "result_scan.jpg"))
         h, w = flat.shape[:2]
+        early = os.path.join(out_dir, "result_quick.jpg")   # 먼저 보여 준 스캔에 쓴 필기를 옮길 자리표
+        try:
+            os.remove(os.path.join(out_dir, "ink_map.json"))
+        except OSError:
+            pass
+        if os.path.exists(early):
+            try:
+                import quick
+                quick.remap(early, flat, os.path.join(out_dir, "ink_map.json"))
+            except Exception as e:
+                bridge.log(f"    (필기 자리표를 만들지 못함: {type(e).__name__}: {e})")
         if trace:  # 재구성에 들어가는 그대로(무손실): PC에서 같은 입력으로 다시 돌린다(dev_local/run_replay.py)
             try:
                 cv2.imwrite(os.path.join(trace, "prepared.png"), flat)
@@ -232,8 +311,15 @@ def _faces(font_dirs, cache_dir):
 def run_page(image_path, page_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""):
     """문서함의 한 쪽을 변환한다. page_dir에 result.svg, result_scan.jpg(펴고 보정한 원본), page.pdf(화면 표시·내보내기용),
     result_report.json을 남긴다. 돌려주는 값은 run()과 같은 JSON."""
+    import threading
     import time
-    r = json.loads(run(image_path, page_dir, font_dirs, cache_dir, bridge, model_dir, opts))
+    _RUN.update(tid=threading.get_ident(), stop=False)
+    try:
+        r = json.loads(run(image_path, page_dir, font_dirs, cache_dir, bridge, model_dir, opts))
+    except Stopped:
+        r = dict(ok=False, error="Stopped")
+    finally:
+        _RUN["tid"] = None
     if not r.get("ok"):
         return json.dumps(r, ensure_ascii=False)
     try:
