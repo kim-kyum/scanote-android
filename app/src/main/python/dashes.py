@@ -40,7 +40,7 @@ def straight(gray, u):
     g = cv2.GaussianBlur(gray, (0, 0), 0.6 * u).astype(np.float32)
     free, out = np.ones(len(P), bool), []
     ax = np.minimum(_turn(P[:, 2], 0), _turn(P[:, 2], math.pi / 2))
-    for i in np.argsort(-P[:, 3]):
+    for i in np.argsort(-P[:, 3].copy()):       # 떨어져 있는 float32의 부호 바꾸기는 폰(arm64)에서만 죽는다
         if not free[i] or ax[i] < math.radians(2.5):
             continue
         idx, c, th = np.array([i]), P[i, :2], P[i, 2]

@@ -11947,7 +11947,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     try:
         import onebox
         import bands
-        n_ = bands.badges(texts, [shapes, unread, illus, hand], gray_late, u, W, H, LINE_READER.read, sys.modules[__name__])
+        n_ = bands.badges(texts, [shapes, unread, illus, hand], gray_late, u, W, H, LINE_READER.read, sys.modules[__name__]) if LINE_READER is not None else None
         if n_:
             log(f"    어두운 칸 속의 흰 글자: {', '.join(n_)[:80]}")
         n_ = bands.even(texts, gray_late)
