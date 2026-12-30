@@ -241,6 +241,8 @@ def sizes(texts, gray, seen=None, walls=()):
         go_on = any(q is not e and n_(q) >= 5 and 1.1 * s < box[id(q)][3] - a[3] < 2.3 * s and abs(a[0] - box[id(q)][0]) < 1.6 * s for q in L)
         if k >= 3 and same is None and not flow and not go_on and e["face"].weight >= 600 and body < s and abs(e.get("wsp") or 0) < 0.07 * s and (1 - body / s) * (a[2] - a[0]) / k > 0.14 * body:
             continue
+        if min(v, s) < body < max(v, s) and same is None and n_(e) >= 6:      # 폭으로 잡은 크기와 잰 키가 본문을 사이에 두고 엇갈린다
+            tol = max(tol, 0.12)
         if abs(s / body - 1) > 0.012 and abs(np.log(v / body)) < tol and abs(s / body - 1) < 0.35:
             plan.append((e, body))
     # 줄이 이어지는 말의 옆 토막('값은?' 옆의 '[4점]')도 함께
@@ -509,10 +511,19 @@ def points(texts, gray):
     for e, i, q in cut:
         left = q["x"]
         if i and e["text"][:i].strip():
-            if abs(size / e["size"] - 1) < 0.03:
+            # '의 값은? [3점]'이 통째로 배점의 크기로 잡혔다(띄어쓰기만 넓다): 앞의 글은 본문 크기로
+            slim = abs(size / e["size"] - 1) < 0.03 and body / e["size"] > 1.05 and float(e.get("wsp") or 0) > 0.18 * e["size"]
+            if abs(size / e["size"] - 1) < 0.03 and not slim:
                 continue
+            # 거꾸로 배점까지 한 폭으로 맞추다 조금 커진 것(띄어쓰기는 좁아졌다)
+            slim = slim or 1.03 < e["size"] / body < 1.12 and float(e.get("wsp") or 0) < -0.08 * e["size"]
             rest = e["text"][:i].rstrip()
             e["text"] = rest
+            if slim:
+                resize(e, body, gray)
+                e["fit"] = None
+                if edit._right(e) > left - 0.1 * body and " " in rest:
+                    e["wsp"] = float(e.get("wsp") or 0) - (edit._right(e) - left + 0.25 * body) / rest.count(" ")
             q["size"], q["x"] = size, left
             texts.append(q)
         elif abs(size / e["size"] - 1) < 0.004:

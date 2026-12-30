@@ -213,6 +213,16 @@ P, I = [[dict(type="group", items=[rect((806, 1138, 814, 1144))])]], []
 ok("흐린 쪽 번호는 스캔 그대로", sweep.faint([], [], I, P, g, 28, W, H) == 1 and not P[0] and I[0]["x"] < 803 and I[0]["x"] + I[0]["bgr"].shape[1] > 830)
 G = dict(type="group", items=[dict(type="group", items=[rect((1, 1, 2, 2)), dict(type="group", items=[rect((3, 3, 4, 4))])]), rect((5, 5, 6, 6))])
 ok("묶음은 한 겹", scan2svg.single_groups([[G, T("가", 9, 9)]]) == 1 and [q["x"] for q in G["items"]] == [1, 3, 5])
+B = [T("본문 글줄은 모두 같은 크기로 찍는다", 300, 200 + 60 * i) for i in range(5)] + [T("다른 문제의 값을 구하시오", 300, 520), T("[3점]", 700, 520)]
+B[-1]["size"] = 24.5
+q = dict(T("의 값은?", 300, 600)); r = dict(T("[3점]", 0, 600), size=24.5)
+r["x"] = edit._right(q) + 7
+g = draw(B + [q, r])
+e = dict(T("의 값은? [3점]", 300, 600), size=24.5)
+e["wsp"] = (edit._right(r) - edit._right(e)) / 2
+Z = B + [e]
+onebox.points(Z, g)
+ok("배점과 한 크기로 잡힌 물음", e["text"] == "의 값은?" and abs(e["size"] / 30 - 1) < 0.01 and Z[-1]["text"] == "[3점]" and Z[-1]["size"] < 25.5 and edit._right(e) < Z[-1]["x"])
 import linetone
 E = [dict(T("흐린 그림 설명 한 줄입니다", 300, 800), bgr=c(110)), dict(T("정말 옅게 찍은 글 한 줄", 300, 900), bgr=c(110))]
 R = [T("검은 본문 한 줄입니다", 300, 200 + 100 * i) for i in range(6)]
