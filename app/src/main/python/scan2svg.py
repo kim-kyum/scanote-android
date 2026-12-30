@@ -10254,7 +10254,8 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     pre_read = _PreRead(fits_all) if LINE_READER is not None else None
     try:
         blur_ = estimate_blur(lab, labels, palette)
-        stats["blur"] = round(float(blur_), 2)
+        if blur_ is not None:   # 두꺼운 색 면이 없는 쪽(글만 있는 책 쪽)은 잴 곳이 없어 None이 정상이다(1060은 여기서 멈췄다)
+            stats["blur"] = round(float(blur_), 2)
         match_fonts(fits, faces, stats, blur_)
     except BaseException:
         if pre_read is not None:
