@@ -12155,8 +12155,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = evenly.loose(texts, gray_late, S_)
         if n_:
             log(f"    붙여 읽은 낱말을 띄움: {', '.join(n_)[:160]}")
+        n_ = evenly.serifs(texts, gray_late, S_, faces or [])
+        if n_:
+            log(f"    명조로 잘못 잡힌 고딕 본문 {n_}줄을 고딕으로")
         n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_), \
             evenly.ends(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
+        k_ = evenly.sizes(texts, gray_late)
+        if k_:
+            log(f"    한 단에서 혼자 큰 {k_}줄을 본문 크기로")
         k_ = evenly.heavier(texts, faces or [], gray_late, S_), evenly.titles(texts, faces or [])
         if any(k_):
             log(f"    제목 {k_[1]}줄을 짝과 같은 굵기로, 굵은 글 {k_[0]}줄을 더 굵은 글꼴로")

@@ -538,7 +538,7 @@ def logos(texts, maths, images, pools, flat, u, W, H, S):
         if s < 2.6 * mid or s < 60 * u or len(e["text"].replace(" ", "")) < 2:
             continue
         b, m = edit.bbox(e, W, H), int(0.6 * s)
-        x0, y0, x1, y1 = max(0, int(b[0]) - m), max(0, int(b[1]) - m), min(W, int(b[2]) + m), min(H, int(b[3]) + m)
+        x0, y0, x1, y1 = max(0, int(b[0]) - m), max(0, int(b[1]) - m), min(W, int(b[2]) + m), min(H, int(b[3]) + 2 * m)
         q = dict(e, x=e["x"] - x0, y=e["y"] - y0, bgr=np.zeros(3, np.uint8), fit=None)
         q.pop("id", None)
         p = S.render([q], x1 - x0, y1 - y0)[..., 0] < 128
@@ -582,6 +582,16 @@ def logos(texts, maths, images, pools, flat, u, W, H, S):
         k = keep[cc]
         if not k.any():
             continue
+        # 글로 읽은 자리 밖의 받침('송려소시'의 ㄴ·ㄱ): 로고 바로 아래에 있는 같은 색의 굵은 획
+        ys, xs = np.nonzero(k)
+        tone, low = np.median(flat[y0:y1, x0:x1][k], 0), ys.max() + 0.75 * (ys.max() - ys.min())
+        for i in range(1, n):
+            x, y, w, h = (int(v) for v in st[i][:4])
+            if not keep[i] and max(w, h) > 0.2 * s and 0.1 * s < h < 1.3 * s and w < 1.3 * s and x > 0 and y > 0 and x + w < x1 - x0 and y + h < y1 - y0 and \
+                    xs.min() - 0.1 * s <= x and x + w <= xs.max() + 0.1 * s and ys.min() <= y + h / 2 <= low and \
+                    not any(o[0] - 2 <= x0 + x + w / 2 <= o[2] + 2 and o[1] <= y0 + y + h / 2 <= o[3] for o in other):
+                keep[i] = np.abs(np.median(flat[y0:y1, x0:x1][cc == i], 0) - tone).max() < 34
+        k = keep[cc]
         ys, xs = np.nonzero(k)
         c = (x0 + int(xs.min()) - 3, y0 + int(ys.min()) - 3, x0 + int(xs.max()) + 4, y0 + int(ys.max()) + 4)
         inside = lambda t: t[0] >= c[0] - 3 and t[1] >= c[1] - 3 and t[2] <= c[2] + 3 and t[3] <= c[3] + 3

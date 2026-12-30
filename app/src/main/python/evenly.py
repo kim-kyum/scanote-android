@@ -524,6 +524,77 @@ def _worn(e, face):
     return q
 
 
+def sizes(texts, gray):
+    """한 단의 본문에서 몇 줄만 글자가 큰 것('강의동 등 다양한 건물을 둘러보며예일대학교의'): 띄어쓰기를 빠뜨려 글자로 너비를 채운 줄이다.
+    같은 자리에서 시작하고 글꼴이 같은 줄이 여덟 넘게 있고 열에 여섯이 한 크기면 나머지도 그 크기로. 남는 폭은 띄어쓰기가 받는다. 고친 수"""
+    L = [e for e in texts if _flat(e) and _n(e) >= 8 and np.max(e["bgr"]) < 190 and HAN.search(e["text"]) and " " in e["text"].strip()]
+    n, seen = 0, set()
+    for a in sorted(L, key=lambda e: (e["x"], e["y"])):
+        if id(a) in seen:
+            continue
+        same = [e for e in L if e["face"].label == a["face"].label and abs(np.log(e["size"] / a["size"])) < 0.2 and np.abs(np.asarray(e["bgr"], int) - np.asarray(a["bgr"], int)).max() < 30]
+        z = [e for e in same if id(e) not in seen and -0.3 * a["size"] <= e["x"] - a["x"] < 0.9 * a["size"]]
+        seen |= {id(e) for e in z}
+        if len(z) < 8:
+            continue
+        m = float(np.median([e["size"] for e in z]))
+        if np.mean([abs(e["size"] / m - 1) < 0.025 for e in z]) < 0.6:
+            m = float(np.median([e["size"] for e in same]))       # 이 단은 뒤섞였다 → 쪽의 본문 크기로(이 단에도 그 크기의 줄이 넷에 하나는 있을 때)
+            if np.mean([abs(e["size"] / m - 1) < 0.025 for e in same]) < 0.5 or np.mean([abs(e["size"] / m - 1) < 0.025 for e in z]) < 0.25:
+                continue
+        for e in z:
+            if 0.04 < e["size"] / m - 1 < 0.17:
+                onebox.resize(e, m, gray)
+                n += 1
+    return n
+
+
+def serifs(texts, gray, S, all_=()):
+    """한 단이 통째로 명조로 잡힌 고딕 본문(신문 2면): 크기가 같은 글의 다수가 고딕이면, 명조로 잡힌 줄들을 그 고딕으로도 맞춰 본다.
+    잘못 잡힌 단은 고딕이 0.045 더 맞고, 정말 명조인 글은 명조가 0.08 넘게 더 맞는다. 고친 수"""
+    import facefix
+    L = [e for e in texts if _flat(e) and _n(e) >= 2 and np.max(e["bgr"]) < 190 and HAN.search(e["text"])]
+    if len(L) < 40:
+        return 0
+    n, seen = 0, set()
+    plain = {w: next((f for f in all_ if f.family == "Noto Sans KR" and f.weight == w and not f.italic), None) for w in (400, 700)}
+    for e in sorted(L, key=lambda e: -_n(e)):
+        if id(e) in seen or not S.is_serif(e["face"]):
+            continue
+        heavy = e["face"].weight >= 600
+        z = [q for q in L if abs(q["size"] / e["size"] - 1) < 0.14 and (q["face"].weight >= 600) == heavy]
+        sf, go = [q for q in z if S.is_serif(q["face"])], [q for q in z if not S.is_serif(q["face"])]
+        seen |= {id(q) for q in sf}
+        long = sorted((q for q in sf if _n(q) >= 6), key=lambda q: -_n(q))[:16]
+        if len(long) < 4 or len(go) < max(12, 1.2 * len(sf)):
+            continue
+        c = {}
+        for q in go:
+            c.setdefault(q["face"].label, []).append(q)
+        g_ = max(c.values(), key=len)
+        to, size, D = g_[0]["face"], float(np.median([q["size"] for q in g_])), []
+        for q in long:
+            f = facefix._fit(q, gray, S)
+            if f is None:
+                continue
+            # 쪽의 고딕이 꼭 맞는 글꼴이 아닐 수도 있다 → 가장 수수한 고딕으로도 그려 보고 나은 쪽으로 견준다
+            a, b = f.fine(q["face"]), [r for r in (f.fine(c_) for c_ in {to.label: to, "": plain[700 if heavy else 400] or to}.values()) if r]
+            if a and b:
+                D.append(max(r["score"] for r in b) - a["score"])
+        if DBG is not None:
+            DBG.append(("명조→고딕", e["text"][:8], len(sf), len(go), to.label, D and round(float(np.median(D)), 3)))
+        if len(D) < 4 or np.median(D) < 0.02 or np.mean(np.array(D) > 0) < 0.7:
+            continue
+        for q in sf:
+            if not all(to.supports(k) for k in q["text"] if not k.isspace()):
+                continue
+            w = _worn(q, to)
+            q.update(face=to, fit=None)
+            onebox.resize(q, size if abs(w["size"] / size - 1) < 0.1 else w["size"], gray)
+            n += 1
+    return n
+
+
 def faces(texts, flat, S):
     """줄이 아주 많은 쪽(신문)에서 본문의 글꼴·굵기를 고르게. 보통 굵기로 그렸을 때 드는 잉크와 스캔의 잉크를 둘레의 글과 견주면
     보통 글은 0.85~1.2배, 굵은 글은 1.3배가 넘는다. 그 갈래 안에서 열 줄 넘게, 열에 일곱이 같은 글꼴이면 나머지도 그 글꼴이다. 고친 수"""
@@ -619,6 +690,20 @@ def faces(texts, flat, S):
             onebox.resize(e, size if abs(w["size"] / size - 1) < 0.07 else w["size"], gray)
             was[id(e)] = True
             n += 1
+    # 쪽 곳곳에 흩어진 같은 꼴의 소제목('첫째 날'…'여섯째 날'): 다 함께 잉크가 많고 둘 넘게 굵으면 모두 굵다
+    row = {}
+    for e in tag:
+        row.setdefault((e["text"].strip()[-2:], round(np.log(e["size"]) / 0.15)), []).append(e)
+    for z in row.values():
+        up = [e for e in z if e["face"].weight >= 600]
+        if len(z) < 4 or not 2 <= len(up) < len(z) or np.median([ink[id(e)] for e in z]) < 1.33:
+            continue
+        for e in z:
+            if e["face"].weight < 600 and ink[id(e)] > 1.1:
+                r, k = edit._right(e), e["text"].count(" ")
+                e.update(face=up[0]["face"], fit=None, wsp=0.0)
+                e["x"] += (r - edit._right(e)) / 2                # 가운데에 놓인 소제목은 가운데 그대로
+                n += 1
     return n
 
 

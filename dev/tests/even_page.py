@@ -311,5 +311,22 @@ for f_ in (0.9, 1.0):
     n = evenly.narrow(G, [], [], cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY), W, H)
     ok(f"눌린 단 {f_}", n == (7 if f_ < 1 else 0) and all(abs(edit._right(a) - edit._right(b)) < 9 for a, b in zip(G, L)))
 ok("글자 크기 0", SANS.pil(0.004) is not None and SANS.pil(float("nan")) is not None)
+# 한 단이 통째로 명조로 잡힌 고딕 본문, 정말 명조인 단, 한 단에서 혼자 큰 줄
+words = ["학생들은 오늘 도서관을 둘러보며 책을 읽었다", "강의동 등 다양한 건물을 지나 광장에 닿았다", "오후에는 미술관에서 그림을 보고 쉬었다", "저녁에는 강가를 걸으며 이야기를 나누었다"]
+FS = list(F.values())
+gothic, myeong = SANS, F[("Noto Serif KR", 400)]
+for real, name in ((gothic, "고딕을 명조로 잡은 단"), (myeong, "정말 명조인 단")):
+    L = [T(words[i % 4], 100 + 760 * (i // 24), 300 + 44 * (i % 24), 26, gothic if i >= 14 else real) for i in range(48)]
+    G = [dict(e, face=myeong if i < 14 else gothic) for i, e in enumerate(L)]
+    n = evenly.serifs(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY), S, FS)
+    ok(name, n == (14 if real is gothic else 0))
+L = [T(words[i % 4], 100, 300 + 44 * i, 26, gothic) for i in range(14)]
+G = [dict(e) for e in L]
+for e in (G[3], G[7]):
+    r = edit._right(e)
+    e["size"], e["wsp"] = 28.5, 0.0
+    e["wsp"] = (r - edit._right(e)) / e["text"].count(" ")
+n = evenly.sizes(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY))
+ok("혼자 큰 줄", n == 2 and all(abs(a["size"] - 26) < 0.4 and abs(edit._right(a) - edit._right(b)) < 5 for a, b in zip(G, L)))
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))
