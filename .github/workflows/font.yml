@@ -1,0 +1,23 @@
+name: font-model
+# 글꼴 고르기 모델을 만든 줄로 처음부터 배운다(ci/font). font-train 가지에 올릴 때만 돈다. 결과는 ci-font 가지에.
+# 처음 한 회는 한 대로 배운다(서로 다르게 시작한 모델은 평균 낼 수 없다). 그다음부터 여덟 대가 나눠 배우고 평균 낸다
+on:
+  push:
+    branches: [font-train]
+permissions:
+  contents: write
+concurrency:
+  group: font
+  cancel-in-progress: true
+jobs:
+  r1:
+    uses: ./.github/workflows/font_round.yml
+    with: { n: 1, span: "0 0.3", who: "[1]", minutes: 70 }
+  r2:
+    needs: r1
+    uses: ./.github/workflows/font_round.yml
+    with: { n: 2, span: "0.3 0.65", who: "[1,2,3,4,5,6,7,8]", minutes: 80 }
+  r3:
+    needs: r2
+    uses: ./.github/workflows/font_round.yml
+    with: { n: 3, span: "0.65 1", who: "[1,2,3,4,5,6,7,8]", minutes: 80 }

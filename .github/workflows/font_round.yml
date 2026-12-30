@@ -1,0 +1,113 @@
+name: font-round
+on:
+  workflow_call:
+    inputs:
+      n: { type: number, required: true }
+      span: { type: string, required: true }
+      who: { type: string, required: true }
+      minutes: { type: number, required: true }
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        w: ${{ fromJSON(inputs.who) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<3" pillow opencv-python-headless fonttools onnx onnxruntime
+      - id: fc
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
+      - name: Fonts
+        run: |
+          mkdir -p ci-out
+          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > /dev/null 2>&1 || true
+          ls app/src/main/assets/fonts/*.[ot]tf | wc -l
+      - if: steps.fc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.n > 1 }}
+        with:
+          pattern: fontavg-*
+          path: prev
+      - name: Learn
+        run: |
+          cd ci/font
+          set -o pipefail
+          I=$(ls ../../prev/fontavg-$(( ${{ inputs.n }} - 1 ))/last.npz ../../prev/last.npz 2>/dev/null | head -1) || true
+          A="--fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python"
+          if [ ${{ inputs.n }} = 1 ]; then      # 전 과정을 짧게 한 번
+            python train_font.py $A --out /tmp/s --minutes 1 --n 8 2>&1 | tee ../../ci-out/train.txt
+            python train_font.py $A --out /tmp/a --n 8 --avg /tmp/s/last.npz /tmp/s/last.npz 2>&1 | tee ../../ci-out/train.txt
+          fi
+          python train_font.py $A --out ../../ci-out --seed ${{ inputs.n }}${{ matrix.w }} --span ${{ inputs.span }} --minutes ${{ inputs.minutes }} ${I:+--init $I} 2>&1 | tee ../../ci-out/train.txt
+      - name: Show error
+        if: failure()
+        run: |
+          echo "::error::$(tail -c 1500 ci-out/train.txt 2>/dev/null | tr '\n' '~')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: font${{ inputs.n }}-${{ matrix.w }}
+          path: |
+            ci-out/last.npz
+            ci-out/train.txt
+          retention-days: 3
+  average:
+    needs: learn
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<3" pillow opencv-python-headless fonttools onnx onnxruntime
+      - uses: actions/cache/restore@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
+      - name: Fonts
+        run: |
+          mkdir -p ci-out
+          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > /dev/null 2>&1 || true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: font${{ inputs.n }}-*
+          path: got
+      - name: Average and score
+        run: |
+          cd ci/font
+          set -o pipefail
+          python train_font.py --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out ../../ci-out --n 500 --avg $(ls ../../got/*/last.npz ../../got/last.npz 2>/dev/null) 2>&1 | tee ../../ci-out/train.txt
+          for f in $(ls ../../got/*/train.txt ../../got/train.txt 2>/dev/null); do echo "== $f"; grep '분 \|배운 뒤\|줄 ' $f | tail -4; done >> ../../ci-out/train.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fontavg-${{ inputs.n }}
+          path: ci-out/last.npz
+          retention-days: 3
+      - name: Push results
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp ci/font/classes.txt ci-out/
+          bash ci/push_results.sh ci-font ci-out
