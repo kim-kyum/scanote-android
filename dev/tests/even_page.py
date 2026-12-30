@@ -285,5 +285,21 @@ M3 = [dict(type="math", latex=r"\mathrm { H A L O } _ { \mathrm { L } }", tx=edi
 evenly.shouts(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY))
 evenly.closers(G, M3)
 ok("느낌표·낫표", [e["text"] for e in G] == ["다른 곳을 찾아보세요!", "여기는 그냥 끝나요", "이어서 물어볼까요", "상을 받은 「자동 웹앱 HALO」"] and not M3)
+# 붙여 읽은 낱말, 가로로 눌린 단, 0에 가까운 글자 크기
+L = [T("미국 동부의 여러 도시를 둘러보는 여행", 100, 200, 34, SERIF), T("워싱턴 D.C. 등 미국 북쪽의 도시", 100, 300, 34, SERIF)]
+G = [dict(e) for e in L]
+for e, t in zip(G, ("미국 동부의여러도시를둘러보는 여행", "워싱턴 D.C. 등 미국북쪽의도시")):
+    r = edit._right(e)
+    e["text"] = t
+    e["wsp"] = (r - edit._right(e)) / t.count(" ")
+evenly.loose(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY), S)
+ok("붙은 낱말", [e["text"] for e in G] == [e["text"] for e in L])
+body = ["추모하는 시간을 가졌다. 이후 학생들은", "둘러보는 유람선 투어에 참여하였다 모두", "따라 내려가며 강변의 도시 풍경을 보며", "배는 자유의 여신상이 위치한 섬 가까이를", "막 일정은 미술관 방문이었다 그리고 또", "다른 시대와 문화의 배경을 지닌 작품들", "하며 학생들은 예술의 폭넓은 세계를 본"]
+for f_ in (0.9, 1.0):
+    L = [T(t, 1100, 300 + 40 * i, 25 * f_) for i, t in enumerate(body)]
+    G = [dict(e, size=25.0) for e in L]
+    n = evenly.narrow(G, [], [], cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY), W, H)
+    ok(f"눌린 단 {f_}", n == (7 if f_ < 1 else 0) and all(abs(edit._right(a) - edit._right(b)) < 9 for a, b in zip(G, L)))
+ok("글자 크기 0", SANS.pil(0.004) is not None and SANS.pil(float("nan")) is not None)
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))

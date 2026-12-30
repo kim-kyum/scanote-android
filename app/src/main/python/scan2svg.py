@@ -2595,7 +2595,7 @@ class Face:
         return r
 
     def pil(self, size=REF):
-        key = round(float(size), 2)
+        key = round(min(20000.0, max(1.0, float(size))), 2) if size == size else 1.0      # 0에 가까운 크기는 FreeType이 'invalid ppem value'로 멈춘다(신문 1면이 통째로 실패)
         f = self._cache.get(key)
         if f is None:
             lay = getattr(ImageFont, "Layout", None)  # Pillow 9.1 이전에는 상수 이름이 달랐다
@@ -10994,7 +10994,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         r = f.result
         n_ch = len(f.text.replace(" ", ""))
         cell = bool(cells_pre) and in_cell(f)
-        ok = enough(f)
+        ok = enough(f) and r["size"] >= 4                  # 4px보다 작은 글은 잘못 맞춘 것이다
         fallback = False
         # 1035(사용자: "글을 인식했는데도 변환 안 한다, 바로 변환해"): OCR 확신 60 → 45, 아래 겹침 기준 0.55 → 0.5로 낮춰
         # 읽은 줄은 되도록 글자로 바꾼다(문맥 검사가 더 많은 오독을 잡게 됐다). 표 칸 안은 한 글자도
@@ -11039,7 +11039,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                     if rr is not None and (best is None or adj(rr) > adj(best)):
                         best, best_text = rr, vt
             f.set_words((best_text if best is not None else text0).split(" "))
-            if best is not None and best["score"] >= 0.5 and not (
+            if best is not None and best["score"] >= 0.5 and best["size"] >= 4 and not (
                     best["score"] < 0.62 and among_unread(f)) and not (best["score"] < 0.7 and hand_share(flat, (f.x0, f.y0, f.x0 + f.W, f.y0 + f.H), f.mask) >= 0.6):
                 r, f.result, ok, fallback = best, best, True, True
         f._rep = len(text_report)
@@ -12147,6 +12147,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = evenly.initials(texts, gray_late, S_)
         if n_:
             log(f"    AI로 바로잡음: {', '.join(n_)[:160]}")
+        n_ = evenly.loose(texts, gray_late, S_)
+        if n_:
+            log(f"    붙여 읽은 낱말을 띄움: {', '.join(n_)[:160]}")
         n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_), \
             evenly.ends(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
         k_ = evenly.titles(texts, faces or []), evenly.heavier(texts, faces or [], gray_late, S_)
@@ -12158,6 +12161,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         k_ = evenly.ands(texts, gray_late, S_)
         if k_:
             log(f"    &로 바로잡음: {', '.join(k_)[:160]}")
+        k_ = evenly.narrow(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
+        if k_:
+            log(f"    폭이 눌린 단 {k_}줄의 너비를 맞춤")
         if any(n_):
             log(f"    쪽 전체를 고르게: 글자색 {n_[0]}줄, 세로 막대 {n_[1]}줄, 글자의 획을 줄로 본 것 {n_[2]}개, 글꼴·굵기 {n_[3]}줄, 두 끝 {n_[4]}줄")
     except Exception as e:

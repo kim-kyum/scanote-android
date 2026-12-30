@@ -71,7 +71,7 @@ def hues(texts, flat):
     C = [(c, v) for c, v in C if np.hypot(*v) > 7]
     if not C:
         # 앱에서는 신문의 붉은 제목 40줄이 모두 검정으로 잡혀 기준이 없었다. 붉은 잉크는 10~20, 검은 잉크는 카메라가 푸르게 찍어도 7 아래
-        far = [T[id(e)] for e in black if T[id(e)] is not None and _n(e) >= 4 and np.hypot(*(T[id(e)][1:] - zero)) > 9]
+        far = [T[id(e)] for e in black if T[id(e)] is not None and _n(e) >= 3 and np.hypot(*(T[id(e)][1:] - zero)) > 9]
         if len(far) >= 4:
             m = np.median(far, 0)
             near = [t for t in far if float((t[1:] - zero) @ (m[1:] - zero)) > 0.9 * np.hypot(*(t[1:] - zero)) * np.hypot(*(m[1:] - zero))]
@@ -646,6 +646,131 @@ def _ends(e, B, gray, W, H):
     if l <= p0 and p0 or r >= p1 - 1 and p1 < W:       # 잉크가 자른 자리까지 이어져 끝을 모른다
         return None
     return (l - x0) / s, (r + 1 - x1) / s
+
+
+def _deal(soft, ch, adv, s):
+    """줄의 잉크를 넓은 빈틈에서 나눈 도막들에 글자를 차례로 나눠 담는다. 빈틈이 두 갈래로 또렷이 갈리고 도막의 폭이 글자 수와 맞을 때만
+    → 뒤를 띄울 글자 번호들"""
+    on = np.nonzero(soft.max(0) >= 0.3)[0]
+    if len(on) < 5:
+        return None
+    at = np.nonzero(np.diff(on) > 1)[0]
+    g = (np.diff(on)[at] - 1).astype(float)
+    v = np.sort(g)[::-1]
+    v = v[v > 0.12 * s]
+    if len(v) < 2:
+        return None
+    k = int(np.argmax(v[:-1] / v[1:])) + 1 if len(v) > 2 else len(v)
+    if len(v) > 2 and v[k - 1] / v[k] < 1.45:
+        k = len(v)                                          # 좁은 틈은 이미 0.12글자 아래로 걸러졌다
+    if v[k - 1] < 0.25 * s:
+        return None
+    cut = at[g >= v[k - 1]]
+    a, b = np.r_[on[0], on[cut + 1]], np.r_[on[cut], on[-1]] + 1
+    w, n = (b - a).astype(float), len(ch)
+    K = len(w)
+    if K >= n:
+        return None
+    P = np.r_[0.0, np.cumsum(adv)]
+    e = w.sum() / (P[-1] - 0.09 * K)
+    D = np.maximum(P[None, :] - P[:, None] - 0.09, 0.05)
+    D[np.tril_indices(n + 1)] = 1e6
+    for _ in range(3):
+        c, back = np.full(n + 1, 1e9), []
+        c[0] = 0
+        for q in range(K):
+            z = c[:, None] + (D - w[q] / e) ** 2
+            back.append(z.argmin(0))
+            c = z.min(0)
+        j, J = n, [n]
+        for q in range(K - 1, -1, -1):
+            j = int(back[q][j])
+            J.append(j)
+        J = J[::-1]
+        nat = np.array([D[J[q], J[q + 1]] for q in range(K)])
+        if nat.max() > 1e5:
+            return None
+        e = float((w * nat).sum() / (nat * nat).sum())
+    if np.abs(nat - w / e).max() > 0.42:
+        return None
+    return {j if j < n - 1 and ch[j] in ".,)]!?" else j - 1 for j in J[1:-1]}       # 부호 앞은 띄우지 않는다
+
+
+def loose(texts, gray, S):
+    """낱말 사이가 터무니없이 벌어진 줄('등   미국동부의여러도시를')은 붙여 읽은 것이다: 스캔의 빈틈에 글자를 나눠 맞춰 띄어쓰기를 다시 정한다. 고친 글"""
+    H, W = gray.shape[:2]
+    out = []
+    for e in texts:
+        s, w = e["size"], float(e.get("wsp") or 0)
+        if not _flat(e) or _n(e) < 8 or w < 0.16 * s or " " not in e["text"].strip() or not re.search("[가-힣]{5}", e["text"]) or np.max(e["bgr"]) > 190:
+            continue
+        r = edit._right(e)
+        x0, x1, y0, y1 = max(0, int(e["x"] - 0.25 * s)), min(W, int(r + 0.25 * s)), max(0, int(e["y"] - 0.85 * s)), min(H, int(e["y"] + 0.12 * s))
+        c = gray[y0:y1, x0:x1].astype(np.float32)
+        if min(c.shape) < 8:
+            continue
+        lo, hi = float(np.percentile(c, 3)), float(np.percentile(c, 90))
+        if hi - lo < 60:
+            continue
+        f, words = e["face"].pil(100.0), e["text"].split()
+        adv = [S.t_len(f, q, e.get("lang")) for q in "".join(words)]
+        ch = "".join(words)
+        sp = _deal(np.clip((hi - c) / (hi - lo), 0, 1), ch, np.array(adv) / 100.0, s)
+        if sp is None:
+            continue
+        old = set(np.cumsum([len(q) for q in words])[:-1] - 1)
+        t = "".join(q + (" " if i in sp else "") for i, q in enumerate(ch)).strip()
+        if old - sp or any(re.fullmatch("[가-힣]", q) and q not in "등한그이수것더및또두세네내제첫각몇때곳뒤약총전후중앞옆안밖위날말일못안꼭잘큰" and q not in words for q in t.split()):
+            continue                                        # 있던 띄어쓰기가 사라지거나('저 희는') 한 글자가 떨어져 나오면('내려다보 니') 글자를 잘못 나눈 것이다
+        if t.count(" ") <= e["text"].strip().count(" "):
+            continue
+        q = dict(e, text=t, wsp=0.0, fit=None)
+        k = (r - edit._right(q)) / t.count(" ")
+        if not -0.15 * s < k < 0.75 * w:
+            continue
+        e.update(text=t, wsp=k, fit=None)
+        out.append(t[:24])
+    return out
+
+
+def narrow(texts, maths, pools, gray, W, H):
+    """종이가 말려 가로로 눌린 단(신문 오른쪽 끝): 줄마다 스캔보다 넓게 놓여 쪽 밖으로 나갔다. 같은 자리에서 시작하는 줄이 여섯 넘게 다 그러면
+    그 단의 글자를 한 크기로 줄이고 남는 폭은 띄어쓰기가 받는다. 고친 줄의 수"""
+    B = [(e, edit.bbox(e, W, H)) for e in list(texts) + list(maths)]
+    for e in (e for p in pools for e in p if "table" not in e):
+        b = edit.bbox(e, W, H)
+        if b[2] - b[0] < 0.04 * W or e.get("type") == "image":
+            B.append((e, b))
+    L = sorted((e for e in texts if _flat(e) and _n(e) >= 8 and HAN.search(e["text"]) and np.max(e["bgr"]) < 190), key=lambda e: e["x"])
+    used, n = set(), 0
+    for a in L:
+        if id(a) in used:
+            continue
+        g = [e for e in L if id(e) not in used and 0 <= e["x"] - a["x"] < 0.9 * a["size"] and abs(np.log(e["size"] / a["size"])) < 0.16]
+        used |= {id(e) for e in g}
+        if len(g) < 6:
+            continue
+        D = {id(e): _ends(e, B, gray, W, H) for e in g}
+        D = {i: d for i, d in D.items() if d is not None and abs(d[0]) < 0.9 and -3.5 < d[1] < 1.5}
+        if len(D) < 6 or np.median([d[1] - d[0] for d in D.values()]) > -0.7 or np.mean([d[1] - d[0] < -0.35 for d in D.values()]) < 0.7:
+            continue
+        K = []
+        for e in g:
+            if id(e) in D:
+                q = dict(e, wsp=0.0, fit=None)
+                K.append((edit._right(e) + (D[id(e)][1] - D[id(e)][0]) * e["size"] - e["x"]) / max(1.0, edit._right(q) - e["x"]) * e["size"])
+        size = float(np.clip(np.median(K) * 1.01, 0.84 * np.median([e["size"] for e in g]), np.median([e["size"] for e in g])))
+        for e in g:
+            s, r, d = e["size"], edit._right(e), D.get(id(e))
+            q = dict(e, size=size, wsp=0.0, fit=None)
+            sp = e["text"].count(" ")
+            if d:
+                q["x"] = e["x"] + d[0] * s
+                if sp:
+                    q["wsp"] = float(np.clip((r + d[1] * s - edit._right(q)) / sp, -0.14 * size, 0.3 * size))
+            e.update(size=size, x=q["x"], wsp=q["wsp"], fit=None)
+            n += 1
+    return n
 
 
 def ends(texts, maths, pools, gray, W, H):
