@@ -1,0 +1,108 @@
+name: rec-round
+# rec.yml이 부르는 한 회: 여섯 대가 서로 다른 줄로 배우고 값을 평균 낸다
+on:
+  workflow_call:
+    inputs:
+      n: { type: number, required: true }
+      span: { type: string, required: true }
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        w: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<3" pillow opencv-python-headless fonttools onnx onnxruntime pyyaml
+      - uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
+      - name: Fonts and model
+        run: |
+          mkdir -p ci-out base
+          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > ci-out/fonts.txt 2>&1 || true
+          ls app/src/main/assets/fonts | wc -l
+          KO=https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/main
+          curl -fsSL --retry 3 -o base/ko_rec.onnx $KO/inference.onnx
+          curl -fsSL --retry 3 -o base/ko_rec.yml $KO/inference.yml
+          python ci/ko_dict.py base/ko_rec.yml base/ko_rec_dict.txt
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.n > 1 }}
+        with:
+          pattern: avg-*
+          path: prev
+      - name: Learn
+        run: |
+          cd ci/rec
+          set -o pipefail
+          P=$(ls ../../prev/avg-$(( ${{ inputs.n }} - 1 ))/last.npz ../../prev/last.npz 2>/dev/null | head -1) || true
+          [ ${{ inputs.n }} -gt 1 ] || { P=../../base/last.npz; curl -fsSL --retry 3 -o $P "https://raw.githubusercontent.com/${{ github.repository }}/$(cat init.txt)/last.npz"; }
+          if [ ${{ inputs.n }} = 1 ]; then      # 배우기 전에 1분으로 전 과정을 한 번
+            python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out /tmp/s --init $P --minutes 1 --n 5 2>&1 | grep -v onnxruntime: | tail -3
+            python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out /tmp/a --n 5 --avg /tmp/s/last.npz /tmp/s/last.npz 2>&1 | grep -v onnxruntime: | tail -3
+          fi
+          python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out ../../ci-out --init $P --seed ${{ inputs.n }}${{ matrix.w }} --span ${{ inputs.span }} --n 60 $(cat args.txt) 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: w${{ inputs.n }}-${{ matrix.w }}
+          path: |
+            ci-out/last.npz
+            ci-out/train.txt
+          retention-days: 3
+  average:
+    needs: learn
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<3" pillow opencv-python-headless fonttools onnx onnxruntime pyyaml
+      - uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
+      - name: Fonts and model
+        run: |
+          mkdir -p ci-out base
+          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > ci-out/fonts.txt 2>&1 || true
+          ls app/src/main/assets/fonts | wc -l
+          KO=https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/main
+          curl -fsSL --retry 3 -o base/ko_rec.onnx $KO/inference.onnx
+          curl -fsSL --retry 3 -o base/ko_rec.yml $KO/inference.yml
+          python ci/ko_dict.py base/ko_rec.yml base/ko_rec_dict.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: w${{ inputs.n }}-*
+          path: got
+      - name: Average and score
+        run: |
+          cd ci/rec
+          set -o pipefail
+          python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out ../../ci-out --n 250 --avg ../../got/*/last.npz 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt
+          for f in ../../got/*/train.txt; do echo "== $f"; grep '분 \|배운 뒤\|줄 ' $f | tail -4; done >> ../../ci-out/train.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: avg-${{ inputs.n }}
+          path: ci-out/last.npz
+          retention-days: 3
+      - name: Push results
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/push_results.sh ci-rec ci-out

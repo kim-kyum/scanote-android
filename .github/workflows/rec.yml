@@ -1,5 +1,5 @@
 name: rec-model
-# 한국어 줄 읽기 모델을 합성 줄로 이어 배운다(ci/rec). rec-train 가지에 올릴 때만 돈다. 결과(ko_rec.onnx, 글자표, 점수)는 ci-rec 가지로
+# 한국어 줄 읽기 모델을 합성 줄로 이어 배운다(ci/rec). rec-train 가지에 올릴 때만 돈다. 세 회를 돌며 회마다 여섯 대의 평균을 ci-rec 가지에 올린다
 on:
   push:
     branches: [rec-train]
@@ -9,44 +9,16 @@ concurrency:
   group: rec
   cancel-in-progress: true
 jobs:
-  train:
-    runs-on: ubuntu-latest
-    timeout-minutes: 355
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install
-        run: |
-          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -q "numpy<3" pillow opencv-python-headless fonttools onnx onnxruntime pyyaml
-      - uses: actions/cache@v4
-        with:
-          path: app/src/main/assets/fonts
-          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
-      - name: Fonts and model
-        run: |
-          mkdir -p ci-out base
-          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > ci-out/fonts.txt 2>&1 || true
-          ls app/src/main/assets/fonts | wc -l
-          KO=https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/main
-          curl -fsSL --retry 3 -o base/ko_rec.onnx $KO/inference.onnx
-          curl -fsSL --retry 3 -o base/ko_rec.yml $KO/inference.yml
-          python ci/ko_dict.py base/ko_rec.yml base/ko_rec_dict.txt
-      - name: Smoke (1 minute, whole path)
-        timeout-minutes: 15
-        run: |
-          cd ci/rec
-          python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out /tmp/smoke --minutes 1 --n 20
-      - name: Train
-        timeout-minutes: 335
-        run: |
-          cd ci/rec
-          set -o pipefail
-          python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out ../../ci-out $(cat args.txt) 2>&1 | tee ../../ci-out/train.txt
-      - name: Push results
-        if: ${{ !cancelled() }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash ci/push_results.sh ci-rec ci-out
+  r1:
+    uses: ./.github/workflows/rec_round.yml
+    with: { n: 1, span: "0 0.33" }
+  r2:
+    needs: r1
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/rec_round.yml
+    with: { n: 2, span: "0.33 0.67" }
+  r3:
+    needs: r2
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/rec_round.yml
+    with: { n: 3, span: "0.67 1" }

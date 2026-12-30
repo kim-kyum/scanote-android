@@ -160,6 +160,8 @@ def main():
     for a in ("model", "dict", "fonts", "lex", "out", "init"): ap.add_argument("--" + a, default="")
     ap.add_argument("--minutes", type=float, default=5); ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--n", type=int, default=250); ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--span", type=float, nargs=2, default=(0, 1))      # 여러 회로 나눠 배울 때 전체 진도에서 이번 회의 처음과 끝
+    ap.add_argument("--avg", nargs="*", default=[])       # 배우지 않고, 여러 대가 배운 값(npz)을 평균 내 채점만
     o = ap.parse_args()
     os.makedirs(o.out, exist_ok=True); cv2.setNumThreads(1); torch.manual_seed(o.seed)
     d = open(o.dict, encoding="utf-8").read().split("\n")
@@ -188,9 +190,17 @@ def main():
         z = np.load(o.init)
         for n_, p in zip(net.names, net.p): p.data.copy_(torch.from_numpy(z[n_]))
         print("이어서 배움", o.init, flush=True)
+    if o.avg:
+        Z = [np.load(p) for p in o.avg]
+        v = {n_: np.mean([z[n_] for z in Z], 0).astype(np.float32) for n_ in net.names}
+        for i, z in enumerate(Z[:1]):
+            save(m, net, o.out + "/ko_rec.onnx", {n_: z[n_].astype(np.float32) for n_ in net.names}); ev(o.out + "/ko_rec.onnx", table, sets, f"한 대만 {len(Z)}대 중")
+        save(m, net, o.out + "/ko_rec.onnx", v); np.savez(o.out + "/last.npz", **v); ev(o.out + "/ko_rec.onnx", table, sets, "평균")
+        return
     P0 = [p.detach().clone() for p in net.p]
     ema = [p.detach().clone() for p in net.p]
-    opt = torch.optim.AdamW([p for p in net.p if p.requires_grad], o.lr, weight_decay=0)
+    opt = torch.optim.AdamW([{"params": [p for n_, p in zip(net.names, net.p) if p.requires_grad and n_ not in FC], "k": 1},
+                             {"params": [p for n_, p in zip(net.names, net.p) if n_ in FC], "k": 3}], o.lr, weight_decay=0)     # 새 기호 칸이 든 마지막 층은 빨리
     dl = DataLoader(DS(o, idx, o.seed), None, num_workers=2, prefetch_factor=4, timeout=300, worker_init_fn=lambda _: cv2.setNumThreads(1))
     torch.set_num_threads(max(1, (os.cpu_count() or 2) - 1)); torch.set_flush_denormal(True)
     t0 = time.time(); end = t0 + o.minutes * 60; tot = seen = cnt = 0; tl = t0; evn = 1
@@ -198,8 +208,8 @@ def main():
     for it, (x, y, ln) in enumerate(dl):
         fr = 1 - (end - time.time()) / (o.minutes * 60)
         if fr >= 1: break
-        lr = o.lr * min(1, (it + 1) / 300) * (.5 + .5 * math.cos(math.pi * fr)) + 2e-6
-        for g in opt.param_groups: g["lr"] = lr
+        lr = o.lr * min(1, (it + 1) / 60) * (.5 + .5 * math.cos(math.pi * (o.span[0] + (o.span[1] - o.span[0]) * fr))) + 2e-6
+        for g in opt.param_groups: g["lr"] = lr * g["k"]
         lp = net(x.expand(-1, 3, -1, -1)).log_softmax(-1).transpose(0, 1)
         loss = TF.ctc_loss(lp, y, torch.full((x.shape[0],), lp.shape[0]), ln, blank=0, zero_infinity=True)
         opt.zero_grad(); loss.backward()
@@ -214,7 +224,7 @@ def main():
         tot += float(loss); cnt += 1; seen += x.shape[0]
         if time.time() - tl > 120:
             print(f"{(time.time() - t0) / 60:.0f}분 {it}걸음 {seen}줄 loss {tot / cnt:.4f} lr {lr:.1e}", flush=True); tot = cnt = 0; tl = time.time()
-        if o.minutes > 30 and fr > evn / 5:
+        if o.minutes > 100 and fr > evn / 5:
             evn += 1; save(m, net, o.out + "/ko_rec.onnx", vals(ema)); np.savez(o.out + "/last.npz", **vals(ema)); ev(o.out + "/ko_rec.onnx", table, sets, f"{fr * 100:.0f}%")
     save(m, net, o.out + "/ko_rec.onnx", vals(ema)); np.savez(o.out + "/last.npz", **vals(ema))
     ev(o.out + "/ko_rec.onnx", table, sets, "배운 뒤")

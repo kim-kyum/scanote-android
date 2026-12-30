@@ -23,6 +23,26 @@ UNIT = "m cm mm km kg g mg s h L mL J W N Pa V A Ω Hz mol K eV m/s km/h m/s² g
 ELEM = "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Fe Cu Zn Ag I".split()
 
 
+CHO, JUNG, JONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ", " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+NEAR = ("ㄱㅋ ㄴㄷㄹ ㄷㅌㄸ ㅁㅇㅂ ㅂㅍㅃ ㅅㅈㅊ ㅈㅊㅍ ㅇㅎ ㄱㄲ ㅈㅉ ㅅㅆ".split(), "ㅏㅑㅐ ㅓㅕㅔ ㅐㅔㅒ ㅗㅛㅜ ㅜㅠㅡ ㅏㅓㅣ ㅚㅟㅘ ㅝㅞㅙ ㅡㅢㅣ ㅕㅖ".split(),
+        " ㄴㄹ ㄱㄲㅋ ㄺㄱㄹ ㄻㅁㄹ ㄼㄹㅂ ㅁㅇㅂ ㅅㅈㅊ ㄷㅌㄹ ㅂㅍㅄ ㅅㅆ ㅀㅎㄹ ㄶㄴㅎ ㄵㄴㅈ".split(" ")[1:])
+
+
+def twist(r, w):
+    """한 글자의 자모 하나를 닮은 것으로 바꾼 낱말(잰↔젠, 묽↔묶, 젓↔첫): 낱말 짐작이 아니라 그림을 보고 읽게 한다"""
+    at = [i for i, c in enumerate(w) if "가" <= c <= "힣"]
+    if not at:
+        return w
+    i = r.choice(at); v = ord(w[i]) - 0xAC00
+    p = [v // 588, v // 28 % 21, v % 28]; k = r.choice((0, 1, 2, 2) if p[2] else (0, 1))
+    T = (CHO, JUNG, JONG)[k]
+    q = [c for g in NEAR[k] if T[p[k]] in g for c in g if c != T[p[k]]]
+    if not q:
+        return w
+    p[k] = T.index(r.choice(q)); c = chr(0xAC00 + p[0] * 588 + p[1] * 28 + p[2])
+    return w[:i] + c + w[i + 1:] if c in KO_ALL else w
+
+
 class Words:
     def __init__(self, lex, school):
         self.f, self.w, self.n = [], [], []
@@ -38,6 +58,9 @@ class Words:
         self.cw = np.cumsum(self.w).tolist()
 
     def word(self, r):
+        return twist(r, self.word_(r)) if r.random() < .1 else self.word_(r)
+
+    def word_(self, r):
         k = r.random()
         if k < .42:
             return r.choices(self.f, cum_weights=self.cw)[0]
@@ -75,7 +98,8 @@ def symword(r, W):
         lambda: f"{r.choice(HANC)}{r.choice(J)}", lambda: f"{r.choice(HANC)}과 {r.choice(HANC)}의 합은", lambda: f"{r.choice(HANC + HANG)}", lambda: f"그림 {r.choice(ROMAN)}-{r.randint(1, 20)}{r.choice(J) if r.random() < .5 else ''}",
         lambda: f"{r.choice(('수학', '물리학', '화학', '영어', '국어', '제', '미적분'))} {r.choice(ROMAN[:4])}", lambda: f"{r.choice(ROMAN)}. {W.word(r)}", lambda: f"{r.choice(GREEK)}{r.choice(J)}",
         lambda: f"위도가 φ인", lambda: f"적위 δ를", lambda: f"각 {r.choice('θαβφ')}{r.choice(J)}", lambda: f"[{r.randint(1, 9)}점]", lambda: f"{num(r)}{r.choice(('', ' '))}{r.choice(UNIT)}{r.choice(J) if r.random() < .4 else ''}",
-        lambda: f"{num(r)}°", lambda: f"{sgn(r)}.{r.randint(0, 9)}°", lambda: "<보기>", lambda: f"{r.choice('ABC')}~{r.choice('CDE')}{r.choice(J)}", lambda: f"{r.randint(1, 12)}월 {r.randint(1, 31)}일", lambda: f"{r.randint(1, 12)}월 {r.randint(1, 31)}일경",
+        lambda: f"{num(r)}°", lambda: f"{sgn(r)}.{r.randint(0, 9)}°", lambda: f"약 {r.randint(1, 90)}.{r.randint(0, 9)}°", lambda: f"(북위 {r.randint(20, 45)}.{r.randint(0, 9)}°)에서", lambda: f"{r.choice('ㄱㄴㄷ')}. {r.choice(HANC)}과 {r.choice(HANC)}의 합은 {num(r)}이다.",
+        lambda: ", ".join("ㄱㄴㄷㄹ"[:r.randint(1, 4)]), lambda: f"ㄱ, {r.choice('ㄴㄷ')}", lambda: f"{r.randint(1, 9) * 10} °C{r.choice(J)}", lambda: f"({r.randint(1, 9)})", lambda: f"적위 δ를 이용하여", lambda: "<보기>", lambda: f"{r.choice('ABC')}~{r.choice('CDE')}{r.choice(J)}", lambda: f"{r.randint(1, 12)}월 {r.randint(1, 31)}일", lambda: f"{r.randint(1, 12)}월 {r.randint(1, 31)}일경",
         lambda: f"{r.choice('ABCDPQXY')}{r.choice(J)}", lambda: f"{r.choice(OPS)}", lambda: f"{r.choice(MARK)} {W.word(r)}", lambda: f"{r.choice('ⓐⓑⓒⓓⓔ')} {W.word(r)}", lambda: f"「{W.word(r)}」", lambda: f"『{W.word(r)}』",
         lambda: f"{formula(r)}{r.choice(J) if r.random() < .5 else ''}", lambda: formula(r), lambda: f"{r.randint(1, 30)}. {W.word(r)}", lambda: f"({r.randint(1, 9)}) {W.word(r)}", lambda: f"“{W.word(r)}”", lambda: f"‘{W.word(r)}’",
         lambda: f"{W.word(r)}·{W.word(r)}", lambda: f"{W.word(r)}({W.word(r)})", lambda: f"- {r.randint(1, 20)} -", lambda: f"{r.randint(1, 9)} / {r.randint(2, 20)}", lambda: f"※ {W.word(r)}", lambda: f"M{r.randint(1, 110)}",
