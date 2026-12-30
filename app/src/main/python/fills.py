@@ -656,6 +656,62 @@ def alike(shapes, illus, unread, texts, flat, u, S):
     return n
 
 
+CIRCLE = 0.88      # 짧은 지름 ÷ 긴 지름이 이보다 크면 '살짝 눌린 원'이다. 그보다 납작하면 진짜 타원(사용자, 1061)
+
+
+def same_size(Z, tol=0.08):
+    """크기들 [(가로, 세로)] → 비슷한 것끼리 묶은 [(번호들, (가로, 세로))]. alike와 같은 셈: 둘이면 아주 비슷할 때만, 셋부터는 가운데값"""
+    left, out = sorted(range(len(Z)), key=lambda i: -Z[i][0] * Z[i][1]), []
+    while left:
+        a = Z[left[0]]
+        near = [i for i in left if abs(Z[i][0] - a[0]) < 1.6 * tol * a[0] and abs(Z[i][1] - a[1]) < 1.6 * tol * a[1]]
+        m = [float(np.median([Z[i][k] for i in near])) for k in (0, 1)]
+        G = [i for i in near if all(abs(Z[i][k] - m[k]) < tol * m[k] + 1.5 for k in (0, 1))] or [left[0]]
+        out.append((G, tuple(float(np.median([Z[i][k] for i in G])) for k in (0, 1))))
+        left = [i for i in left if i not in G]
+    return out
+
+
+def ovals(shapes, illus, u):
+    """원과 타원(1061, 사용자: "약간만 찌그러진 타원일 경우 그냥 원으로, 완벽한 타원일 경우 그 비율의 타원으로, 유사한 치수의 요소들이
+    재등장하면 치수를 통일해"). 고친 개체의 수"""
+    R = []
+
+    def walk(L):
+        for q in L:
+            if q["type"] == "group":
+                if not q.get("table"):
+                    walk(q["items"])
+            elif q["type"] == "ellipse" and min(q["rx"], q["ry"]) >= 9 * u:      # 작은 점(별의 등급)은 크기가 곧 값이다
+                R.append(q)
+    walk(shapes)
+    walk(illus)
+    n = set()
+    for i, q in enumerate(R):
+        if q["rx"] != q["ry"] and min(q["rx"], q["ry"]) > CIRCLE * max(q["rx"], q["ry"]):
+            q["rx"] = q["ry"] = round(math.sqrt(q["rx"] * q["ry"]), 2)
+            q["angle"] = 0
+            n.add(i)
+    kind = {}
+    for i, q in enumerate(R):
+        a = float(q.get("angle") or 0) % 180
+        if q["rx"] < q["ry"]:                                    # 긴 쪽의 방향으로 적는다
+            a = (a + 90) % 180
+        kind.setdefault((q.get("stroke") is None, None if q["rx"] == q["ry"] else int(round(a / 15)) % 12), []).append(i)
+    for (_, ang), I in kind.items():
+        for G, (w, h) in same_size([(max(R[i]["rx"], R[i]["ry"]), min(R[i]["rx"], R[i]["ry"])) for i in I]):
+            if len(G) < 2:
+                continue
+            for g in G:
+                q = R[I[g]]
+                b = (w, h) if q["rx"] >= q["ry"] else (h, w)
+                b = (round(b[0], 2), round(b[1], 2))
+                if (q["rx"], q["ry"]) != b:
+                    q["rx"], q["ry"] = b
+                    n.add(I[g])
+    return len(n)
+
+
 def tone(els, texts, flat, u, S):
     """까맣게 눌린 넓은 칠의 제 색(1060: 진회색 달·남색 제목 띠가 새까맣게 되었다).
     인쇄 탓인지 진짜 색인지는 그 쪽의 글자 잉크와 견주어 가른다: 글자도 똑같이 옅거나 푸르면 인쇄(토너) 탓이니 검정 그대로,

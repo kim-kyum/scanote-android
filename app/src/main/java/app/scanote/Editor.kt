@@ -155,16 +155,41 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         return hit
     }
 
+    /** 요소 지도에서 고른 것(묶음이면 그 안의 것들)의 번호 */
+    private fun pixelIds(s: JSONObject): Set<Int> {
+        val want = HashSet<Int>()
+        for (e in if (s.has("members")) members(s) else listOf(s)) {
+            (idIndex[e.getString("id")] ?: idIndex[e.optString("parent")])?.let { want += it }
+            if (e.optBoolean("group")) for (it in items) if (it.optString("parent") == e.getString("id")) idIndex[it.getString("id")]?.let { k -> want += k }
+        }
+        return want
+    }
+
+    /** 고른 그림·도형의 실제 모양을 두르는 선. 지도가 없으면 null */
+    private fun outlineOf(s: JSONObject): android.graphics.Path? {
+        val m = idm ?: return null
+        val want = pixelIds(s)
+        val b = arr4(s, "bbox") ?: return null
+        if (want.isEmpty()) return null
+        val pad = 18                                  // 틈을 메우는 폭(12칸)보다 넉넉히
+        val x0 = (b[0] * idS).toInt() - pad; val y0 = (b[1] * idS).toInt() - pad
+        val w = (b[2] * idS).toInt() + pad - x0 + 1; val h = (b[3] * idS).toInt() + pad - y0 + 1
+        if (w <= 0 || h <= 0 || w.toLong() * h > 4_000_000) return null
+        val on = BooleanArray(w * h)
+        var any = false
+        for (y in maxOf(0, y0) until minOf(idH, y0 + h)) for (x in maxOf(0, x0) until minOf(idW, x0 + w)) {
+            // 둘레의 빈 칸에는 아무것도 놓지 않는다
+            if (x - x0 < pad - 2 || y - y0 < pad - 2 || x - x0 > w - pad + 1 || y - y0 > h - pad + 1) continue
+            if ((m[y * idW + x].toInt() and 0xFFFF).let { it != 0 && it in want }) { on[(y - y0) * w + x - x0] = true; any = true }
+        }
+        return if (any) Outline.trace(on, w, h, 12f, 3.5f, idS, x0 / idS, y0 / idS) else null
+    }
+
     /** 끌기용: 고른 것의 픽셀만 칠한 ALPHA_8 그림과 그 자리(쪽 좌표). 지도가 없으면 null(상자째 옮겨 그린다) */
     fun selectionMask(): Pair<android.graphics.Bitmap, RectF>? {
         val m = idm ?: return null
         val s = sel ?: return null
-        val want = HashSet<Int>()
-        val mem = if (s.has("members")) members(s) else listOf(s)
-        for (e in mem) {
-            (idIndex[e.getString("id")] ?: idIndex[e.optString("parent")])?.let { want += it }
-            if (e.optBoolean("group")) for (it in items) if (it.optString("parent") == e.getString("id")) idIndex[it.getString("id")]?.let { k -> want += k }
-        }
+        val want = pixelIds(s)
         if (want.isEmpty()) return null
         var xr: FloatArray? = null   // 글자 범위만 고른 때: 그 글자들의 가로 범위
         if (isText() && !wholeLine()) {
@@ -392,7 +417,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val b = if (mode == "cell") arr4(o, "box")!! else floatArrayOf(o.optDouble("x").toFloat(), o.optDouble("top").toFloat(), o.optDouble("x1").toFloat(), o.optDouble("bottom").toFloat())
         val paper = pageView.paperAt(RectF(b[0], b[1], b[2], b[3]))
         val e = PeEdit(a).apply {
-            background = Ui.FoldBox(paper, 0f, 0, 0xFF3B82F6.toInt(), Ui.dp(a, 1.4f))
+            background = Ui.FoldBox(paper, 0f)      // 테두리 없이: 문서 위에 바로 치는 것처럼 커서만 보인다
+            highlightColor = Ui.SELECT_PALE
             setTextColor(colorOf(if (mode == "cell") o else first))
             includeFontPadding = false
             if (android.os.Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
@@ -1216,6 +1242,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         sel = JSONObject().put("kind", "cells").put("id", t).put("cells", JSONArray(cs.map { it.optInt("k") }))
             .put("bbox", JSONArray().put(u.left.toDouble()).put(u.top.toDouble()).put(u.right.toDouble()).put(u.bottom.toDouble()))
         pageView.marks = rs
+        pageView.markCells = android.graphics.Path().also { p ->
+            for (r in rs) p.op(android.graphics.Path().apply { addRect(r.left - 1f, r.top - 1f, r.right + 1f, r.bottom + 1f, android.graphics.Path.Direction.CW) }, android.graphics.Path.Op.UNION)
+        }
         pageView.marksMovable = false
         pageView.guides = tableGuides(t)
         buildBar()
@@ -1483,6 +1512,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             ra = ra.coerceIn(0, n - 1); rb = rb.coerceIn(ra + 1, n)
             rects += RectF(ch.getJSONArray(ra).optDouble(0).toFloat(), it.optDouble("top").toFloat(),
                 ch.getJSONArray(rb - 1).optDouble(1).toFloat(), it.optDouble("bottom").toFloat())
+        } else if (it.has("members") && members(it).let { q -> q.isNotEmpty() && q.all { e -> e.optString("kind") == "text" } }) {
+            for (e in members(it)) rects += RectF(arr4(e, "bbox")!![0], e.optDouble("top").toFloat(), arr4(e, "bbox")!![2], e.optDouble("bottom").toFloat())   // 문단: 줄마다
         } else if (it.has("members")) {
             val b = arr4(it, "bbox")!!
             rects += RectF(b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4)
@@ -1491,6 +1522,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             rects += RectF(b[0], b[1], b[2], b[3])
         }
         pageView.marks = rects
+        val text = it.optString("kind") == "text" || it.has("members") && members(it).all { e -> e.optString("kind") == "text" }
+        if (!text) pageView.outline = (try { outlineOf(it) } catch (_: Throwable) { null })
+            ?: android.graphics.Path().apply { for (r in rects) addRoundRect(r, 6f, 6f, android.graphics.Path.Direction.CW) }
         pageView.marksMovable = true
         pageView.guides = if (isTable(it)) tableGuides(tableId(it)) else emptyList()
         buildBar()

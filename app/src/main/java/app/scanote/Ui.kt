@@ -35,6 +35,9 @@ object Ui {
     @JvmField var ON_ACCENT = 0xFFFBF8F2.toInt() // 켜진 것 위의 글자
     @JvmField var DIM_ACCENT = 0xFFC9BFA9.toInt()// 켜진 것 위의 흐린 글자
     @JvmField var DANGER = 0xFF9A2F24.toInt()
+    /** 고른 것을 두르는 선(쪽은 늘 흰 종이라 낮·밤이 같다). 바탕은 옅게 */
+    const val SELECT = 0xFF1F7A6B.toInt()
+    const val SELECT_PALE = 0x381F7A6B
     @JvmField var LINE = 0x331A1A1A              // 가는 구분선
     @JvmField var FOLD = 0xFF8D877B.toInt()      // 잉크 칸의 접힌 귀퉁이
     @JvmField var NIGHT = false

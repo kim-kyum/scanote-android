@@ -722,6 +722,28 @@ def rectify(img, quad, max_side=2400):
 # ── 내용으로 펴기: 용지 테두리가 사진 밖으로 나갔거나 잘못 잡혔을 때 ─────────────────────────────
 # 글자 줄과 인쇄된 긴 선(상자 테두리, 단 나눔 선)은 원래 가로·세로이므로, 사진에서 그것들이 모이는 점(소실점)
 # 두 개를 찾으면 원근과 기울기를 되돌릴 수 있다. 용지 네 꼭짓점이 없어도 된다.
+def _column(P):
+    """한 단의 줄 끝 점들 [(x, y, 줄 높이)]에서 단의 끝이 아닌 것을 뺀다: 앞에 딱지(질문의 Q·A)가 붙은 줄, 들여쓴 줄(1061).
+    그대로 이으면 세로선이 딱지마다 한 글자씩 튀어, 펴기가 멀쩡한 단을 기울였다. 단의 끝은 느린 곡선 하나 위에 있다"""
+    if len(P) < 6:
+        return P
+    A = np.array(P, np.float64)
+    y = (A[:, 1] - A[0, 1]) / max(1.0, A[-1, 1] - A[0, 1]) * 2 - 1
+    best = None
+    B = np.vander(y, 3)
+    for s in range(0, len(A)):                                    # 어느 줄이 진짜인지 모르니 이웃한 여럿을 돌아가며 믿어 본다
+        w = np.exp(-0.5 * ((A[:, 0] - A[s, 0]) / 6) ** 2)
+        for _ in range(6):
+            q = np.linalg.lstsq(np.vstack([B * w[:, None], np.diag([0.6, 0.15, 0.0])]), np.r_[A[:, 0] * w, 0, 0, 0], rcond=None)[0]
+            e = np.abs(B @ q - A[:, 0])
+            w = 1 / (1 + (e / 2.0) ** 2)
+        n = float(w.sum())
+        if best is None or n > best[0]:
+            best = n, e
+    ok = best[1] < 5
+    return [p for p, k in zip(P, ok) if k] if ok.mean() > 0.5 else []
+
+
 def _ink_segments(img, side=1200, tracks=False, short=False):
     """글자 줄·긴 선의 방향 조각. 돌려주는 값: (조각 배열 [x1,y1,x2,y2,무게,직선인가] (원본 좌표), 잉크 그림, 축소 비율).
     short=True면 짧거나 기운 줄도 받는다(글이 적은 휜 쪽). tracks=True면 대신 (가로 줄 점 목록들, 세로 선 점 목록들)을 돌려준다 — 휜 종이 펴기(dewarp)에 쓴다."""
@@ -828,6 +850,7 @@ def _ink_segments(img, side=1200, tracks=False, short=False):
                         runs.append(rc); rc = [p]
                 runs.append(rc)
                 for rc in runs:
+                    rc = _column(rc)
                     if len(rc) >= need_n and rc[-1][1] - rc[0][1] >= 0.15 * sh:
                         vtr.append(np.array([(p[0], p[1]) for p in rc], np.float64) / k)
         return htr, vtr
@@ -6996,7 +7019,13 @@ def _gray_fit(el, gray):
     if s is None or not (s > 0.4).any():
         return None
     ys, xs = np.nonzero(s > 0.4)
-    return LineFit(el["text"], el["text"].split(" "), s[ys.min():ys.max() + 1, xs.min():xs.max() + 1], x0 + int(xs.min()), f.y0 + int(ys.min()))
+    keep, LineFit.inkmap = LineFit.inkmap, None      # 쪽의 검정에 맞춰 고친 그림(inkmap)이 아니라 찍힌 그대로로 잰다
+    try:
+        g = LineFit(el["text"], el["text"].split(" "), s[ys.min():ys.max() + 1, xs.min():xs.max() + 1], x0 + int(xs.min()), f.y0 + int(ys.min()))
+    finally:
+        LineFit.inkmap = keep
+    g.sigma = 1.0
+    return g
 
 
 def true_weight(texts, faces, gray):
@@ -8549,6 +8578,27 @@ def _by_model(img, max_side, quad=None, edges=None, was=None, src=None, ci=None)
         return None
 
 
+TEXT_PX = 22.0         # 글자 높이를 이만큼으로 맞춘다
+DENSE_SIDE = 3100      # 글자가 빽빽한 쪽은 여기까지 덜 줄인다
+
+
+def to_density(page, max_side, target=TEXT_PX):
+    """글자 밀도에 맞춘 쪽의 크기(1061, 사용자: "글자 밀도라는 개념을 구상해서, 그거에 따라 글자 크기를 달리 하는 구조를 만들자").
+    밀도 = 쪽의 긴 변에 글자가 몇 개 높이로 들어가나. 보통 쪽(100 안팎)은 2400px이면 넉넉하지만 신문(140)은 글자가 17px밖에 안 된다.
+    찍은 화소가 남아 있으면 버리지 않고, 글자 높이가 어느 쪽에서나 비슷하도록 빽빽할수록 덜 줄인다"""
+    L = max(page.shape[:2])
+    if L <= max_side:
+        return page
+    c = text_char_px(page)
+    side = max_side if not c else min(L, max(max_side, L * target / c))
+    if c:
+        log(f"    글자 밀도 {L / c:.0f}: 글자 높이 {c * side / L:.0f}px가 되게 긴 변을 {side:.0f}px로")
+    if side > 0.98 * L:
+        return page
+    k = side / L
+    return cv2.resize(page, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+
+
 def prepare(src, max_side=2400, do_rectify=True):
     """1단계(빠름): 용지를 찾아 펴고 조명을 고른 사진. 돌려주는 값: (flat, page_mm, 용지를 찾았나).
     앱은 이것을 먼저 '스캔'으로 보여 주고(필기 가능), 재구성은 뒤에서 이어 한다. 좌표는 재구성과 같다."""
@@ -8572,7 +8622,7 @@ def prepare(src, max_side=2400, do_rectify=True):
         img, ci = _paper_first(src, img, ci)
     model = None      # 펴기 모델로 찾아 편 쪽
     if do_rectify:
-        model = _by_model(img, max_side, QUAD_HINT, EDGE_HINT, src=src, ci=ci)
+        model = _by_model(img, DENSE_SIDE, QUAD_HINT, EDGE_HINT, src=src, ci=ci)
     if model is None and do_rectify and CROP_ORIGINAL and ci is None and QUAD_HINT is not None:
         try:
             img, QUAD_HINT = _crop_to_hint(src, img, QUAD_HINT)
@@ -8582,11 +8632,11 @@ def prepare(src, max_side=2400, do_rectify=True):
         if model is not None:
             page, page_mm, found = model
         else:
-            page, page_mm, found = rectify_auto(img, max_side) if do_rectify else (None, None, False)
+            page, page_mm, found = rectify_auto(img, DENSE_SIDE) if do_rectify else (None, None, False)
     finally:
         PRINCIPAL = FULL_MAX = None   # 카메라 화면의 종이 찾기(같은 파이썬)에 남지 않게
     if page is None:
-        k = min(1.0, max_side / max(img.shape[:2]))
+        k = min(1.0, DENSE_SIDE / max(img.shape[:2]))
         page, page_mm = (cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img), None
     if found and _LAST_HOW.startswith("글자"):  # 내용으로 편 쪽에는 종이 밖(책상)이 남을 수 있다 → 종이까지만
         page = trim_to_paper(page)
@@ -8603,11 +8653,12 @@ def prepare(src, max_side=2400, do_rectify=True):
             import crumple
             was = crumple.waviness(page, _ink_segments, flatten_illumination)
             if was is not None and was >= 0.9:     # 글줄이 아직 휘었다 → 모델로 편 것이 뚜렷이 더 곧으면 그것으로
-                m_ = _by_model(img, max_side, was=was)
+                m_ = _by_model(img, DENSE_SIDE, was=was)
                 if m_ is not None:
                     page, page_mm, found = model = m_
         except Exception as e:
             log(f"    (휨 재기 실패: {type(e).__name__}: {e})")
+    page = to_density(page, max_side)
     flat = flatten_illumination(page)
     if model is not None:
         try:
@@ -8626,7 +8677,7 @@ def prepare(src, max_side=2400, do_rectify=True):
     if found:
         flat = refine_geometry(flat)
         if PAPER_A4:
-            flat, page_mm = snap_a4(flat, page_mm, max_side)
+            flat, page_mm = snap_a4(flat, page_mm, max(max_side, max(flat.shape[:2])))
     if COVER_STAPLES and do_rectify:  # 찍은 종이에만(불러온 PDF에는 스테이플러가 없다)
         try:
             import paper
@@ -8840,6 +8891,47 @@ def crisp(img, n):
     return np.clip(f, cv2.erode(img, k).astype(np.float32) - 3, cv2.dilate(img, k).astype(np.float32) + 3).clip(0, 255).astype(np.uint8)
 
 
+def _focus_split(d, cand):
+    """둘째 초점으로 찍기 시작한 장의 자리(cand 안의 번호). 초점을 한 번만 맞췄으면 장 수 그대로"""
+    try:
+        with open(os.path.join(d, "focus.txt"), encoding="utf-8") as f:
+            k = int(f.read().split()[0])
+        n = sum(1 for p in cand if int(os.path.basename(p).split("_")[1].split(".")[0]) < k)
+        return n if 0 < n < len(cand) else len(cand)
+    except Exception:
+        return len(cand)
+
+
+def _focus_blend(a, b, half_hp, D, kh):
+    """초점이 다른 두 그림(같은 크기): b를 a에 맞춘 뒤 글자가 더 또렷한 쪽을 자리마다 쓴다. → (그림, b를 쓴 비율) 또는 None(b가 나은 곳이 없다)
+    같은 글이므로 고주파 세기를 바로 견줄 수 있다. 초점을 옮기면 배율이 1~2% 달라지는 것도 _align_frame이 맞춘다"""
+    h, w = a.shape[:2]
+    r = _align_frame(half_hp(a), half_hp(b))
+    if r is None:
+        return None
+    mp = _field_maps(D @ r[0] @ np.linalg.inv(D), r[1], w, h, scale=1 / kh)
+    b = cv2.remap(b, mp, None, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    ok = cv2.inRange(mp, (0.0, 0.0), (w - 1.0, h - 1.0))
+    del mp
+    q = 4                                                     # 세기는 4px마다만 본다
+
+    def power(im):
+        e = _hp(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)) ** 2
+        return cv2.GaussianBlur(cv2.resize(e, (w // q, h // q), interpolation=cv2.INTER_AREA), (0, 0), 48 / q)
+    ea, eb = power(a), power(b)
+    m = np.clip(((eb + 4) / (ea + 4) - 1.12) / 0.4, 0, 1)     # 4: 빈 종이의 잡음
+    m[cv2.erode(cv2.resize(ok, (w // q, h // q), interpolation=cv2.INTER_NEAREST), np.ones((9, 9), np.uint8), borderValue=0) == 0] = 0
+    m = cv2.GaussianBlur(m, (0, 0), 24 / q)
+    used = float((m > 0.5).mean())
+    if used < 0.002:
+        return None
+    lo = lambda im: cv2.GaussianBlur(cv2.resize(im, (w // 16, h // 16), interpolation=cv2.INTER_AREA).astype(np.float32), (0, 0), 6)
+    g = cv2.resize(np.clip((lo(a) + 8) / (lo(b) + 8), 0.8, 1.25), (w, h), interpolation=cv2.INTER_LINEAR)      # 밝기는 첫 초점에 맞춘다
+    m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+    af = a.astype(np.float32)
+    return np.clip(af + m * (b.astype(np.float32) * g - af) + 0.5, 0, 255).astype(np.uint8), used
+
+
 def merge_burst(img, src):
     """앱의 무음 찍기는 카메라 영상에서 여러 장(burst_0.yuv …, 예전 판은 src.jpg + burst_1.jpg …)을 이어서 떼어 낸다.
     폰 카메라가 사진을 찍을 때 하는 여러 장 합성과 같은 일을 한다:
@@ -8892,7 +8984,9 @@ def merge_burst(img, src):
                 continue
             g = cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
             scores.append(float(_hp(g.astype(np.float32)).var()))
-        best = int(np.argmax(scores))
+        # 초점을 두 군데 맞춰 찍었으면(1061, focus.txt = 둘째 초점의 첫 장 번호) 묶음마다 따로 합친 뒤 자리마다 또렷한 쪽을 쓴다
+        cut = _focus_split(d, cand) if yuv else len(cand)
+        best = int(np.argmax(scores[:cut]))
         if scores[best] <= 0:
             return img
         # 카메라가 보여 준 사각형(quad.txt)은 첫 장 기준이다 → 첫 장이 많이 흐리지 않으면 첫 장을 기준으로(좌표가 그대로 맞게)
@@ -8923,8 +9017,20 @@ def merge_burst(img, src):
         D = np.diag([1 / kh, 1 / kh, 1.0])
         n = 1
         TAU = 12.0
+        main = None                                  # 첫 초점으로 합친 것(둘째 묶음을 합치는 동안 들고 있는다)
+        far = int(np.argmax(scores[cut:])) + cut if cut < len(cand) and max(scores[cut:]) > 0 else -1
         for i, p in enumerate(cand):
-            if i == best or scores[i] < 0.6 * scores[best]:
+            if i == cut and far >= 0:
+                main = crisp(np.clip(acc / wsum[..., None] + 0.5, 0, 255).astype(np.uint8), n) if n > 1 else refc.copy()
+                n1, w1 = n, float(wsum.mean())
+                f = load(cand[far])
+                fc = np.ascontiguousarray(f[y0:y1, x0:x1])
+                Rh = half_hp(fc)
+                ref_full = cv2.GaussianBlur(cv2.cvtColor(fc, cv2.COLOR_BGR2GRAY), (0, 0), 1.2).astype(np.float32)
+                acc, n = fc.astype(np.float32), 1
+                wsum[:] = 1
+                del f, fc
+            if i in (best, far) or scores[i] < 0.6 * scores[best if i < cut else far]:
                 continue
             f = load(p)
             if f is None:
@@ -8949,10 +9055,18 @@ def merge_burst(img, src):
             wsum += wt
             n += 1
             del wf, valid, dg, wt, fc
+        if main is not None:
+            two = crisp(np.clip(acc / wsum[..., None] + 0.5, 0, 255).astype(np.uint8), n) if n > 1 else acc.astype(np.uint8)
+            got = _focus_blend(main, two, half_hp, D, kh)
+            log(f"    초점 두 군데 합침: {n1}장 + {n}장, " + ("둘째 초점은 쓰지 않음" if got is None else f"쪽의 {got[1]:.0%}를 둘째 초점에서"))
+            acc, n = (main if got is None else got[0]), n1 + n
+            wsum[:] = w1
+        elif n > 1:
+            acc = crisp(np.clip(acc / wsum[..., None] + 0.5, 0, 255).astype(np.uint8), n)
         if n < 2:
             return ref
         out = ref.copy()
-        out[y0:y1, x0:x1] = crisp(np.clip(acc / wsum[..., None] + 0.5, 0, 255).astype(np.uint8), n)
+        out[y0:y1, x0:x1] = acc
         log(f"    여러 장 합성: {len(cand)}장 중 {n}장을 맞춰 합침(잡음 약 {math.sqrt(float(wsum.mean())):.1f}분의 1, {time.time() - t0:.1f}초)")
         if yuv:
             try:
@@ -8990,19 +9104,20 @@ def text_char_px(flat):
     return float(np.percentile(h[sel], 75))
 
 
-def upscale_small_text(flat, target=22.0, max_scale=3.0, max_side=4200):
-    """글자 높이가 target보다 많이 작으면(1.3배 넘게) 사진을 키운다: 고차 보간(바이큐빅) + 약한 선명화.
+def upscale_small_text(flat, target=TEXT_PX, max_scale=3.0, max_side=4200):
+    """글자 높이가 target보다 작으면(1.12배 넘게) 사진을 키운다: 고차 보간(바이큐빅) + 약한 선명화.
     정보가 늘지는 않지만, OCR과 글꼴 대조·윤곽 따기가 픽셀이 너무 적어 뭉개지는 것을 막는다."""
     try:
         cpx = text_char_px(flat)
         if cpx is None or cpx <= 0:
             return flat
         k = min(max_scale, target / cpx, max_side / max(flat.shape[:2]))
-        if k < 1.3:
+        if k < 1.12:
             return flat
         up = cv2.resize(flat, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
         blur = cv2.GaussianBlur(up, (0, 0), 0.8 * k)
-        up = cv2.addWeighted(up, 1.5, blur, -0.5, 0)  # 키우며 무뎌진 획 가장자리를 조금 세운다
+        a = 0.5 if k >= 1.3 else 0.25
+        up = cv2.addWeighted(up, 1 + a, blur, -a, 0)  # 키우며 무뎌진 획 가장자리를 조금 세운다
         log(f"    작은 글자(약 {cpx:.0f}px) → 사진을 {k:.1f}배 키워 처리 {flat.shape[1]}x{flat.shape[0]} → {up.shape[1]}x{up.shape[0]}")
         return up
     except Exception as e:
@@ -9929,6 +10044,19 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    쪽 끝에 걸린 다른 종이·그늘 {n_}곳을 지움")
     except Exception as e:
         log(f"    ! 쪽 끝 정리 실패({type(e).__name__}: {str(e)[:80]})")
+    # 네모나 둥근 사진은 통째로 한 장이다: 자리를 비워 아무 단계도 그 안을 보지 못하게 하고, 저장할 때 원래 스캔을 되돌린다(1061)
+    pics, pic_src, pic_at = [], flat, None
+    try:
+        import pictures
+        pics = pictures.find(flat, u)
+        if pics:
+            pic_at = pictures.mask(flat.shape, pics, int(math.ceil(3 * u)))
+            flat = flat.copy()
+            flat[pic_at] = 255
+            log(f"    사진 {len(pics)}장을 통째로 떼어 둠(둥근 것 {sum(p[4] for p in pics)}장)")
+    except Exception as e:
+        log(f"    ! 사진 찾기 실패({type(e).__name__}: {str(e)[:80]})")
+        pics, flat, pic_at = [], pic_src, None
     # 겹친 도형(고리 있는 행성, 축이 지나는 지구, 맞닿은 공)은 층으로 읽어 통째로 떼어 둔다. 아래 단계는 비운 그림을 보고, 저장할 때 원래 스캔을 되돌린다
     figs, fig_src, fig_at = [], flat, None
     try:
@@ -11303,6 +11431,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = fills.alike(shapes, illus, unread, texts, flat, u, sys.modules[__name__])
         if n_:
             log(f"    되풀이된 같은 모양 {n_}개의 크기를 맞춤")
+        n_ = fills.ovals(shapes, illus, u)
+        if n_:
+            log(f"    눌린 원을 동그랗게, 비슷한 원·타원끼리 같은 크기로: {n_}개")
     except Exception as e:
         log(f"    ! 같은 모양 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
@@ -11336,6 +11467,11 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     for i, (x, y, w, h) in enumerate(photos, 1):
         images.append(dict(type="image", id=f"photo-{i}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(),
                            alpha=(photo_mask[y:y + h, x:x + w] * 255).astype(np.uint8)))
+    for q_, to_ in zip(pics, pictures.sizes(pics, u) if pics else []):
+        x, y, im_ = pictures.flat(pic_src, q_, u, to_)
+        h, w = im_.shape[:2]
+        images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=im_,
+                           alpha=(pictures.oval(w, h) * 255).astype(np.uint8) if q_[4] else np.full((h, w), 255, np.uint8)))
     T["shapes"] = time.time() - t
     kinds = defaultdict(int)
     for e in shapes:
@@ -11412,6 +11548,8 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                        cell=B.get("cell"))
                   for bi, B in enumerate(blocks) if mem[bi]]
     stats["blocks"] = len(blocks_out)
+    if pic_at is not None:
+        flat = np.where(pic_at[..., None], pic_src, flat)
     write_svg(out_svg, W, H, page_mm, layers, flat if embed_reference else None, review)
     try:
         _edit.save_elements(os.path.dirname(os.path.abspath(out_svg)), W, H, page_mm, layers, review, blocks_out)

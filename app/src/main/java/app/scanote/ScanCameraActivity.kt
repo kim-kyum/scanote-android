@@ -157,6 +157,7 @@ class ScanCameraActivity : ComponentActivity() {
                     tuneForText(anb)
                     val an = anb.build()
                     an.setAnalyzer(analysisPool) { img -> analyze(img) }
+                    analysisCase = an
                     camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, an)
                     f35 = focal35(camera)
                 } else {
@@ -212,6 +213,7 @@ class ScanCameraActivity : ComponentActivity() {
 
     /** 미리보기 한 장에서 종이 모서리를 찾는다(밝은 종이 영역 → 네 극점). 화면 좌표로 바꿔 덮개에 그린다. */
     private var camera: androidx.camera.core.Camera? = null
+    private var analysisCase: ImageAnalysis? = null
 
     // 무음 찍기: 영상에서 연속 BURST장을 떼어 저장한다(첫 장 = 대표 파일, 나머지 = 대표_b1.jpg …).
     // 엔진이 여러 장을 서로 맞춰 겹친 뒤 평균을 내 잡음을 줄인다(사진 찍기의 여러 장 합성과 같은 원리)
@@ -249,12 +251,38 @@ class ScanCameraActivity : ComponentActivity() {
     @Volatile private var shownAt = 0L
     @Volatile private var burstQuad: FloatArray? = null
 
+    // 가까이서 비스듬히 찍거나 종이가 말리면 초점이 가운데만 맞아 먼 쪽 글자가 두 겹으로 번진다(1061, 사용자의 학교 신문).
+    // 앞의 몇 장에서 글자가 가장 흐린 곳을 찾아 거기에 초점을 다시 맞추고 나머지를 찍는다 → 엔진이 자리마다 또렷한 쪽을 쓴다
+    @Volatile private var burstHold = false
+    @Volatile private var burstSplit = 0
+
+    /** at: 다시 맞출 곳(센서 방향 0..1), k: 그다음 장의 번호 */
+    private fun refocus(at: FloatArray, k: Int) {
+        val cam = camera ?: return
+        val an = analysisCase ?: return
+        burstHold = true
+        burstSplit = k
+        runOnUiThread {
+            hint.text = "흐린 쪽에 초점을 다시 맞추는 중… 조금만 더"
+            val go = Runnable { burstHold = false }
+            try {
+                val fac = androidx.camera.core.SurfaceOrientedMeteringPointFactory(1f, 1f, an)
+                val act = androidx.camera.core.FocusMeteringAction.Builder(fac.createPoint(at[0], at[1]), androidx.camera.core.FocusMeteringAction.FLAG_AF)
+                    .addPoint(fac.createPoint(0.5f, 0.5f), androidx.camera.core.FocusMeteringAction.FLAG_AE)
+                    .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS).build()
+                cam.cameraControl.startFocusAndMetering(act).addListener(go, androidx.core.content.ContextCompat.getMainExecutor(this))
+            } catch (_: Exception) { go.run() }
+            overlay.postDelayed(go, 1200)
+        }
+    }
+
     private fun analyze(img: ImageProxy) {
         try {
             val rot = img.imageInfo.rotationDegrees
             lastRot = rot
             val bf = burstFile
             if (bf != null) {
+                if (burstHold) return   // 둘째 초점을 맞추는 중
                 // 여러 장 찍는 동안에는 종이 찾기를 쉬고 영상을 빠짐없이 받는다(이어진 장일수록 서로 잘 맞는다)
                 if (pending.get() >= 3) return  // 쓰기가 밀리면 이 장은 건너뜀(메모리를 아끼려고)
                 val k = burstIndex
@@ -270,13 +298,16 @@ class ScanCameraActivity : ComponentActivity() {
                     }
                 }
                 burstIndex = k + 1
+                if (k == FIRST - 1 && data != null) Blur.worst(data, w, h, burstQuad)?.let { refocus(it, k + 1) }
                 if (burstIndex >= BURST || burstFail) {
                     burstFile = null
                     val first = burstFirst
                     burstFirst = null
                     // 마지막에: 첫 장을 JPEG로(문서함 미리보기·원본용, 회전·초점거리는 EXIF로)
                     val bq = burstQuad
+                    val split = burstSplit
                     writer.execute {
+                        if (split in 1 until BURST) try { File(bf.parentFile, bf.nameWithoutExtension + "_focus.txt").writeText("$split") } catch (_: Throwable) {}
                         val ok = first != null && try { YuvJpeg.saveJpeg(first, w, h, bf, rot, f35); true } catch (_: Throwable) { false }
                         if (ok && bq != null) try {  // 대표_quad.txt: "회전 x0 y0 … x3 y3"(센서 방향 0..1)
                             File(bf.parentFile, bf.nameWithoutExtension + "_quad.txt").writeText("$rot " + bq.joinToString(" "))
@@ -401,6 +432,8 @@ class ScanCameraActivity : ComponentActivity() {
                 started = true
                 overlay.flash()
                 burstIndex = 0
+                burstHold = false
+                burstSplit = 0
                 burstFail = false
                 burstQuad = if (System.currentTimeMillis() - shownAt < 2500) shownQ?.copyOf() else null
                 burstFirst = null
@@ -531,6 +564,78 @@ class ScanCameraActivity : ComponentActivity() {
         const val EXTRA_FILES = "files"
         /** 무음 찍기 때 이어서 떼어 낼 영상 장수(엔진이 맞춰 겹쳐 합친다 — 폰 카메라의 여러 장 합성과 같은 원리, 장수도 비슷하게) */
         const val BURST = 12
+        /** 이만큼 찍은 뒤 흐린 곳이 있으면 초점을 다시 맞춘다 */
+        const val FIRST = 7
+    }
+}
+
+/** 글자가 흐린 곳 찾기: 칸마다 가장 센 기울기 ÷ 명암차(또렷한 글자 0.5 안팎, 초점이 벗어나면 0.3 아래) */
+object Blur {
+    private const val N = 18
+
+    /** y: 밝기(w×h가 앞에), q: 종이 사각형(센서 방향 0..1, 없으면 전체) → 가장 흐린 글자들의 가운데(0..1). 고르게 또렷하면 null */
+    fun worst(y: ByteArray, w: Int, h: Int, q: FloatArray?): FloatArray? = try {
+        val t = max(w, h) / N
+        val nx = w / t; val ny = h / t
+        val r = FloatArray(nx * ny) { -1f }
+        val hist = IntArray(256); val gh = IntArray(256)
+        for (j in 0 until ny) for (i in 0 until nx) {
+            if (q != null && q.size >= 8 && !inside(q, (i + 0.5f) * t / w, (j + 0.5f) * t / h)) continue
+            hist.fill(0); gh.fill(0)
+            var n = 0
+            var yy = max(1, j * t)
+            while (yy < min(h - 1, (j + 1) * t)) {
+                var o = yy * w + max(1, i * t)
+                val end = yy * w + min(w - 1, (i + 1) * t)
+                while (o < end) {
+                    hist[y[o].toInt() and 255]++
+                    val gx = abs((y[o + 1].toInt() and 255) - (y[o - 1].toInt() and 255))
+                    val gy = abs((y[o + w].toInt() and 255) - (y[o - w].toInt() and 255))
+                    gh[max(gx, gy)]++
+                    n++; o += 2
+                }
+                yy += 2
+            }
+            fun pct(a: IntArray, p: Float): Int { var c = 0; val k = (n * p).toInt(); for (v in 0..255) { c += a[v]; if (c > k) return v }; return 255 }
+            val lo = pct(hist, 0.01f); val mid = pct(hist, 0.5f); val hi = pct(hist, 0.9f)
+            if (hi - lo < 40 || mid < hi - 25 || hi < 100) continue      // 글자가 든 종이 칸만(빈 곳·사진·책상을 뺀다)
+            r[j * nx + i] = pct(gh, 0.995f) / 2f / (hi - lo)
+        }
+        val seen = r.filter { it >= 0 }.sorted()
+        if (seen.size < 12) null else {
+            val best = seen[seen.size * 3 / 4]
+            // 흐린 칸이 붙어 있는 덩어리마다 재서 가장 심한 덩어리의 가운데로(흩어진 칸까지 평균하면 멀쩡한 가운데가 나온다)
+            val bad = BooleanArray(r.size) { r[it] >= 0 && r[it] <= 0.68f * best }
+            if (bad.count { it } < 0.05f * seen.size) return null
+            var top = 0f; var at: FloatArray? = null
+            val stack = IntArray(r.size)
+            for (s0 in r.indices) {
+                if (!bad[s0]) continue
+                var n = 0; var c = 0; var sx = 0f; var sy = 0f; var sw = 0f
+                stack[n++] = s0; bad[s0] = false
+                while (n > 0) {
+                    val o = stack[--n]; val i = o % nx; val j = o / nx
+                    val g = 0.68f * best - r[o] + 0.02f
+                    c++; sx += (i + 0.5f) * g; sy += (j + 0.5f) * g; sw += g
+                    for (dj in -1..1) for (di in -1..1) {
+                        val a = i + di; val b = j + dj
+                        if (a in 0 until nx && b in 0 until ny && bad[b * nx + a]) { bad[b * nx + a] = false; stack[n++] = b * nx + a }
+                    }
+                }
+                if (c >= 4 && sw > top) { top = sw; at = floatArrayOf(sx / sw * t / w, sy / sw * t / h) }
+            }
+            at
+        }
+    } catch (_: Throwable) { null }
+
+    private fun inside(q: FloatArray, x: Float, y: Float): Boolean {
+        var pos = 0; var neg = 0
+        for (i in 0 until 4) {
+            val a = i * 2; val b = (i + 1) % 4 * 2
+            val c = (q[b] - q[a]) * (y - q[a + 1]) - (q[b + 1] - q[a + 1]) * (x - q[a])
+            if (c > 0) pos++ else neg++
+        }
+        return pos == 0 || neg == 0
     }
 }
 

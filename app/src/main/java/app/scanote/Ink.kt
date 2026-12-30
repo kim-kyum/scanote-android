@@ -272,7 +272,7 @@ object Ink {
 
     /** 캔버스는 이미 쪽 좌표로 맞춰져 있어야 한다. */
     @Synchronized   // 붓(Paint)을 화면과 미리보기 일꾼이 같이 쓴다
-    fun draw(c: Canvas, s: Stroke, highlight: Boolean = false) {
+    fun draw(c: Canvas, s: Stroke) {
         if (uniform(s.tool)) {
             line.color = s.color
             line.alpha = (s.alpha * 255).toInt().coerceIn(0, 255)
@@ -292,11 +292,16 @@ object Ink {
             fill.color = s.color
             c.drawPath(s.path, fill)
         }
-        if (highlight) {
-            line.color = 0x553b82f6
-            line.strokeWidth = 2f
-            c.drawRect(s.bounds, line)
-        }
+    }
+
+    /** 고른 획: 상자 대신 획의 둘레를 은은하게(grow: 양쪽으로 번질 폭) */
+    @Synchronized
+    fun glow(c: Canvas, s: Stroke, grow: Float) {
+        line.pathEffect = null
+        line.color = Ui.SELECT_PALE
+        line.strokeWidth = (if (uniform(s.tool)) s.width else 0f) + 2 * grow
+        c.drawPath(s.path, line)
+        line.alpha = 255
     }
 
     // ───────────── 지우개·올가미 ─────────────

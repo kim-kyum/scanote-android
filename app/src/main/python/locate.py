@@ -158,6 +158,75 @@ def spines(small):
     return [i / W for i in out]
 
 
+def _seam(w, t):
+    """편 그림에서 골의 자리(줄마다 x). 글자를 지운 종이만의 밝기가 꺾이는 곳을 따라가되, 글자와 그림은 가로지르지 못한다.
+    (글 단의 끝도 세로로 곧아서, 밝기만 보면 골 대신 그것을 따라가 끝 글자가 잘렸다)"""
+    g = cv2.cvtColor(w, cv2.COLOR_BGR2GRAY)
+    H, W = g.shape
+    x0, x1 = int((t - 0.07) * W), min(W - 1, int((t + 0.07) * W))
+    pap = cv2.morphologyEx(g, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
+    ink = cv2.blur(((pap.astype(np.int16) - cv2.medianBlur(g, 3) > 14)).astype(np.float32), (9, 5))
+    pic = pap < 0.6 * np.percentile(pap, 80)                      # 닫아도 어두운 곳은 사진·띠
+    P = cv2.GaussianBlur(pap.astype(np.float32), (0, 0), sigmaX=1.0, sigmaY=6)
+    d = 5
+    a, b, m = P[:, x0 - d:x1 - d], P[:, np.minimum(np.arange(x0, x1) + d, W - 1)], P[:, x0:x1]
+    s = np.minimum(1, (np.maximum(0, np.minimum(a, b) - m) * 2 + np.abs(a - b)) / 14)
+    c = s - 6 * np.minimum(ink[:, x0:x1], 0.5) - 3 * cv2.dilate(pic.astype(np.uint8), np.ones((3, 9), np.uint8))[:, x0:x1]
+    back = np.zeros(c.shape, np.int8)
+    v = c[0].copy()
+    n = len(v)
+    for i in range(1, H):
+        k = np.stack([np.r_[-1e9, v[:-1]] - 0.25, v, np.r_[v[1:], -1e9] - 0.25])
+        j = k.argmax(0)
+        back[i] = j - 1
+        v = k[j, np.arange(n)] + c[i]
+    x = np.zeros(H, int)
+    x[-1] = int(v.argmax())
+    for i in range(H - 1, 0, -1):
+        x[i - 1] = x[i] + back[i, x[i]]
+    on = np.arange(H), x
+    if s[on].mean() < 0.12 or ink[on[0], x + x0].mean() > 0.06:   # 뚜렷한 골이 없다
+        return None
+    return cv2.GaussianBlur((x + x0).astype(np.float64)[:, None], (0, 0), 8, borderType=cv2.BORDER_REPLICATE)[:, 0]
+
+
+def gutter(img, r):
+    """세 변은 또렷한데 한 변만 가운데 골을 조금 넘어 옆쪽까지 들어간 펼친 책·신문(1061): 골을 위에서 아래로 따라가 거기서 끊는다.
+    모델이 짚은 휜 모양은 그대로 두고 가로로만 줄인다. 고칠 것이 없으면 받은 그대로"""
+    G, s, v = r
+    side = int(np.argmin(s))
+    rest = [s[i] for i in range(4) if i != side]
+    if side not in (1, 3) or s[side] > 0.6 or min(rest) < 0.9:
+        return r
+    w = warp(img, G, (400, 520))
+    if side == 3:
+        w = w[:, ::-1]
+    t = next((t for t in spines(w) if 0.8 < t < 0.985), None)
+    if t is None:
+        return r
+    w = warp(img, G, (800, 1040))
+    if side == 3:
+        w = w[:, ::-1]
+    x = _seam(w, t)
+    if x is None:
+        return r
+    H, W = w.shape[:2]
+    # 접힌 자리는 곧다. 구불구불한 대로 줄마다 가로로 늘리면 멀쩡하던 세로줄이 출렁인다 → 곧은 선으로 끊는다(글자를 자르지 않게 조금 바깥쪽)
+    y = np.arange(H) / H
+    p = np.polyfit(y, x, 1)
+    for _ in range(4):
+        p = np.polyfit(y, x, 1, w=1 / (1 + (np.abs(np.polyval(p, y) - x) / 4) ** 2))
+    e = float(np.percentile(x - np.polyval(p, y), 85))
+    cut = np.minimum(0.998, (np.polyval(p, np.linspace(0, 1, G.shape[0])) + max(0.0, e)) / W)
+    G = G if side == 1 else G[:, ::-1]
+    u = np.linspace(0, 1, G.shape[1])
+    G = np.stack([np.stack([np.interp(u * cut[i], u, G[i, :, j]) for j in (0, 1)], 1) for i in range(G.shape[0])])
+    G = G if side == 1 else G[:, ::-1]
+    s = list(s)
+    s[side] = 0.85
+    return G, s, max(v, _total(s))
+
+
 def _snap(lab, k, e, D):
     """변 위의 점들을 바로 둘레(±2.2%)에서 종이와 바닥이 가장 뚜렷이 갈리는 자리로 옮긴다. (점들, 뚜렷한가)"""
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(e, axis=0), axis=1))])
@@ -325,7 +394,7 @@ def _fill(img, m):
 
 def page_of(img, r, focal, aspect, max_side, a4=False, f=None):
     """찾은 종이(find의 결과)를 편 그림과 '곧은 종이인가'"""
-    f = f or flat_quad(img, r["grid"])
+    f = None if r.get("bent") else f or flat_quad(img, r["grid"])
     G = r["grid"]
     if f is not None:
         u, v = np.meshgrid(np.linspace(0, 1, 31), np.linspace(0, 1, 45))
@@ -480,7 +549,8 @@ def _find(runner, img, hint=None):
             break
     if best[2] < 0.9:
         best = _beside(runner, img, lab, k, best)
-    return dict(grid=best[0], sides=best[1], score=best[2])
+    cut = gutter(img, best) if best[2] < GOOD else best
+    return dict(grid=cut[0], sides=cut[1], score=cut[2], bent=cut is not best)      # bent: 골 쪽으로 말린 쪽(곧은 네모로 보지 않는다)
 
 
 def size(img, G, focal, aspect, max_side):

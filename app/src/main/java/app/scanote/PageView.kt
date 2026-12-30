@@ -145,7 +145,13 @@ class PageView(ctx: Context) : View(ctx) {
 
     // 고르기 도구: 고른 요소 표시(쪽 좌표)
     var marks: List<RectF> = emptyList()
-        set(v) { field = v; markOffset[0] = 0f; markOffset[1] = 0f; invalidate() }
+        set(v) { field = v; outline = null; markCells = null; markOffset[0] = 0f; markOffset[1] = 0f; invalidate() }
+    /** 고른 그림·도형의 실제 윤곽(쪽 좌표). 있으면 상자 대신 이것을 그린다. marks를 정한 뒤에 넣는다 */
+    var outline: Path? = null
+        set(v) { field = v; invalidate() }
+    /** 고른 표 칸들을 합친 모양. 옅게 칠하고 둘레만 두른다 */
+    var markCells: Path? = null
+        set(v) { field = v; invalidate() }
     var marksMovable = false
     private val markOffset = FloatArray(2)
     private var selDragging = false
@@ -262,7 +268,7 @@ class PageView(ctx: Context) : View(ctx) {
     private var selDown = FloatArray(2)
     private var selDownScreen = FloatArray(2)
     private var selDownTime = 0L
-    private val markFill = Paint().apply { color = 0x333B82F6 }
+    private val markFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.SELECT_PALE }
 
     var callback: Callback? = null
 
@@ -336,12 +342,20 @@ class PageView(ctx: Context) : View(ctx) {
     private val shadowPaint = Paint().apply { color = 0x22000000 }
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = 0xFF3B82F6.toInt(); strokeWidth = 2f
+        style = Paint.Style.STROKE; color = Ui.SELECT; strokeWidth = 2f
         pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f, 8f), 0f)
     }
     private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = 0xFF3B82F6.toInt(); strokeWidth = 2f
+        style = Paint.Style.STROKE; strokeWidth = 2f; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
+
+    /** 고른 것의 둘레: 흰 선을 깔고 그 위에 색 선(짙은 그림 위에서도 보이게) */
+    private fun ring(c: Canvas, p: Path, k: Float) {
+        selPaint.color = 0xE6FFFFFF.toInt(); selPaint.strokeWidth = Ui.dp(context, 4f) * k
+        c.drawPath(p, selPaint)
+        selPaint.color = Ui.SELECT; selPaint.strokeWidth = Ui.dp(context, 1.8f) * k
+        c.drawPath(p, selPaint)
     }
     private val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = 0x88666666.toInt(); strokeWidth = 2f
@@ -1228,22 +1242,21 @@ class PageView(ctx: Context) : View(ctx) {
         c.clipRect(page)
         if (paper.isNotEmpty() && paper != "plain") drawPaper(c)
         if (marks.isNotEmpty()) {
-            selPaint.strokeWidth = 2f / scale()
-            for (r0 in marks) {
-                val r = RectF(r0)
-                r.offset(markOffset[0], markOffset[1])
-                if (selScaling) {
-                    val u = marksBox()
-                    r.set(u.left + (r.left - u.left) * scaleK, u.top + (r.top - u.top) * scaleK, u.left + (r.right - u.left) * scaleK, u.top + (r.bottom - u.top) * scaleK)
-                }
-                c.drawRect(r, markFill)
-                c.drawRect(r, selPaint)
-            }
+            c.save()
+            var k = 1 / scale()
+            if (selScaling) { val u = marksBox(); c.scale(scaleK, scaleK, u.left, u.top); k /= scaleK }
+            c.translate(markOffset[0], markOffset[1])
+            val o = outline; val cs = markCells
+            if (o != null) ring(c, o, k)
+            else if (cs != null) { c.drawPath(cs, markFill); ring(c, cs, k) }
+            else { val rr = Ui.dp(context, 3f) * k; for (r in marks) c.drawRoundRect(r, rr, rr, markFill) }   // 글: 테두리 없이 옅은 바탕만
+            c.restore()
         }
         val sel = selection
         if (!hideInk) for ((i, s) in strokes.withIndex()) {
-            if (moving && i in sel) {
-                c.save(); c.translate(moveD[0], moveD[1]); Ink.draw(c, s); c.restore()
+            if (i in sel) {
+                c.save(); if (moving) c.translate(moveD[0], moveD[1])
+                Ink.glow(c, s, Ui.dp(context, 4f) / scale()); Ink.draw(c, s); c.restore()
             } else Ink.draw(c, s)
         }
         (snapped ?: currentStroke())?.let { Ink.draw(c, it) }
@@ -1255,19 +1268,12 @@ class PageView(ctx: Context) : View(ctx) {
                 // 점선 간격도 화면 크기에 맞춘다. 범위 지우개는 붉은 선 + 옅은 칠
                 val k = 1 / scale()
                 lassoPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(Ui.dp(context, 6f) * k, Ui.dp(context, 4f) * k), 0f)
-                lassoPaint.color = if (lassoErase) 0xFFC0392B.toInt() else 0xFF3B82F6.toInt()
+                lassoPaint.color = if (lassoErase) 0xFFC0392B.toInt() else Ui.SELECT
                 lassoPaint.strokeWidth = Ui.dp(context, 1.5f) * k
-                lassoFill.color = if (lassoErase) 0x22C0392B else 0x183B82F6
+                lassoFill.color = if (lassoErase) 0x22C0392B else 0x181F7A6B
                 c.drawPath(p, lassoFill)
                 c.drawPath(p, lassoPaint)
             }
-        }
-        selectionBounds()?.let {
-            val r = RectF(it)
-            if (moving) r.offset(moveD[0], moveD[1])
-            selPaint.strokeWidth = Ui.dp(context, 1.5f) / scale()
-            c.drawRect(r, markFill)
-            c.drawRect(r, selPaint)
         }
         eraserAt?.let {
             if (erasing || tool == TOOL_ERASER && !areaErase) {

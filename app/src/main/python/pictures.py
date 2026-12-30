@@ -1,0 +1,256 @@
+"""네모난 사진·그림은 통째로 사진 한 장(1061, 사용자: "사진을 펴서 넣는 시각요소는 사각형 형태인 경우가 많을텐데, 그러면 그 안에 있는 것은 하나도 변환하지 마").
+색 나누기로 가르면 흑백에 가까운 건물 사진, 흰 하늘이 든 사진이 회색 덩어리로 부서졌다. 가장 먼저 네모난 자리를 찾아, 그 안의 색이
+칠한 상자처럼 한두 가지로 설명되지 않으면 떼어 내고 자리를 비운다 → 다른 단계는 그 안을 아예 보지 못한다."""
+import cv2
+import numpy as np
+
+
+def _box(m):
+    """덩어리 가면(0/1)의 네모: 네 변 가운데 셋 넘게 반듯하면 (x0, y0, x1, y1), 아니면 None"""
+    h, w = m.shape
+    r, c = m.mean(1), m.mean(0)
+    rs, cs = np.flatnonzero(r > 0.5), np.flatnonzero(c > 0.5)
+    if len(rs) < 8 or len(cs) < 8:
+        return None
+    y0, y1, x0, x1 = rs[0], rs[-1] + 1, cs[0], cs[-1] + 1
+    q = m[y0:y1, x0:x1]
+    b = 3                                                      # 줄인 그림에서 가장자리 3px 안에 잉크가 있나
+    side = [q[:b].max(0).mean(), q[-b:].max(0).mean(), q[:, :b].max(1).mean(), q[:, -b:].max(1).mean()]
+    if sorted(side)[1] < (0.7 if q.mean() > 0.9 else 0.85) or min(side) < 0.45 or q.mean() < 0.72:   # 하늘이 하얗게 날아간 귀퉁이는 봐준다
+        return _hull(m)
+    # 네모 밖으로 삐져나온 것이 많으면(말풍선 꼬리, 이어진 다른 그림) 네모가 아니다
+    if m.sum() > 1.1 * q.sum():
+        return None
+    return int(x0), int(y0), int(x1), int(y1)
+
+
+def _hull(m):
+    """흰 벽·흰 하늘이 많아 둘레가 이 빠진 사진: 볼록하게 감싸면 거의 네모이고 한 변은 온전하다"""
+    h, w = m.shape
+    c, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    p = cv2.convexHull(np.vstack(c))
+    b = 3
+    if cv2.contourArea(p) < 0.86 * w * h or m.mean() < 0.55 or max(m[:b].max(0).mean(), m[-b:].max(0).mean(), m[:, :b].max(1).mean(), m[:, -b:].max(1).mean()) < 0.9:
+        return None
+    return 0, 0, w, h
+
+
+def _round(m):
+    """둥글게 오린 사진(학교 상징처럼): 옆에 붙은 이름표를 떼고 본 덩어리가 원·타원이면 (x0, y0, x1, y1)"""
+    h, w = m.shape
+    k = int(0.4 * min(h, w)) | 1
+    q = cv2.copyMakeBorder(m, k, k, k, k, cv2.BORDER_CONSTANT)
+    q = cv2.morphologyEx(q, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))[k:-k, k:-k]
+    n, cc, st, _ = cv2.connectedComponentsWithStats(q, connectivity=4)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st[1:, 4]))
+    x, y, a, b, area = (int(t) for t in st[i])
+    if max(a, b) > 2.5 * min(a, b) or area < 0.6 * m.sum():
+        return None
+    e = oval(a, b)
+    q = cc[y:y + b, x:x + a] == i
+    if (q & e).sum() <= 0.93 * (q | e).sum():
+        return None
+    # 이름표는 한쪽에만 붙는다. 여러 쪽으로 귀가 나온 것(방패 모양 교표)은 원이 아니다
+    g = max(2, int(0.03 * a))
+    far = m.copy()
+    x0, y0, x1, y1 = max(0, x - g), max(0, y - g), min(w, x + a + g), min(h, y + b + g)
+    far[y0:y1, x0:x1][oval(a + 2 * g, b + 2 * g)[y0 - y + g:y1 - y + g, x0 - x + g:x1 - x + g]] = 0
+    n, _, st, _ = cv2.connectedComponentsWithStats(far, connectivity=8)
+    return (x, y, x + a, y + b) if (st[1:, 4] > 0.0015 * a * b).sum() <= 1 else None
+
+
+def oval(w, h):
+    y, x = np.ogrid[:h, :w]
+    return ((x + 0.5 - w / 2) / (w / 2)) ** 2 + ((y + 0.5 - h / 2) / (h / 2)) ** 2 <= 1
+
+
+def _photo(lab, g, at=None):
+    """칠한 상자·표·선 그림이 아니라 사진인가 → (판정, 잰 값들). lab: 자리의 그림(L 0..100), g: 밝기"""
+    if at is None:
+        at = np.ones(g.shape, bool)
+    P = lab[at]
+    P = P[:: max(1, len(P) // 20000)]
+    # 가장 흔한 색 하나·셋이 얼마나 덮나
+    q = np.round(P / np.float32([5, 5, 5])).astype(np.int32)
+    _, i, n = np.unique(q @ np.int32([1, 1000, 1000000]), return_index=True, return_counts=True)
+    left, cover = np.ones(len(P), bool), []
+    for k in np.argsort(-n)[:12]:
+        near = left & (np.linalg.norm(P - P[i[k]], axis=1) < 7)
+        cover.append(near.mean())
+        left &= ~near
+    cover = sorted(cover, reverse=True)
+    white = float((P[:, 0] > 95).mean())
+    # 고운 결: 평탄하지도(칠) 뚜렷한 경계도(글자·선) 아닌 화소의 몫
+    d = cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)) / 4
+    mid = float(((d > 2.5) & (d < 22))[at].mean())
+    one, three = float(cover[0]), float(sum(cover[:3]))
+    return (one < 0.56 and three < 0.78 and mid > 0.3 and white < 0.45), (round(one, 2), round(three, 2), round(mid, 2), round(white, 2))
+
+
+def _split(on, X0, Y0, X1, Y1, k, v):
+    """바짝 붙은 사진 두 장은 사이의 흰 틈에서 나눈다"""
+    for ax, ln in ((0, X1 - X0), (1, Y1 - Y0)):
+        r = on.mean(ax)
+        n = len(r)
+        gap = np.flatnonzero(r < 0.12)
+        gap = gap[(gap > 0.2 * n) & (gap < 0.8 * n)]
+        if len(gap) and gap[-1] - gap[0] < 14 * v:
+            a, b = int(gap[0] / k), int(np.ceil((gap[-1] + 1) / k))
+            if ax == 0:
+                return [(X0, Y0, a, Y1 - Y0), (X0 + b, Y0, X1 - X0 - b, Y1 - Y0)]
+            return [(X0, Y0, X1 - X0, a), (X0, Y0 + b, X1 - X0, Y1 - Y0 - b)]
+    return [(X0, Y0, X1 - X0, Y1 - Y0)]
+
+
+def find(flat, u, why=None):
+    """네모나 둥근 사진들 [(x, y, w, h, 둥근가)]"""
+    H, W = flat.shape[:2]
+    k = min(1.0, 900.0 / W)
+    im = cv2.resize(flat, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(im.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    on = (np.linalg.norm(lab - np.float32([100, 0, 0]), axis=2) > 7).astype(np.uint8)
+    v = u * k
+    # 둘레의 글과 붙지 않게: 가늘게 이어진 것은 끊고, 속의 흰 틈은 메운다
+    r = max(1, int(round(2 * v)))
+    fat = cv2.morphologyEx(cv2.morphologyEx(on, cv2.MORPH_CLOSE, np.ones((2 * r + 1,) * 2, np.uint8)), cv2.MORPH_OPEN, np.ones((max(3, int(14 * v)),) * 2, np.uint8))
+    n, cc, st, _ = cv2.connectedComponentsWithStats(fat, connectivity=4)
+    out, maybe = [], []
+    for i in range(1, n):
+        x, y, w, h, a = (int(t) for t in st[i])
+        if min(w, h) < 60 * v or a < 0.5 * w * h or w * h > 0.75 * on.size:
+            continue
+        m = (cc[y:y + h, x:x + w] == i).astype(np.uint8)
+        c, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(m, c, -1, 1, cv2.FILLED)
+        b, rd = _round(m), True
+        if b is None:
+            b, rd = _box(m) if min(w, h) >= 85 * v else None, False
+        if b is None:
+            if why is not None:
+                why.append((int(x / k), int(y / k), int(w / k), int(h / k), "네모 아님"))
+            continue
+        x0, y0, x1, y1 = x + b[0], y + b[1], x + b[2], y + b[3]
+        e = max(2, int(3 * v))
+        q = lab[y0 + e:y1 - e, x0 + e:x1 - e]
+        ok, val = _photo(q, q[..., 0] * 2.55, oval(q.shape[1], q.shape[0]) if rd else None)
+        X0, Y0, X1, Y1 = max(0, int(x0 / k)), max(0, int(y0 / k)), min(W, int(np.ceil(x1 / k))), min(H, int(np.ceil(y1 / k)))
+        if why is not None:
+            why.append((X0, Y0, X1 - X0, Y1 - Y0, ("사진 " if ok else "") + str(val)))
+        if rd:
+            (out if ok and val[1] < 0.7 else maybe).append((X0, Y0, X1 - X0, Y1 - Y0, True))
+        elif ok and min(X1 - X0, Y1 - Y0) >= 85 * u:
+            out += [q + (False,) for q in _split(on[y0:y1, x0:x1], X0, Y0, X1, Y1, k, v)]
+    for q in maybe:                                            # 같은 줄에 같은 크기의 둥근 사진이 둘 넘으면 하늘뿐인 것도 그 형제다
+        if sum(p[4] and abs(p[1] - q[1]) < 0.12 * q[3] and abs(p[2] - q[2]) < 0.15 * q[2] for p in out) >= 2:
+            out.append(q)
+    return out
+
+
+def mask(shape, pics, grow=0):
+    """사진 자리의 가면"""
+    m = np.zeros(shape[:2], bool)
+    for x, y, w, h, rd in pics:
+        x0, y0, x1, y1 = max(0, x - grow), max(0, y - grow), min(shape[1], x + w + grow), min(shape[0], y + h + grow)
+        m[y0:y1, x0:x1] |= oval(x1 - x0, y1 - y0) if rd else True
+    return m
+
+
+def _edge(on, ax, near):
+    """사진 한 변의 자리를 줄마다: on(잉크 가면)에서 바깥부터 안으로 들어가며 처음 만나는 꽉 찬 자리. 부드러운 곡선으로 맞춘다. (곡선 값들, 어긋남) 또는 None"""
+    a = on if ax == 0 else on.T                                # 열마다 위에서 아래로 훑는 꼴로
+    if not near:
+        a = a[::-1]
+    h, w = a.shape
+    lim = max(4, int(0.3 * h))
+    c = np.cumsum(a[:lim + 6].astype(np.int32), 0)
+    run = c[6:] - c[:-6]                                        # 이어진 6px가 거의 잉크인 첫 자리
+    hit = run >= 5
+    ok = hit.any(0)
+    y = np.where(ok, hit.argmax(0) + 1, 0).astype(np.float64)
+    e = int(0.03 * w) + 1
+    ok[:e] = ok[-e:] = False
+    if ok.sum() < 0.6 * w:
+        return None
+    x = np.linspace(-1, 1, w)
+    wt = ok.astype(np.float64)
+    for _ in range(6):
+        p = np.polyfit(x, y, 4, w=wt)
+        r = np.abs(np.polyval(p, x) - y)
+        t = 1.5 + 2 * np.median(r[ok])
+        wt = ok / (1 + (r / t) ** 2)
+    v = np.polyval(p, x)
+    if (r[ok] < max(3.0, 0.006 * w)).mean() < 0.6:              # 변이 뚜렷하지 않다(하얗게 날아간 하늘)
+        return None
+    return (v if near else h - v), float(np.median(r[ok]))
+
+
+def sizes(pics, u):
+    """사진마다 나올 네모 (x0, y0, x1, y1): 살짝 눌린 원은 원으로, 비슷한 치수가 되풀이되면 하나로, 거의 나란한 것은 줄을 맞춘다"""
+    import fills
+    B = []
+    for x, y, w, h, rd in pics:
+        if rd and min(w, h) > fills.CIRCLE * max(w, h):
+            w2 = h2 = (w * h) ** 0.5
+        else:
+            w2, h2 = w, h
+        B.append([x + w / 2, y + h / 2, w2, h2])
+    for rd in (True, False):
+        I = [i for i, p in enumerate(pics) if p[4] == rd]
+        for G, (w, h) in fills.same_size([(B[i][2], B[i][3]) for i in I], 0.08 if rd else 0.05):
+            G = [I[g] for g in G]
+            if len(G) < 2:
+                continue
+            for i in G:
+                B[i][2:] = w, h
+            for ax in (0, 1):                                   # 같은 줄(칸)에 놓인 것끼리 가운데를 맞춘다
+                for i in G:
+                    J = [j for j in G if abs(B[j][ax] - B[i][ax]) < 8 * u]
+                    if len(J) > 1:
+                        c = float(np.median([B[j][ax] for j in J]))
+                        for j in J:
+                            B[j][ax] = c
+    return [(int(round(a - w / 2)), int(round(b - h / 2)), int(round(a - w / 2)) + int(round(w)), int(round(b - h / 2)) + int(round(h))) for a, b, w, h in B]
+
+
+def flat(src, q, u, to=None):
+    """사진 한 장을 제 테두리에 맞춰 편 그림: 네모는 네 변의 휜 곡선을 곧게, 원은 살짝 눌린 타원을 동그랗게. 속은 그대로 옮기기만 한다.
+    → (x, y, 그림). 변이 이미 곧거나 뚜렷하지 않으면 그대로 오린다"""
+    x, y, w, h, rd = q
+    H, W = src.shape[:2]
+    to = to or (x, y, x + w, y + h)
+
+    def put(im):
+        """정한 자리·크기로(쪽 밖으로는 나가지 않게)"""
+        tw, th = min(W, to[2] - to[0]), min(H, to[3] - to[1])
+        if im.shape[:2] != (th, tw):
+            im = cv2.resize(im, (tw, th), interpolation=cv2.INTER_CUBIC)
+        return min(max(0, to[0]), W - tw), min(max(0, to[1]), H - th), im.copy()
+    if rd:
+        return put(src[y:y + h, x:x + w])
+    m = 4                                                       # 둘레를 조금만 넓게(옆에 붙은 사진이 들지 않게)
+    x0, y0, x1, y1 = max(0, x - m), max(0, y - m), min(W, x + w + m), min(H, y + h + m)
+    part = src[y0:y1, x0:x1]
+    lab = cv2.cvtColor(part.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    on = np.linalg.norm(lab - np.float32([100, 0, 0]), axis=2) > 9
+    ph, pw = on.shape
+    base = (y - y0, y + h - y0, x - x0, x + w - x0)
+    E = [_edge(on, 0, True), _edge(on, 0, False), _edge(on, 1, True), _edge(on, 1, False)]
+    E = [np.full(pw if i < 2 else ph, float(base[i])) if e is None else e[0] for i, e in enumerate(E)]
+    mid = lambda e: e[int(0.03 * len(e)):int(np.ceil(0.97 * len(e)))]
+    if max(float(np.ptp(mid(e))) for e in E) < 2.0 * u or max(float(np.ptp(mid(e))) for e in E) > 0.25 * min(w, h):
+        return put(src[y:y + h, x:x + w])
+    # 나올 네모: 네 변의 가운데 자리
+    T, B, L, R = (float(np.median(mid(e))) for e in E)
+    X0, Y0, X1, Y1 = (int(round(v)) for v in (L, T, R, B))
+    if X1 - X0 < 0.8 * w or Y1 - Y0 < 0.8 * h:
+        return put(src[y:y + h, x:x + w])
+    gx, gy = np.meshgrid(np.arange(X0, X1, dtype=np.float32), np.arange(Y0, Y1, dtype=np.float32))
+    s, t = (gx - X0 + 0.5) / (X1 - X0), (gy - Y0 + 0.5) / (Y1 - Y0)
+    mx, my = gx, gy
+    at = lambda e, v: np.interp(np.clip(v, 0, len(e) - 1).ravel(), np.arange(len(e)), e).reshape(v.shape).astype(np.float32)
+    for _ in range(3):                                          # 마주 보는 두 변 사이를 고르게 나눈다
+        my = (1 - t) * at(E[0], mx) + t * at(E[1], mx)
+        mx = (1 - s) * at(E[2], my) + s * at(E[3], my)
+    return put(cv2.remap(part, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE))

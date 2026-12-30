@@ -76,7 +76,7 @@ class ObjSpan(private val bmp: Bitmap?, private val w: Float, private val up: Fl
         val k = px()
         val r = RectF(x, y - up * k, x + w * k, y + down * k)
         if (bmp != null) c.drawBitmap(bmp, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
-        else c.drawRect(r, Paint().apply { color = 0x333B82F6 })
+        else c.drawRect(r, Paint().apply { color = Ui.SELECT_PALE })
     }
 }
 

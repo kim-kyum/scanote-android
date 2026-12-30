@@ -1478,6 +1478,10 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                         File(f.parentFile, f.nameWithoutExtension + "_quad.txt").let { qf ->
                             if (qf.exists()) { qf.copyTo(File(p.dir(doc), "quad.txt"), overwrite = true); qf.delete() }
                         }
+                        // 초점을 두 군데 맞춰 찍었으면 둘째 초점의 첫 장 번호 → focus.txt
+                        File(f.parentFile, f.nameWithoutExtension + "_focus.txt").let { ff ->
+                            if (ff.exists()) { ff.copyTo(File(p.dir(doc), "focus.txt"), overwrite = true); ff.delete() }
+                        }
                         Engine.enqueue(this, doc, p)
                         f.delete()
                     }
