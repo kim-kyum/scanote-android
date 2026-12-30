@@ -1,0 +1,46 @@
+글꼴 318 한글 132 값 845264
+[8대 평균] 한 줄 31.8% 집안 38.2% 5안 65.5% 12안 80.8% | 한글 글꼴 한 줄 40.7% 12안 86.6% | 다섯 줄 모아 63.0% 5안 95.6%
+/home/runner/work/scanote-android/scanote-android/ci/font/train_font.py:92: DeprecationWarning: You are using the legacy TorchScript-based ONNX export. Starting in PyTorch 2.9, the new torch.export-based ONNX exporter has become the default. Learn more about the new export logic: https://docs.pytorch.org/docs/stable/onnx_export.html. For exporting control flow: https://pytorch.org/tutorials/beginner/onnx/export_control_flow_model_to_onnx_tutorial.html
+  torch.onnx.export(net, (torch.ones(1, 1, 48, 160),), out + "/font.onnx", input_names=["x"], output_names=["e"], dynamic_axes={"x": {0: "n", 3: "w"}, "e": {0: "n"}}, opset_version=13, dynamo=False)
+[0;93m2026-12-30 09:04:09.431217900 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+ONNX와 차이 1.9371509552001953e-07 크기 3414826
+== ../../got/font3-1/train.txt
+76분 1680걸음 80640줄 loss 2.576 맞힘 33.1% lr 1.9e-06
+79분 1750걸음 84000줄 loss 2.516 맞힘 34.6% lr 1.1e-06
+[배운 뒤] 한 줄 31.1% 집안 38.6% 5안 63.8% 12안 79.8% | 한글 글꼴 한 줄 39.4% 12안 85.1% | 다섯 줄 모아 60.8% 5안 93.8%
+줄 85488
+== ../../got/font3-2/train.txt
+76분 1988걸음 95424줄 loss 2.520 맞힘 34.9% lr 2.0e-06
+79분 2070걸음 99360줄 loss 2.491 맞힘 35.3% lr 1.1e-06
+[배운 뒤] 한 줄 31.5% 집안 38.6% 5안 65.0% 12안 80.9% | 한글 글꼴 한 줄 40.2% 12안 86.2% | 다섯 줄 모아 61.8% 5안 95.0%
+줄 101424
+== ../../got/font3-3/train.txt
+76분 2077걸음 99696줄 loss 2.503 맞힘 35.0% lr 2.0e-06
+79분 2162걸음 103776줄 loss 2.565 맞힘 34.8% lr 1.1e-06
+[배운 뒤] 한 줄 31.2% 집안 38.5% 5안 64.4% 12안 80.4% | 한글 글꼴 한 줄 41.5% 12안 85.5% | 다섯 줄 모아 60.3% 5안 95.5%
+줄 105744
+== ../../got/font3-4/train.txt
+75분 2644걸음 126912줄 loss 2.479 맞힘 35.6% lr 2.0e-06
+78분 2749걸음 131952줄 loss 2.477 맞힘 35.1% lr 1.1e-06
+[배운 뒤] 한 줄 32.4% 집안 39.8% 5안 64.9% 12안 81.2% | 한글 글꼴 한 줄 40.4% 12안 86.1% | 다섯 줄 모아 65.8% 5안 95.8%
+줄 134832
+== ../../got/font3-5/train.txt
+75분 2013걸음 96624줄 loss 2.508 맞힘 34.3% lr 2.0e-06
+78분 2093걸음 100464줄 loss 2.570 맞힘 32.9% lr 1.1e-06
+[배운 뒤] 한 줄 30.6% 집안 38.1% 5안 65.4% 12안 80.4% | 한글 글꼴 한 줄 39.6% 12안 85.6% | 다섯 줄 모아 60.0% 5안 96.2%
+줄 102576
+== ../../got/font3-6/train.txt
+75분 2063걸음 99024줄 loss 2.530 맞힘 34.8% lr 2.0e-06
+78분 2146걸음 103008줄 loss 2.502 맞힘 35.8% lr 1.1e-06
+[배운 뒤] 한 줄 32.5% 집안 39.5% 5안 64.5% 12안 80.5% | 한글 글꼴 한 줄 41.5% 12안 86.1% | 다섯 줄 모아 62.0% 5안 94.0%
+줄 105120
+== ../../got/font3-7/train.txt
+75분 2158걸음 103584줄 loss 2.459 맞힘 36.0% lr 2.0e-06
+79분 2246걸음 107808줄 loss 2.493 맞힘 34.2% lr 1.1e-06
+[배운 뒤] 한 줄 31.5% 집안 39.0% 5안 64.9% 12안 80.9% | 한글 글꼴 한 줄 40.4% 12안 85.6% | 다섯 줄 모아 60.3% 5안 95.2%
+줄 109968
+== ../../got/font3-8/train.txt
+75분 2026걸음 97248줄 loss 2.530 맞힘 33.9% lr 2.0e-06
+78분 2103걸음 100944줄 loss 2.523 맞힘 34.2% lr 1.1e-06
+[배운 뒤] 한 줄 30.2% 집안 37.9% 5안 64.6% 12안 80.7% | 한글 글꼴 한 줄 39.0% 12안 86.3% | 다섯 줄 모아 61.8% 5안 94.0%
+줄 102960
