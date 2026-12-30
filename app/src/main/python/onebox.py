@@ -454,6 +454,29 @@ def ghosts(texts, pools, W, H):
     return n
 
 
+def named(texts):
+    """이름 칸: ')번이름('은 언제나 ')번 이름('이고, 홀로 떨어진 닫는 괄호는 그 줄의 글과 같은 크기다. 고친 수"""
+    n = 0
+    for e in texts:
+        if e.get("rot"):
+            continue
+        t = re.sub(r"(?<=번)(?=이름)", " ", e["text"])
+        if t != e["text"]:
+            c = (e["x"] + edit._right(e)) / 2
+            e.update(text=t, fit=None)
+            e["x"] += c - (e["x"] + edit._right(e)) / 2
+            n += 1
+        if e["text"].strip() in ("(", ")"):
+            k = min((q for q in texts if q is not e and not q.get("rot") and re.search("[()]", q["text"]) and len(q["text"].strip()) > 1 and abs(q["y"] - e["y"]) < 0.3 * e["size"]),
+                    key=lambda q: abs(q["x"] - e["x"]), default=None)
+            if k is not None and 0.012 < abs(np.log(k["size"] / e["size"])) < 0.3:
+                c = (e["x"] + edit._right(e)) / 2
+                e.update(size=k["size"], face=k["face"], y=k["y"], wsp=0.0, fit=None)
+                e["x"] += c - (e["x"] + edit._right(e)) / 2
+                n += 1
+    return n
+
+
 def points(texts, gray):
     """시험지의 배점 '[4점]'은 문제 글보다 작게 찍는 일이 많다: 쪽의 배점들을 함께 재어 모두 같은 크기로. 줄 끝에 붙은 것은 떼어 낸다. 고친 수"""
     L = [e for e in texts if not e.get("rot") and POINT.search(e["text"])]

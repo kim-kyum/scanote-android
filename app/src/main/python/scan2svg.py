@@ -12040,6 +12040,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = onebox.spread(texts, gray_late)
         if n_:
             log(f"    띄어쓰기만 벌어진 제목의 크기를 바로잡음: {', '.join(n_)[:80]}")
+        n_ = onebox.named(texts)
+        if n_:
+            log(f"    이름 칸의 띄어쓰기·괄호 {n_}곳을 바로잡음")
         n_ = onebox.settle(texts, maths, gray_late, W, H)
         if n_:
             log(f"    밀려 놓인 글을 스캔의 자리로: {', '.join(str(k_[0]) for k_ in n_)[:160]}")

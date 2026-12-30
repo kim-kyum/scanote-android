@@ -223,6 +223,14 @@ e["wsp"] = (edit._right(r) - edit._right(e)) / 2
 Z = B + [e]
 onebox.points(Z, g)
 ok("배점과 한 크기로 잡힌 물음", e["text"] == "의 값은?" and abs(e["size"] / 30 - 1) < 0.01 and Z[-1]["text"] == "[3점]" and Z[-1]["size"] < 25.5 and edit._right(e) < Z[-1]["x"])
+e, P = T("상현", 300, 600), [[rect((362, 575, 386, 602))]]
+r = edit._right(e)
+ok("떨어진 끝 글자 붙이기", sweep._tail([e], (r + 3, 575, r + 28, 602), "달", (r + 3, 575, r + 28, 602), P, W, H) and e["text"] == "상현달")
+e = T("상현", 300, 600)
+ok("사전에 없으면 붙이지 않기", not sweep._tail([e], (r + 3, 575, r + 28, 602), "믜", (r + 3, 575, r + 28, 602), P, W, H) and e["text"] == "상현")
+E = [T(")번이름(", 300, 600), dict(T(")", 700, 600), size=34.0)]
+ok("이름 칸", onebox.named(E) == 2 and E[0]["text"] == ")번 이름(" and E[1]["size"] == 30)
+ok("큰 그림부터", [q[0] for q in lastlook._large([(1, 0, 5, 5, 0, 0), (2, 0, 90, 90, 0, 0)])] == [2, 1])
 import linetone
 E = [dict(T("흐린 그림 설명 한 줄입니다", 300, 800), bgr=c(110)), dict(T("정말 옅게 찍은 글 한 줄", 300, 900), bgr=c(110))]
 R = [T("검은 본문 한 줄입니다", 300, 200 + 100 * i) for i in range(6)]

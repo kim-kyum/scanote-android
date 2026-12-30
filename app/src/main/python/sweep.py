@@ -648,6 +648,26 @@ def _dark25(gray, b):
     return float(np.percentile(v, 25)) if v.size > 15 else None
 
 
+def _tail(texts, b, c, whole, pools, W, H):
+    """이름표에서 떨어져 나온 끝 글자('상현' + '달'): 붙여서 사전에 있는 말이 되면 그 글에 붙인다"""
+    for e in texts:
+        z, t = e["size"], e["text"].rstrip()
+        w = t.replace(" ", "")
+        if e.get("rot") or not re.fullmatch("[가-힣]{1,4}", w) or not -0.1 * z < b[0] - edit._right(e) < 0.8 * z or abs((b[1] + b[3]) / 2 - e["y"] + 0.35 * z) > 0.2 * z \
+                or not 0.55 * z < b[3] - b[1] < 1.2 * z or not (korean_lm.lexicon().known(w + c) or korean_lm.lexicon().backed(w + c)):
+            continue
+        q = dict(e, text=t + (" " if len(t) == 2 * len(w) - 1 > 1 else "") + c, fit=None)
+        k = q["text"].count(" ")
+        if k:
+            q["wsp"] = float(q.get("wsp") or 0) + (b[2] + 0.03 * z - edit._right(q)) / k
+        elif abs(edit._right(q) - b[2]) > 0.35 * z:
+            continue
+        e.update(q)
+        _drop(pools, whole, W, H)
+        return True
+    return False
+
+
 def words(texts, maths, images, pools, gray, u, W, H, read, S):
     """놓은 글 목록"""
     e0 = leftovers._body(texts)
@@ -692,6 +712,9 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
                 t = "(%d)" % ("①②③④⑤⑥⑦⑧⑨".index(t) + 1)
         c = t.replace(" ", "")
         if not c or _shaky(ink, t, low):
+            continue
+        if low >= 0.9 and re.fullmatch("[가-힣]", c) and _tail(texts, b, c, whole, pools, W, H):
+            said.append(c)
             continue
         if len(c) == 1 or w < 1.15 * s and len(c) < 3 and conf < 90:
             r = _lone(ink, b, c, F, small, texts)

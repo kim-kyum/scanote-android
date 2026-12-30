@@ -222,6 +222,11 @@ def beside(q, images, u, W, H):
     return False
 
 
+def _large(R):
+    """큰 그림부터: 큰 그림이 사진이 된 다음에야 거기 붙은 작은 조각(beside)을 알아본다"""
+    return sorted(R, key=lambda q: -(q[2] - q[0]) * (q[3] - q[1]))
+
+
 def _bad(q):
     """틀린 그림인가. 맞게 그린 그림은 거의 0이 나온다. 지시선 하나가 빠지고 화살촉이 깨진 판 그림이 0.015였다"""
     return q[4] >= 0.008 and q[5] >= 60
@@ -575,7 +580,7 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
     if n:
         S.log(f"    부서진 그림 {n}개를 닮은 짝의 모양으로")
         seen = find(texts, maths, images, shapes, illus, unread, rules, flat, u, S)
-    for x0, y0, x1, y1, k, area in kin(frames(seen, texts, maths, shapes, unread, illus, W, H, u), texts, maths, W, H, u):
+    for x0, y0, x1, y1, k, area in _large(kin(frames(seen, texts, maths, shapes, unread, illus, W, H, u), texts, maths, W, H, u)):
         if min(x1 - x0, y1 - y0) < 60 * u or x0 < 4 or y0 < 4 or x1 > W - 4 or y1 > H - 4 or (x1 - x0) * (y1 - y0) > 0.45 * W * H:
             continue                                       # 쪽 가장자리에 닿은 것은 옆쪽·그림자다
         part = k >= 0.001 and beside((x0, y0, x1, y1), images, u, W, H)
