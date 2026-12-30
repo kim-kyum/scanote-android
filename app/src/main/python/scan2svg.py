@@ -12152,9 +12152,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    붙여 읽은 낱말을 띄움: {', '.join(n_)[:160]}")
         n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_), \
             evenly.ends(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
-        k_ = evenly.titles(texts, faces or []), evenly.heavier(texts, faces or [], gray_late, S_)
+        k_ = evenly.heavier(texts, faces or [], gray_late, S_), evenly.titles(texts, faces or [])
         if any(k_):
-            log(f"    제목 {k_[0]}줄을 짝과 같은 굵기로, 굵은 글 {k_[1]}줄을 더 굵은 글꼴로")
+            log(f"    제목 {k_[1]}줄을 짝과 같은 굵기로, 굵은 글 {k_[0]}줄을 더 굵은 글꼴로")
         k_ = evenly.slanted(texts, gray_late, S_)
         if k_:
             log(f"    기울임꼴로 찍힌 줄: {', '.join(k_)[:160]}")

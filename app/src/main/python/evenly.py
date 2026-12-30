@@ -231,11 +231,24 @@ def heavier(texts, faces, gray, S):
     """굵은 글이 글꼴의 굵게(700)보다 더 굵게 찍힌 쪽: 같은 가족의 800이 줄마다 더 맞으면 그쪽으로 함께. 700이 맞는 프린트 열 장은
     점수 차 -0.02~0.002에 잉크가 남고(+0.06~), 신문은 +0.02에 잉크가 모자란다(-0.11). 고친 수"""
     import facefix
-    B = {}
+    B, big, n = {}, 2.2 * float(np.median([e["size"] for e in texts] or [1])), 0
     for e in texts:
-        if _flat(e) and e["face"].weight == 700 and not e["face"].italic and np.max(e["bgr"]) < 190:
+        if e["size"] > big and _flat(e) and _n(e) >= 4 and e["face"].weight == 700 and not e["face"].italic and np.max(e["bgr"]) < 190:
+            # 큰 제목은 번짐이 적어 한 줄로도 잴 수 있다
+            up = next((f for f in faces if f.family == e["face"].family and f.weight == 800 and not f.italic), None)
+            f = facefix._fit(e, gray, S) if up is not None else None
+            a, b = (f.fine(e["face"]), f.fine(up)) if f is not None else (None, None)
+            if DBG is not None and a and b:
+                DBG.append((e["text"][:10], round(b["score"] - a["score"], 3), round(facefix._mass(f, a), 2), round(facefix._mass(f, b), 2)))
+            if a and b and b["score"] > a["score"] + 0.003 and facefix._mass(f, a) < -0.07 and abs(facefix._mass(f, b)) < 0.12:
+                r = edit._right(e)
+                e.update(face=up, fit=None)
+                k = e["text"].count(" ")
+                if k:
+                    e["wsp"] = float(e.get("wsp") or 0) + (r - edit._right(e)) / k
+                n += 1
+        elif _flat(e) and e["face"].weight == 700 and not e["face"].italic and np.max(e["bgr"]) < 190:
             B.setdefault(e["face"].family, []).append(e)
-    n = 0
     for fam, L in B.items():
         up = next((f for f in faces if f.family == fam and f.weight == 800 and not f.italic), None)
         long = sorted((e for e in L if _n(e) >= 4), key=lambda e: -_n(e))[:16]
@@ -264,7 +277,7 @@ def heavier(texts, faces, gray, S):
 
 def titles(texts, faces):
     """위아래로 이어진 큰 제목 두 줄은 한 글꼴이다(한 줄만 보통 굵기가 됐다). 굵은 쪽으로. 고친 수"""
-    L = [e for e in texts if _flat(e) and _n(e) >= 3]
+    L = [e for e in texts if _flat(e) and _n(e) >= 2]
     if len(L) < 5:
         return 0
     mid, n = float(np.median([e["size"] for e in L])), 0
@@ -272,9 +285,11 @@ def titles(texts, faces):
     for a in big:
         for b in big:
             s = max(a["size"], b["size"])
-            if a is b or not 0.9 * s < abs(b["y"] - a["y"]) < 1.7 * s or abs(a["x"] - b["x"]) > 0.4 * s or abs(a["size"] / b["size"] - 1) > 0.12:
+            under = 0.9 * s < abs(b["y"] - a["y"]) < 1.7 * s and abs(a["x"] - b["x"]) < 0.4 * s
+            beside = abs(b["y"] - a["y"]) < 0.25 * s and min(abs(b["x"] - edit._right(a)), abs(a["x"] - edit._right(b))) < 0.7 * s      # 한 줄이 토막 난 것
+            if a is b or not (under or beside) or abs(a["size"] / b["size"] - 1) > 0.12:
                 continue
-            if a["face"].weight >= 600 > b["face"].weight and all(a["face"].supports(c) for c in b["text"] if not c.isspace()):
+            if a["face"].weight >= 600 and a["face"].weight > b["face"].weight and all(a["face"].supports(c) for c in b["text"] if not c.isspace()):
                 r = edit._right(b)
                 b.update(face=a["face"], fit=None)
                 k = b["text"].count(" ")

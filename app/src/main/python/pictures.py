@@ -235,6 +235,14 @@ def _line(lab, maybe, k, W, H):
             return lab[max(0, int((y - q) * k)):int((y + q) * k), max(0, int((x - q) * k)):int((x + q) * k)]
         if not any(_photo(p, p[..., 0] * 2.55, oval(p.shape[1], p.shape[0]))[0] for p in (cell(*c) for c in C)):
             continue
+        def full(x, y, q):
+            """초점이 나가 번진 테두리까지: 바로 바깥이 거의 다 흰 가장 작은 원(새 사진 옆에 푸른 테가 남았다)"""
+            for z in np.arange(1.0, 1.13, 0.02):
+                p = cv2.remap(lab, np.float32((x + q * z * np.cos(t)) * k)[None], np.float32((y + q * z * np.sin(t)) * k)[None], cv2.INTER_LINEAR)[0]
+                if (np.linalg.norm(p - white, axis=1) < 6).mean() > 0.93:
+                    return q * z
+            return q
+        C = [(x, y, full(x, y, q)) for x, y, q in C]
         out = [(int(round(x - q)), int(round(y - q)), int(round(2 * q)), int(round(2 * q)), True) for x, y, q in C]
         at = [c[0] for c in C]
         for x in [at[0] + n * d for n in range(-6, 12)]:
