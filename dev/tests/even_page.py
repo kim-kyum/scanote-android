@@ -128,5 +128,58 @@ y0, y1, x0, x1 = 270, 320, int(a) - 2, int(c) + 4
 g[y0:y1, x0:x1] = cv2.GaussianBlur(g[y0:y1, x0:x1], (0, 0), 3.2)
 o = sweep.unsure(E, g, W, H)
 ok("흐린 엉뚱한 말은 스캔으로", len(o) == 1 and [e["text"] for e in E] == ["우리 학교는", "과학을 좋아한다"])
+# 느낌표·물음표
+E = [T("새 회장을 소개합니다!", 100, 300), T("무엇이 궁금한가요?", 100, 400), T("함께 읽어 보세요!", 100, 500)]
+g = cv2.cvtColor(page(E), cv2.COLOR_BGR2GRAY)
+for e, c in zip(E, "?!!"):
+    e["text"] = e["text"][:-1] + c
+evenly.bangs(E, g)
+ok("느낌표·물음표", [e["text"][-1] for e in E] == ["!", "?", "!"])
+
+# AI를 'A'·'시'로 읽은 것
+E = [T("최근 AI 기술과 AI 모델이 늘었다", 100, 300), T("이처럼 AI 기술의 영향이 크다", 100, 400), T("이러한 시 한 편을 읽었다", 100, 500), T("AI의 대중화는 빠르다", 100, 600), T("물질 A와 B를 섞는다", 100, 700)]
+g = cv2.cvtColor(page(E), cv2.COLOR_BGR2GRAY)
+E[1]["text"], E[3]["text"] = "이처럼 시 기술의 영향이 크다", "A의 대중화는 빠르다"
+evenly.initials(E, g, S)
+ok("AI 되찾기", [e["text"][:6] for e in E] == ["최근 AI ", "이처럼 AI", "이러한 시 ", "AI의 대중", "물질 A와 "])
+
+import lastlook
+
+# 손으로 그린 제호는 그림으로, 큰 제목은 글자로
+E = [T(f"본문 줄이 이어진다 {i}번", 100, 900 + 40 * i) for i in range(12)] + [T("큰 제목은 글자로", 100, 700, 90, BOLD), T("소리소시", 100, 300, 120, BOLD)]
+im5 = page(E)
+for x in (130, 260, 370, 480):
+    cv2.circle(im5, (x, 352), 24, (20, 20, 20), 12, cv2.LINE_AA)
+pics = []
+got = lastlook.logos(E, [], pics, [[]], im5, W / 1654, W, H, S)
+ok("로고는 그림으로", got == ["소리소시"] and len(pics) == 1 and len(E) == 13)
+
+# 어두운 띠 속의 못 읽은 흰 글자: 밑에 사진이 깔려 있어도 스캔 그대로
+im6 = np.full((H, W, 3), 255, np.uint8)
+im6[500:560, 300:420] = (92, 87, 138)
+for x in (320, 345, 370, 395):
+    cv2.putText(im6, "E", (x - 8, 540), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 3)
+rect = dict(type="rect", x=300.0, y=500.0, w=120.0, h=60.0, bgr=np.array([92, 87, 138], np.uint8), rx=0.0)
+under = dict(type="image", id="i1", x=200, y=450, bgr=im6[450:700, 200:700].copy(), alpha=np.full((250, 500), 255, np.uint8))
+Z, pics = [rect], [under]
+ok("띠 속의 흰 글자", len(lastlook.lost_white([], [], pics, [Z], im6, W / 1654, W, H)) == 1 and not Z and len(pics) == 2)
+
+# 사진 옆에 나란한 하얀 사진
+rng = np.random.default_rng(3)
+im7 = np.full((H, W, 3), 255, np.uint8)
+a = cv2.GaussianBlur(rng.integers(0, 255, (400, 420, 3)).astype(np.float32), (0, 0), 9)
+im7[1000:1400, 200:620] = np.clip((a - 127) * 9 + 120, 0, 255)
+b = np.full((400, 420, 3), 238, np.uint8)
+for k in range(9):
+    cv2.rectangle(b, (int(rng.integers(0, 340)), 44 * k), (int(rng.integers(341, 420)), 44 * k + 30), tuple(int(v) for v in rng.integers(60, 220, 3)), -1)
+b[:14], b[-14:], b[:, 380:392] = 150, (190, 160, 150), 170
+im7[1000:1400, 640:1060] = b
+only = im7.copy()
+only[1000:1400, 640:1060] = page([T("가나다라 마바사 아자차", 650, 1030 + 40 * i) for i in range(10)])[1000:1400, 640:1060]
+why = []
+ok("사진 옆의 사진", len(pictures.find(im7, W / 1654, why)) == 2)
+if os.environ.get("SHOW"):
+    print(why)
+ok("사진 옆의 글 단은 아니다", len(pictures.find(only, W / 1654)) == 1)
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))

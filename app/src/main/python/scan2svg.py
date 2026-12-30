@@ -12124,12 +12124,25 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = evenly.circled(texts, gray_late)
         if n_:
             log(f"    스캔에 동그라미가 없는 번호를 뺌: {', '.join(n_)[:120]}")
+        n_ = evenly.bangs(texts, gray_late)
+        if n_:
+            log(f"    느낌표·물음표를 모양으로 바로잡음: {', '.join(n_)[:160]}")
+        n_ = evenly.initials(texts, gray_late, S_)
+        if n_:
+            log(f"    AI로 바로잡음: {', '.join(n_)[:160]}")
         n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_), \
             evenly.ends(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
         if any(n_):
             log(f"    쪽 전체를 고르게: 글자색 {n_[0]}줄, 세로 막대 {n_[1]}줄, 글자의 획을 줄로 본 것 {n_[2]}개, 글꼴·굵기 {n_[3]}줄, 두 끝 {n_[4]}줄")
     except Exception as e:
         log(f"    ! 쪽 전체 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import lastlook
+        n_ = lastlook.logos(texts, maths, images, [shapes, illus, unread], flat, u, W, H, sys.modules[__name__])
+        if n_:
+            log(f"    글꼴로 못 그리는 로고를 그림으로: {', '.join(n_)[:80]}")
+    except Exception as e:
+        log(f"    ! 로고 검사 실패({type(e).__name__}: {str(e)[:120]})")
     for m_ in maths:                                       # 식에 넣은 큰 중괄호가 선·그림으로도 남은 것
         b_ = m_.pop("_brace", None)
         if b_:

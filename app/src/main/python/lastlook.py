@@ -376,6 +376,61 @@ def _clear(im, keep=None):
     return out
 
 
+def logos(texts, maths, images, pools, flat, u, W, H, S):
+    """손으로 그린 제호·로고(신문의 '송련소식')를 글꼴로 바꾼 것: 아주 큰 글을 그려 봤을 때 스캔의 잉크가 셋에 하나 가까이 남으면 글자가 아니라 그림이다.
+    진짜 제목은 잉크의 0.8 이상이 덮이고 로고는 0.6이었다. 사진으로 바꾼 글"""
+    L = [e for e in texts if not e.get("rot") and not e.get("rise") and "_rev" not in e and e["text"].strip()]
+    if len(L) < 5:
+        return []
+    mid = float(np.median([e["size"] for e in L for _ in e["text"].replace(" ", "")]))
+    gray, out = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), []
+    for e in L:
+        s = e["size"]
+        if s < 2.6 * mid or s < 60 * u or len(e["text"].replace(" ", "")) < 2:
+            continue
+        b, m = edit.bbox(e, W, H), int(0.6 * s)
+        x0, y0, x1, y1 = max(0, int(b[0]) - m), max(0, int(b[1]) - m), min(W, int(b[2]) + m), min(H, int(b[3]) + m)
+        q = dict(e, x=e["x"] - x0, y=e["y"] - y0, bgr=np.zeros(3, np.uint8), fit=None)
+        q.pop("id", None)
+        p = S.render([q], x1 - x0, y1 - y0)[..., 0] < 128
+        g = gray[y0:y1, x0:x1].astype(np.float32)
+        lo, hi = float(np.percentile(g, 2)), float(np.percentile(g, 95))
+        if hi - lo < 60 or not p.any():
+            continue
+        n, cc, st, _ = cv2.connectedComponentsWithStats((g < (lo + hi) / 2).astype(np.uint8), connectivity=8)
+        other = [edit.bbox(o, W, H) for o in list(texts) + list(maths) if o is not e]
+        keep = np.zeros(n, bool)
+        for i in range(1, n):
+            x, y, w, h = (int(v) for v in st[i][:4])
+            if max(w, h) < 0.03 * s or x <= 0 or y <= 0 or x + w >= x1 - x0 or y + h >= y1 - y0 or w > 4 * s or \
+                    any(o[0] - 2 <= x0 + x + w / 2 <= o[2] + 2 and o[1] <= y0 + y + h / 2 <= o[3] for o in other):
+                continue
+            keep[i] = True
+        k = keep[cc]
+        if not k.any():
+            continue
+        r = max(1, int(0.05 * s))
+        fat, best = np.ones((2 * r + 1,) * 2, np.uint8), 0.0
+        for dy in range(-2 * r, 2 * r + 1, r):
+            for dx in range(-2 * r, 2 * r + 1, r):
+                z = cv2.dilate(np.roll(np.roll(p, dy, 0), dx, 1).astype(np.uint8), fat) > 0
+                best = max(best, float((k & z).sum()) / float(k.sum()))
+        if best > 0.68:
+            continue
+        ys, xs = np.nonzero(k)
+        c = (x0 + int(xs.min()) - 3, y0 + int(ys.min()) - 3, x0 + int(xs.max()) + 4, y0 + int(ys.max()) + 4)
+        inside = lambda t: t[0] >= c[0] - 3 and t[1] >= c[1] - 3 and t[2] <= c[2] + 3 and t[3] <= c[3] + 3
+        for pool in pools:
+            pool[:] = [t for t in pool if "table" in t or not inside(edit.bbox(t, W, H))]
+        texts[:] = [t for t in texts if t is not e]
+        im = flat[c[1]:c[3], c[0]:c[2]].copy()
+        near = cv2.dilate(k.astype(np.uint8), np.ones((7, 7), np.uint8))[c[1] - y0:c[3] - y0, c[0] - x0:c[2] - x0] > 0
+        im[~near[: im.shape[0], : im.shape[1]]] = 255
+        images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=c[0], y=c[1], bgr=im, alpha=np.full(im.shape[:2], 255, np.uint8)))
+        out.append(e["text"])
+    return out
+
+
 def lost_white(texts, maths, images, pools, flat, u, W, H):
     """어두운 띠 속의 흰 글자를 끝내 못 읽어 사라진 것(옆 띠의 글자가 인쇄 때 반쯤 잘렸다): 띠를 스캔 그대로 둔다. 바꾼 상자들"""
     R = []
@@ -389,7 +444,7 @@ def lost_white(texts, maths, images, pools, flat, u, W, H):
     for z in pools:
         look(z)
     out, gray = [], cv2.GaussianBlur(flat.min(2), (0, 0), 0.7 * u)
-    busy = [edit.bbox(e, W, H) for e in list(texts) + list(maths) + list(images)]
+    busy = [edit.bbox(e, W, H) for e in list(texts) + list(maths)]      # 사진은 도형 밑에 깔리므로 띠 속의 글자를 보여 주지 못한다(신문의 '교조')
     for r in R:
         x0, y0, x1, y1 = [int(v) for v in edit.bbox(r, W, H)]
         if min(x1 - x0, y1 - y0) < 20 * u or (x1 - x0) * (y1 - y0) > 0.06 * W * H or any(min(q[2], x1) > max(q[0], x0) and min(q[3], y1) > max(q[1], y0) for q in busy):

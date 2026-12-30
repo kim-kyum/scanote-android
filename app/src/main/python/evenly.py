@@ -126,6 +126,95 @@ def circled(texts, gray):
     return out
 
 
+_AI = re.compile(r"(?<![A-Za-z가-힣\d])(A[l1I|]?|시)(?=$|[\s·,.)」』-]|(?:의|와|를|가|는|로|도|에|인|및)(?![가-힣]))")
+
+
+def _like(e, text, x, size, gray, S, W, H, span):
+    """x에서 시작하는 낱말을 그렸을 때 스캔과 닮은 정도(자리를 조금씩 옮겨 가장 좋은 값)"""
+    s = size
+    m = int(0.45 * s)
+    x0, x1, y0, y1 = int(x) - m, int(x + span) + m, int(e["y"] - 0.95 * s), int(e["y"] + 0.25 * s)
+    if x0 < 0 or y0 < 0 or x1 > W or y1 > H:
+        return -1.0
+    q = dict(e, text=text, x=x - x0 + 0.0, y=e["y"] - y0, wsp=0.0, fit=None, bgr=np.zeros(3, np.uint8))
+    q.pop("id", None)
+    pic = cv2.GaussianBlur(255.0 - S.render([q], x1 - x0, y1 - y0)[..., 0].astype(np.float32), (0, 0), 0.06 * s)
+    scan = 255.0 - gray[y0:y1, x0:x1].astype(np.float32)
+    r = cv2.matchTemplate(scan, pic[int(0.08 * s):-int(0.08 * s) or None, m - int(0.1 * s):-(m - int(0.1 * s))], cv2.TM_CCOEFF_NORMED)
+    return float(r.max())
+
+
+def initials(texts, gray, S):
+    """AI를 다루는 글에서 'A의', '시 기술', 'Al'로 읽힌 AI. 쪽에 또렷이 읽힌 AI가 드물수록 더 엄하게 보고(하나도 없으면 'A'만: '시'·'Al'은 진짜 낱말·알루미늄일 수 있다), 그려 봐서 스캔과 더 닮을 때만 바꾼다. 바꾼 토막"""
+    known = sum(len(re.findall(r"(?<![A-Za-z])AI(?![A-Za-z])", e["text"])) for e in texts)
+    H, W = gray.shape[:2]
+    out = []
+    for e in texts:
+        if not _flat(e):
+            continue
+        for m in reversed(list(_AI.finditer(e["text"]))):
+            t = e["text"]
+            if m.group(1) == "AI" or not known and m.group(1) != "A":
+                continue
+            end = re.match(r"[가-힣]*", t[m.end():]).end() + m.end()
+            xs = edit.char_layout(e)[0]
+            x, s = xs[m.start()][0], e["size"]
+            old, neu = t[m.start():end], "AI" + t[m.end():end]
+            span = max(edit._right(dict(e, text=k, x=0.0, wsp=0.0, fit=None)) for k in (old, neu))
+            a, b = (max(_like(e, k, x + d * s, s, gray, S, W, H, span) for d in (-0.25, 0.0, 0.25)) for k in (old, neu))
+            if DBG is not None:
+                DBG.append((t[max(0, m.start() - 6):end + 4], old, round(a, 2), round(b, 2)))
+            if b < a + (0.0 if m.group(1) in ("Al", "A1", "A|") else 0.05 if known > 1 else 0.12 if known else 0.2) or b < 0.45:
+                continue
+            r = edit._right(e)
+            e.update(text=t[:m.start()] + neu + t[end:], fit=None)
+            k = e["text"].count(" ")
+            if k:
+                e["wsp"] = float(np.clip(float(e.get("wsp") or 0) + (r - edit._right(e)) / k, -0.15 * s, 1.5 * s))
+            out.append(t[max(0, m.start() - 4):end + 3])
+    return out
+
+
+def bangs(texts, gray):
+    """'소개합니다!'가 '소개합니다?'로: 우리 읽기는 느낌표를 물음표로 자주 읽는다. 느낌표는 제 키의 3분의 1보다 가늘고 물음표는 반이 넘는다.
+    줄 끝에 찍힌 마지막 기호의 폭으로 가린다. 바꾼 글"""
+    H, W = gray.shape[:2]
+    out = []
+    for e in texts:
+        t = e["text"]
+        if not _flat(e) or t[-1:] not in "?!" or _n(e) < 3 or t[-2] in "?! ":
+            continue
+        s, xs = e["size"], edit.char_layout(e)[0]
+        x0, x1 = int(xs[len(t) - 1][0] - 0.45 * s), int(edit._right(e) + 0.6 * s)
+        y0, y1 = int(e["y"] - 0.95 * s), int(e["y"] + 0.12 * s)
+        if x0 < 0 or y0 < 0 or x1 > W or y1 > H:
+            continue
+        g = cv2.resize(gray[y0:y1, x0:x1].astype(np.float32), None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        lo, hi = float(np.percentile(g, 2)), float(np.percentile(g, 90))
+        if hi - lo < 50:
+            continue
+        k = g < (lo + hi) / 2
+        col = np.nonzero(k.sum(0) >= 2)[0]
+        if not len(col) or col[-1] >= k.shape[1] - 2:
+            continue
+        a = b = int(col[-1])                              # 줄의 마지막 잉크 덩어리
+        for v in col[::-1]:
+            if a - v > 2:
+                break
+            a = int(v)
+        rows = np.nonzero(k[:, a:b + 1].any(1))[0]
+        w, h = (b - a + 1) / 3, (rows[-1] - rows[0] + 1) / 3
+        if DBG is not None:
+            DBG.append((t[-6:], round(w / s, 2), round(h / s, 2)))
+        if not 0.5 * s < h < 1.0 * s:                    # 점 하나이거나 옆 글자와 붙었다
+            continue
+        c = "!" if w < 0.3 * h else "?" if 0.42 * h < w < 0.85 * h else t[-1]
+        if c != t[-1]:
+            e.update(text=t[:-1] + c, fit=None)
+            out.append(e["text"][-8:])
+    return out
+
+
 def bars(texts, gray):
     """말 사이에 홀로 선 가는 세로 막대: 셋 이상 되풀이될 때만 '|'로. 고친 수"""
     tok = re.compile(r"(?:(?<=[)\]])\s?|^)[ⅠIl|ㅣ∣](?=\s?[가-힣]|\s*$)")

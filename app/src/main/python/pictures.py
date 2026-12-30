@@ -145,7 +145,48 @@ def find(flat, u, why=None):
     for q in maybe:                                            # 같은 줄에 같은 크기의 둥근 사진이 둘 넘으면 하늘뿐인 것도 그 형제다
         if sum(p[4] and abs(p[1] - q[1]) < 0.12 * q[3] and abs(p[2] - q[2]) < 0.15 * q[2] for p in out) >= 2:
             out.append(q)
+    out += _pair(lab, on, [p for p in out if not p[4]], k, v, W, H, why)
     return out + _row(lab, [p for p in out if p[4]], k, W, H)
+
+
+def _pair(lab, on, rects, k, v, W, H, why=None):
+    """네모난 사진 바로 옆에 위아래 높이가 똑같이 놓인 사진: 흰 옷·흰 종이를 찍은 것은 거의 하얘서 혼자서는 사진인 줄 모른다.
+    글 단이나 표와 달리 안에 빈 가로줄이 없고, 색과 중간 밝기가 섞여 있다"""
+    out = []
+    g = lab[..., 0]
+    for x, y, w, h, _ in rects:
+        y0, y1 = int(y * k), int((y + h) * k)
+        for side in (1, -1):
+            a = int((x + w) * k) + 1 if side > 0 else int(x * k) - 1
+            c = on[y0:y1, a:] if side > 0 else on[y0:y1, :a][:, ::-1]
+            ink = c.mean(0) > 0.02
+            at = np.nonzero(ink)[0]
+            at = at[at >= max(1, int(2 * v))]              # 사진의 끝이 조금 삐져나온 것은 넘긴다
+            if not len(at) or at[0] > 22 * v:
+                continue
+            s = e = int(at[0])
+            for q in at:                                  # 빈 세로 틈이 나올 때까지
+                if q - e > 9 * v:
+                    break
+                e = int(q)
+            n = e - s + 1
+            if not 0.45 * h * k < n < 1.8 * h * k:
+                continue
+            p = slice(a + s, a + e + 1) if side > 0 else slice(a - e - 1, a - s)
+            q, m, z = lab[y0:y1, p], g[y0:y1, p], on[y0:y1, p]
+            t = max(2, int(0.04 * h * k))
+            full = (z[t:-t, t:-t].mean(1) > 0.01).mean()                      # 빈 가로줄이 없는 정도
+            edge = min(z[:t].any(0).mean(), z[-t:].any(0).mean())             # 위아래 끝까지 찬 정도
+            over = max((on[max(0, y0 - 3 * t):max(1, y0 - t), p]).mean(), (on[y1 + t:y1 + 3 * t, p]).mean() if y1 + t < on.shape[0] else 0.0)
+            hue, mid = float((np.hypot(q[..., 1], q[..., 2]) > 12).mean()), float(((m > 35) & (m < 92)).mean())
+            ok = full > 0.985 and edge > 0.6 and over < 0.5 and hue > 0.08 and mid > 0.2
+            if why is not None:
+                why.append((int(p.start / k), y, int(n / k), h, ("옆 사진 " if ok else "옆 ") + str([round(float(r), 2) for r in (full, edge, over, hue, mid)])))
+            if ok:
+                X0, X1 = max(0, int(p.start / k)), min(W, int(np.ceil(p.stop / k)))
+                if not any(min(X1, r[0] + r[2]) - max(X0, r[0]) > 0 and min(y + h, r[1] + r[3]) - max(y, r[1]) > 0 for r in rects + out):
+                    out.append((X0, y, X1 - X0, h, False))
+    return out
 
 
 def _row(lab, rounds, k, W, H):
