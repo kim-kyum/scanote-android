@@ -194,6 +194,18 @@ ok("사진에 붙은 조각", lastlook.beside((450, 230, 520, 295), im, 1.0, W, 
 import joints
 P = [[rect((10, H - 26, 150, H - 17)), rect((300, H - 60, 340, H - 40))]]
 ok("책상이 비스듬히 보인 자리", joints.rim(P, 1.0, W, H) == 1 and len(P[0]) == 1)
+g = np.full((400, 400), 250, np.uint8)
+cv2.line(g, (60, 20), (52, 380), 90, 3)
+cv2.line(g, (200, 100), (200, 124), 60, 4)
+z = sweep._unruled(g, 28)
+ok("글줄 옆의 긴 테두리 지우기", z[:, 40:75].min() > 225 and z[112, 200] < 100)
+import linetone
+E = [dict(T("흐린 그림 설명 한 줄입니다", 300, 800), bgr=c(110)), dict(T("정말 옅게 찍은 글 한 줄", 300, 900), bgr=c(110))]
+R = [T("검은 본문 한 줄입니다", 300, 200 + 100 * i) for i in range(6)]
+g = draw([dict(E[0], bgr=c(0)), E[1]] + R)
+f = cv2.merge([cv2.GaussianBlur(g, (0, 0), 2.2)] * 3)
+n = linetone.black_text(E + R, f, scan2svg)
+ok("흐려서 옅은 검은 글", n == 1 and E[0]["bgr"].max() == 0 and E[1]["bgr"].max() == 110)
 import proof
 e = T("NaCl", 300, 300)
 g = draw([e])

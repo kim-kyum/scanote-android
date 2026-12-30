@@ -12034,6 +12034,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 그림 마지막 검사 실패({type(e).__name__}: {str(e)[:120]})")
     try:
+        import linetone
+        n_ = linetone.black_text(texts, flat, sys.modules[__name__])
+        if n_:
+            log(f"    흐려서 회색으로 보인 검은 글 {n_}줄을 검은색으로")
+    except Exception as e:
+        log(f"    ! 글 색 다시 재기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
         import onebox
         n_ = onebox.tops(texts, [shapes, illus], W, H)
         if n_:

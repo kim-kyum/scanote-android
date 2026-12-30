@@ -248,6 +248,19 @@ def unsure(texts, gray, W, H):
     return out
 
 
+def _unruled(soft, s):
+    """글줄보다 훨씬 긴 세로선(표·칸의 테두리)을 지운 것: 조금 기운 테두리의 한 토막이 '글줄 앞의 흐린 낱말'로 오려졌다(시험지의 이름 칸)"""
+    bg = cv2.medianBlur(cv2.resize(soft, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA), 21)
+    bg = cv2.resize(bg, soft.shape[::-1], interpolation=cv2.INTER_LINEAR)
+    on = cv2.dilate((soft.astype(np.int16) < bg.astype(np.int16) - 25).astype(np.uint8), np.ones((1, 3), np.uint8))
+    line = cv2.morphologyEx(on, cv2.MORPH_OPEN, np.ones((int(2.4 * s) | 1, 1), np.uint8))
+    wide = cv2.morphologyEx(line, cv2.MORPH_OPEN, np.ones((1, int(0.5 * s) | 1), np.uint8))      # 굵은 칠은 선이 아니다
+    line = cv2.dilate(line & (1 - wide), np.ones((1, 7), np.uint8)) > 0
+    out = soft.copy()
+    out[line] = bg[line]
+    return out
+
+
 def patches(texts, maths, images, pools, gray, u, W, H, read, S):
     """초점이 나가 끝내 못 읽은 낱말: 뭉개진 얼룩으로 따라 그리지 않고 그 자리의 스캔을 그대로 둔다(사용자: "안 될 것 같으면 그냥 그 사진을"). 넣은 수"""
     e0 = leftovers._body(texts)
@@ -275,7 +288,7 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
             continue
         got.append(list(b))
     # 글줄의 앞뒤·틈: 너무 흐려 획으로도 잡히지 않은 낱말은 옅은 그늘로만 남는다 → 줄 높이의 띠에서 글이 덮지 않은 그늘을 찾는다
-    soft = cv2.GaussianBlur(gray, (0, 0), 0.05 * s)
+    soft = _unruled(cv2.GaussianBlur(gray, (0, 0), 0.05 * s), s)
     busy = np.zeros((H, W), bool)
     for q in [edit.bbox(e, W, H) for e in list(texts) + list(maths) + list(images)]:
         busy[max(0, int(q[1])):int(q[3]) + 1, max(0, int(q[0]) - 2):int(q[2]) + 3] = True
@@ -359,6 +372,8 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
             x0, y0, x1, y1 = c[0] - 3, c[1] - 3, c[2] + 3, c[3] + 3
             z = gray[y0:y1, x0:x1].astype(np.float32)
             z = np.clip(z * 255.0 / max(60.0, float(np.percentile(z, 90)) - 8), 0, 255).astype(np.uint8)
+            if (z < 190).mean() < 0.012:                   # 글씨가 없는 빈 종이다(밑줄 위의 빈칸)
+                continue
             images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=int(x0), y=int(y0), bgr=cv2.merge([z] * 3), alpha=np.full(z.shape, 255, np.uint8)))
         _drop(pools, (b[0] - 0.12 * s, b[1] - 0.2 * s, b[2] + 0.12 * s, b[3] + 0.2 * s), W, H)
         n += 1

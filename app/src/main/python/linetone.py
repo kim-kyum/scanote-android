@@ -5,6 +5,7 @@
 import math
 
 import cv2
+import edit
 import numpy as np
 
 
@@ -187,3 +188,45 @@ def underlines(texts, others, flat, u, S):
         y = y0 + max(0, lo - 2) + float((p * np.arange(len(p))).sum() / max(1.0, p.sum())) + 0.5
         out.append(dict(type="line", x1=float(x0 + a), y1=round(y, 2), x2=float(x0 + b), y2=round(y, 2), sw=round(sw, 2), stroke=1, bgr=el["bgr"]))
     return out
+
+
+def amount(e, g, S, W, H):
+    """글줄에 든 잉크의 양: 스캔에서 센 것 ÷ 같은 글을 검은색으로 그린 것. 흐려지면 색은 옅어 보여도 양은 그대로다. 못 재면 None"""
+    x0, y0, x1, y1 = [int(v) for v in edit.bbox(e, W, H)]
+    a, b, c, d = max(0, x0 - 6), max(0, y0 - 4), min(W, x1 + 6), min(H, y1 + 4)
+    if c - a < 8 or d - b < 8:
+        return None
+    p = 255 - S.render([S.shift_el(dict(e, bgr=np.zeros(3, np.uint8)), -a, -b)], c - a, d - b)[..., :3].min(2).astype(np.float32)
+    m = cv2.dilate((p > 60).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    if p[m].sum() < 2000 or (~m).sum() < 50:
+        return None
+    z = g[b:d, a:c]
+    return float(np.clip(z - np.median(z[~m]), 0, None)[m].sum() / p[m].sum())
+
+
+def black_text(texts, flat, S):
+    """초점이 나간 가는 글이 회색으로 잡힌 것(그림 설명)을 검은색으로. 둘레의 검은 글과 잉크의 양을 견준다:
+    정말 회색으로 찍은 글은 0.5~0.75배, 흐릴 뿐인 검은 글은 1배 안팎이었다. 고친 수"""
+    H, W = flat.shape[:2]
+    g = 255 - flat.min(2).astype(np.float32)
+    n_ = lambda e: len(e["text"].replace(" ", ""))
+    ok = [e for e in texts if not e.get("rot") and not e.get("rise") and "_rev" not in e and n_(e) >= 4]
+    ref = [e for e in ok if np.max(e["bgr"]) < 40 and n_(e) >= 6]
+    memo, n = {}, 0
+
+    def of(e):
+        if id(e) not in memo:
+            memo[id(e)] = amount(e, g, S, W, H)
+        return memo[id(e)]
+    for e in ok:
+        c = np.asarray(e["bgr"], int)
+        if np.ptp(c) > 26 or not 60 < c.mean() < 170 or n_(e) < 8:
+            continue
+        x, y = (e["x"] + edit._right(e)) / 2, e["y"]
+        near = sorted(ref, key=lambda q: abs(q["y"] - y) + 0.4 * max(0, q["x"] - x, x - edit._right(q)))[:6]
+        v = [k for k in map(of, near) if k]
+        a = of(e)
+        if a and len(v) >= 4 and a > 0.98 * float(np.median(v)):
+            e["bgr"] = np.zeros(3, np.uint8)
+            n += 1
+    return n
