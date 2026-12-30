@@ -346,6 +346,8 @@ def pale(texts, gray, W, H):
     for e in _figure(texts, gray, W, H):
         new.append(e)
         out.append(e["text"])
+    for e in new:
+        e["_pale"] = True                                  # 둘레와 견주어 정한 것: 뒤의 ranked.inks가 검정으로 되돌리지 않게
     v = [float(np.mean(e["bgr"])) for e in new]
     if v and max(v) - min(v) < 45:                          # 한 쪽의 회색 글은 대개 한 색이다
         for e in new:

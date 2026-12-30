@@ -556,3 +556,62 @@ def alike(texts, gray):
                 e["x"] += x - (edit._right(e) + e["x"]) / 2
                 n += 1
     return n
+
+
+def colons(texts, gray):
+    """'distance. the longer' — 마침표로 읽었는데 스캔에는 그 위에 똑같은 점이 하나 더 있으면 쌍점이다. 고친 토막 목록"""
+    out = []
+    for e in texts:
+        t, s = e["text"], e["size"]
+        if e.get("rot") or e.get("rise") or np.mean(e["bgr"]) > 170 or len(t) < 6 or s < 18:
+            continue
+        X = edit.char_layout(e)[0]
+        for i in [m.start() for m in re.finditer(r"(?<=[A-Za-z가-힣)])\.(?=\s|$)", t)]:
+            x0, x1 = int(X[i - 1][1] - 0.02 * s), int(X[i + 1][0] + 0.2 * s if i + 1 < len(t) else X[i][1] + 0.12 * s)
+            x0, x1 = max(0, x0 - 1), min(gray.shape[1], max(x1, x0 + int(0.3 * s)))
+            y0, y1 = max(0, int(e["y"] - 0.85 * s)), min(gray.shape[0], int(e["y"] + 0.12 * s))
+            z = gray[y0:y1, x0:x1]
+            if min(z.shape) < 5:
+                continue
+            n, cc, st, ct = cv2.connectedComponentsWithStats((z < 150).astype(np.uint8), connectivity=8)
+            # 옆 글자에 붙은 덩어리(상자 가장자리에 닿은 것)는 빼고, 작고 동그란 점만
+            P = [(ct[k], st[k]) for k in range(1, n) if st[k][0] > 0 and st[k][0] + st[k][2] < z.shape[1] and 0.05 * s < st[k][2] < 0.24 * s and 0.05 * s < st[k][3] < 0.24 * s and st[k][4] > 0.5 * st[k][2] * st[k][3]]
+            low = [p for p in P if abs(p[0][1] + y0 - e["y"] + 0.06 * s) < 0.1 * s]
+            if len(low) != 1:
+                continue
+            up = [p for p in P if p is not low[0] and abs(p[0][0] - low[0][0][0]) < 0.07 * s and 0.22 * s < low[0][0][1] - p[0][1] < 0.6 * s and 0.6 < p[1][4] / low[0][1][4] < 1.6]
+            if len(up) == 1 and len(P) <= 3 and e["face"].supports(":"):
+                t = t[:i] + ":" + t[i + 1:]
+                e["text"] = t
+                out.append(t[max(0, i - 6):i + 1])
+    return out
+
+
+def glue(texts, gray):
+    """한 낱말을 둘로 읽은 것('dir ection', 'dar k'): 로마자 사이의 띄어쓰기 자리가 스캔에서 글자 사이만큼 좁으면 붙인다. 고친 글"""
+    out = []
+    for e in texts:
+        t, s = e["text"], e["size"]
+        if e.get("rot") or e.get("rise") or np.mean(e["bgr"]) > 170 or not 1 <= t.count(" ") <= 2 or not re.fullmatch(r"[A-Za-z ,.'’-]+", t):
+            continue
+        X = edit.char_layout(e)[0]
+        y0, y1, x0, x1 = max(0, int(e["y"] - 0.8 * s)), int(e["y"] + 0.25 * s), max(0, int(X[0][0] - 0.1 * s)), int(X[-1][1] + 0.1 * s)
+        z = gray[y0:y1, x0:x1].astype(np.float32)
+        if min(z.shape) < 6:
+            continue
+        paper, dark = float(np.percentile(z, 92)), float(np.percentile(z, 3))
+        on = (z < paper - 0.4 * (paper - dark)).any(0)
+        for i in reversed([m.start() for m in re.finditer(r"(?<=[a-z]) (?=[a-z])", t)]):
+            k = int(round((X[i][0] + X[i][1]) / 2)) - x0
+            a, b = max(0, k - int(0.45 * s)), min(len(on), k + int(0.45 * s))
+            run = best = 0
+            for v in on[a:b]:
+                run = 0 if v else run + 1
+                best = max(best, run)
+            if best < 0.17 * s and X[i][1] - X[i][0] < 0.23 * s:
+                left, right = e["x"], edit._right(e)
+                e["text"] = t = t[:i] + t[i + 1:]
+                e.update(fit=None, wsp=0.0)
+                e["x"] += (left + right - e["x"] - edit._right(e)) / 2
+                out.append(t)
+    return out

@@ -28,6 +28,15 @@ def _fit(e, gray, S):
     X, s = edit.char_layout(e)[0], e["size"]
     x0, x1 = min(q[0] for q in X), max(q[1] for q in X)
     x0, y0, x1, y1 = max(0, int(x0 - 0.1 * s)), max(0, int(e["y"] - 0.98 * s)), min(gray.shape[1], int(x1 + 0.1 * s) + 1), min(gray.shape[0], int(e["y"] + 0.32 * s) + 1)
+    if len(t) >= 8 and np.mean(e["bgr"]) <= 170 and y1 - y0 > 6:    # 크기가 작게 잡힌 줄은 끝 글자가 잘린다('… to fly'): 획이 걸쳐 있으면 빈 자리가 나올 때까지 넓힌다
+        k_, far = max(2, int(0.1 * s)), int(1.3 * s)
+        dark = lambda a, b: a < b and (gray[int(e["y"] - 0.7 * s):int(e["y"]), a:b] < 150).any()
+        a, b = x0, x1
+        while b < gray.shape[1] - k_ and b - x1 < far and dark(b - k_, b):
+            b += k_
+        while a > k_ and x0 - a < far and dark(a, a + k_):
+            a -= k_
+        x0, x1 = a if x0 - a < far else x0, b if b - x1 < far else x1
     z = gray[y0:y1, x0:x1].astype(np.float32)
     if min(z.shape) < 6:
         return None

@@ -11864,6 +11864,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = onebox.dots(texts, gray_late)
         if n_:
             log(f"    낱말 끝에 남은 마침표·쌍점을 채움: {', '.join(n_)[:120]}")
+        n_ = onebox.colons(texts, gray_late)
+        if n_:
+            log(f"    마침표로 읽은 쌍점: {', '.join(n_)[:120]}")
+        n_ = onebox.glue(texts, gray_late)
+        if n_:
+            log(f"    둘로 갈린 낱말을 붙임: {', '.join(n_)[:120]}")
         n_ = onebox.spaces(texts, gray_late)
         if n_:
             log(f"    붙여 읽은 띄어쓰기: {', '.join(n_)[:120]}")

@@ -20,12 +20,18 @@ def _discs(gray, boxes, u):
     out = []
     for i in range(1, n):
         x, y, w, h, a = st[i]
-        if not 5 * u <= max(w, h) <= 36 * u or max(w, h) > 1.32 * min(w, h) + 1 or a < 0.66 * w * h:
+        if not 5 * u <= max(w, h) <= 36 * u:
             continue
-        cx, cy = float(ct[i][0]), float(ct[i][1])
+        cx, cy, r = float(ct[i][0]), float(ct[i][1]), math.sqrt(a / math.pi)
+        if max(w, h) > 1.32 * min(w, h) + 1 or a < 0.66 * w * h:
+            # 좁은 각으로 만나는 두 선이 점에 붙어 길쭉해졌다: 가장 속이 깊은 자리의 원만
+            t = cv2.distanceTransform(np.pad((cc[y:y + h, x:x + w] == i).astype(np.uint8), 1), cv2.DIST_L2, 5)
+            _, r, _, (px, py) = cv2.minMaxLoc(t)
+            if r < 4.5 * u or math.pi * r * r < 0.55 * a:
+                continue
+            cx, cy = x + px - 1.0, y + py - 1.0
         if any(b[0] - 1 < cx < b[2] + 1 and b[1] - 1 < cy < b[3] + 1 for b in boxes):
             continue
-        r = math.sqrt(a / math.pi)
         # 둘레가 대체로 하얗다(굵은 획·까만 띠의 끝이 아니다)
         t = np.linspace(0, 2 * math.pi, 40, endpoint=False)
         X, Y = (cx + (r + 4.5 * u) * np.cos(t)).round().astype(int), (cy + (r + 4.5 * u) * np.sin(t)).round().astype(int)

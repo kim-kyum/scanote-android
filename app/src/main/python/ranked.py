@@ -955,6 +955,7 @@ def inks(texts, maths=()):
         e["bgr"] = black.copy()
         dark.append(e)
         n += 1
+    gray = [e for e in gray if not e.get("_pale")]
     for e in list(gray):
         like = lambda q: q["face"] is e["face"] and abs(q["size"] / e["size"] - 1) < 0.07
         K = [q for q in dark if like(q)]
