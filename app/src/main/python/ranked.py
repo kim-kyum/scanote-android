@@ -1194,7 +1194,7 @@ def ghosts(texts, pools, W, H):
             for e, t in L:
                 s = e["size"]
                 sure = e["score"] >= 0.8                       # 잘 맞는 줄이면 두 글자에 걸친 조각(낱말의 '낱말')과 옅은 조각까지(1061)
-                if not (t[0] < cx < t[2] and e["y"] - 0.9 * s < cy < e["y"] + 0.12 * s and w < (2.4 if sure else 1.15) * s and 0.2 * s < h < 1.1 * s) or pale and not sure:
+                if not (t[0] < cx < t[2] and e["y"] - 0.9 * s < cy < e["y"] + 0.12 * s and w < (2.4 if sure or pale else 1.15) * s and 0.2 * s < h < 1.1 * s):
                     continue
                 c = next((ch for ch, x in zip(e["text"], edit.char_layout(e)[0]) if x[0] <= cx < x[1]), " ")
                 A = edit._el_alpha(e, W, H) if c.strip() else None
@@ -1205,7 +1205,8 @@ def ghosts(texts, pools, W, H):
                 on[y0:y0 + a.shape[0], x0:x0 + a.shape[1]] = a > 0.4
                 k = 2 * max(1, int(round(0.09 * s))) + 1
                 import cv2
-                on = cv2.dilate(on, np.ones((k, k), np.uint8))
+                # 옅은 조각은 색 면으로 갈릴 때 남은 획의 번짐이라, 띄어쓰기를 다시 맞춘 글자에서 옆으로 몇 픽셀 밀려 있다('녹는지 확인')
+                on = cv2.dilate(on, np.ones((k, 2 * int(round(0.3 * s)) + 1 if pale else k), np.uint8))
                 hit = tot = 0
                 for q in it:
                     B = edit._el_alpha(q, W, H)
@@ -1217,6 +1218,44 @@ def ghosts(texts, pools, W, H):
                     pool[:] = [q for q in pool if q is not g]
                     n += 1
                     break
+    return n
+
+
+def bar_scars(rules, pools, W, H):
+    """칠한 막대 뒤로 지나는 눈금선: 선을 지울 때 막대까지 파여 흰 자국이 남는다. 칠한 네모 안에서 눈금선 자리에 난 흰 조각과,
+    네모의 가장자리에 붙은 비슷한 색 부스러기를 뺀다(1061, 막대그래프). 뺀 수"""
+    import edit
+    top = lambda q: int(np.asarray(q["bgr"], int).max())
+    items = lambda g: g["items"] if g["type"] == "group" else [g]
+    bars = [(b, q) for pool in pools for g in pool for q in items(g) if q["type"] == "rect" and not q.get("stroke") and _tone(q)[0] and 60 < top(q) < 235
+            for b in [edit.bbox(q, W, H)] if min(b[2] - b[0], b[3] - b[1]) > 12]
+    if not bars:
+        return 0
+    lines = [(min(r["x1"], r["x2"]), max(r["x1"], r["x2"]), r["y1"]) for r in rules if r.get("type") == "line" and abs(r["y1"] - r["y2"]) < 2 < abs(r["x1"] - r["x2"])]
+    n = 0
+    for pool in pools:
+        for g in list(pool):
+            L = items(g)
+            bad = set()
+            for q in L:
+                if q["type"] not in ("path", "line", "rect") or not _tone(q)[0] or any(q is r for _, r in bars):
+                    continue
+                b = edit.bbox(q, W, H)
+                for c, r in bars:
+                    if not (c[0] - 4 <= b[0] and b[2] <= c[2] + 4 and c[1] - 4 <= b[1] and b[3] <= c[3] + 4):
+                        continue
+                    scar = top(q) > 240 and b[3] - b[1] <= 14 and any(x0 < b[2] and x1 > b[0] and b[1] - 4 <= y <= b[3] + 4 for x0, x1, y in lines)
+                    side = min(b[2] - b[0], b[3] - b[1]) <= 16 and (b[0] <= c[0] + 2 or b[2] >= c[2] - 2 or b[1] <= c[1] + 2 or b[3] >= c[3] - 2)
+                    if scar or side and q["type"] == "path" and abs(top(q) - top(r)) < 30:
+                        bad.add(id(q))
+                        break
+            if not bad:
+                continue
+            n += len(bad)
+            if g["type"] == "group" and len(bad) < len(L):
+                g["items"] = [q for q in L if id(q) not in bad]
+            else:
+                pool[:] = [q for q in pool if q is not g]
     return n
 
 

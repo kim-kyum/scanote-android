@@ -6988,10 +6988,77 @@ def _one_size(els):
     return n
 
 
+def _gray_fit(el, gray):
+    """스캔의 명암 그대로(흑백으로 가르기 전) 오린 줄. 굵기는 이것으로 재야 맞다: 흑백 획은 옅게 찍히면 야위고 겹치면 살찐다"""
+    import ranked
+    f = el["fit"]
+    s, x0 = ranked.gray_line(gray, (f.x0, f.y0, f.x0 + f.W, f.y0 + f.H))
+    if s is None or not (s > 0.4).any():
+        return None
+    ys, xs = np.nonzero(s > 0.4)
+    return LineFit(el["text"], el["text"].split(" "), s[ys.min():ys.max() + 1, xs.min():xs.max() + 1], x0 + int(xs.min()), f.y0 + int(ys.min()))
+
+
+def true_weight(texts, faces, gray):
+    """줄마다 스캔의 명암으로 굵기를 다시 본다(1061: 굵은 제목 'The Dance That Draws a Map'과 표의 머리 칸이 보통 굵기로 바뀌었다).
+    작은 글자는 번져서 다 굵어 보이므로, 그 쪽에서 크기가 비슷한 줄들이 번진 만큼(가운데 값)을 빼고 견준다.
+    스캔이 13% 넘게 짙은 줄만, 같은 글꼴의 더 굵은 것이 뚜렷이 더 맞을 때 바꾼다. 굵게 바꿀 줄들은 한 굵기로. 바꾼 줄의 수"""
+    nc = lambda el: len(el["text"].replace(" ", ""))
+    L = []
+    for el in texts:
+        if el.get("fit") is None or el["fit"].result is None or getattr(el["fit"], "lock_face", False) or nc(el) < 2 or re.fullmatch(r"\W*|\d{1,2}[.)]", el["text"].strip()):
+            continue
+        g = _gray_fit(el, gray)
+        if g is None or float(g.mat.sum()) < 1:
+            continue
+
+        def ink(fc, size, g=g):
+            r = g.ref(fc, cuts=False)
+            return math.log(max(1e-3, float(r[0].sum()) * (size / REF) ** 2 / float(g.mat.sum()))) if r else None
+        k = ink(el["face"], el["size"])
+        if k is not None:
+            L.append((el, g, ink, k))
+    body = sum(nc(q[0]) * q[0]["size"] for q in L) / max(1, sum(nc(q[0]) for q in L))
+    todo, vote = [], defaultdict(lambda: defaultdict(float))
+    for el, g, ink, k in L:
+        own = el["face"]
+        peer = [q[3] for q in L if q[0] is not el and abs(q[0]["size"] / el["size"] - 1) < (0.13 if el["size"] >= body else 0.06) and 350 <= q[0]["face"].weight <= 450]
+        if len(peer) < 4 and el["size"] < 0.95 * body:
+            continue                              # 견줄 줄이 없는 작은 글자는 번진 것인지 굵은 것인지 알 수 없다
+        base = float(np.clip(np.median(peer), -0.3, 0.1)) if len(peer) >= 4 else 0.0
+        if not -0.7 < k - base < -0.13:           # 터무니없이 짙은 것은 글을 잘못 읽은 줄이다
+            continue
+        kin = own.family.replace(" CJK", "")      # 폰에 깔린 Noto Sans CJK KR과 넣어 둔 Noto Sans KR은 같은 글꼴
+        val = {}
+        for q in [own] + [q for q in faces if q is not own and q.family.replace(" CJK", "") == kin and bool(q.italic) == bool(own.italic) and q.weight in ((500, 600, 700) if own.weight >= 350 else (400,))
+                          and q.weight > own.weight and face_ok(q, set(scripts_of(el["text"])), el["text"])]:
+            w = g.fine(q)
+            kq = None if w is None else ink(q, w["size"])
+            if kq is not None:
+                val[q] = w["score"] - 0.6 * min(0.4, max(0.0, abs(kq - base) - 0.05))
+        need = 0.07 + 0.08 / math.sqrt(nc(el))
+        if own not in val or max(val.values()) < val[own] + need:
+            continue
+        todo.append((el, val, need))
+        for q, v in val.items():
+            vote[kin][q.weight] += (v - val[own]) * math.sqrt(nc(el)) if q is not own else 0.0
+    n = 0
+    for el, val, need in todo:
+        own = el["face"]
+        v = vote[own.family.replace(" CJK", "")]
+        one = [c for c in val if c.weight == max(v, key=v.get) and val[c] >= val[own] + 0.5 * need]
+        q = one[0] if one else max(val, key=val.get)
+        rr = el["fit"].fine(q)
+        if rr is not None:
+            el.update(face=q, size=rr["size"], x=rr["x"], y=rr["y"], wsp=rr["wsp"], score=rr["score"])
+            el["fit"].result = rr
+            n += 1
+    return n
+
+
 def not_light(texts, faces, gray):
     """옅게 찍힌 쪽은 색 면으로 가른 획이 가늘어져 본문이 통째로 '아주 가는' 굵기로 골라졌다(마루 부리 ExtraLight, 1061).
     스캔의 명암 그대로 본 획과 견줘 보통 굵기가 더 맞으면 그 글꼴의 줄을 모두 보통으로. 바꾼 줄의 수"""
-    import ranked
     by, n = defaultdict(list), 0
     for el in texts:
         if el["face"].weight < 350 and el.get("fit") is not None and el["fit"].result is not None and not getattr(el["fit"], "lock_face", False):
@@ -7004,12 +7071,9 @@ def not_light(texts, faces, gray):
             continue
         d = []
         for el in ev:
-            f = el["fit"]
-            s, x0 = ranked.gray_line(gray, (f.x0, f.y0, f.x0 + f.W, f.y0 + f.H))
-            if s is None or not (s > 0.4).any() or not face_ok(reg, set(scripts_of(el["text"])), el["text"]):
+            g = _gray_fit(el, gray) if face_ok(reg, set(scripts_of(el["text"])), el["text"]) else None
+            if g is None:
                 continue
-            ys, xs = np.nonzero(s > 0.4)
-            g = LineFit(el["text"], el["text"].split(" "), s[ys.min():ys.max() + 1, xs.min():xs.max() + 1], x0 + int(xs.min()), f.y0 + int(ys.min()))
             v = [None if r is None else r["score"] - g.mass_off(r) for r in (g.fine(reg), g.fine(own))]
             if None not in v:
                 d.append(v[0] - v[1])
@@ -10817,17 +10881,20 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    (쪽 종류 나누기 실패: {type(e).__name__}: {e})")
     if BLOCK_UNIFY and texts:
         neighbor_fonts(texts, faces, stats, tie=tie_)
-        try:
-            n_ = not_light(texts, faces, cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY))
-            if n_:
-                log(f"    옅게 찍혀 가는 글꼴로 본 {n_}줄을 보통 굵기로")
-        except Exception as e:
-            log(f"    ! 굵기 다시 보기 실패({type(e).__name__}: {str(e)[:80]})")
         unify_blocks(blocks, fits_all, texts, stats)
         try:
             unify_roles(texts, faces, stats)
         except Exception as e:
             log(f"    ! 구실 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+        try:
+            n_ = not_light(texts, faces, cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY))
+            if n_:
+                log(f"    옅게 찍혀 가는 글꼴로 본 {n_}줄을 보통 굵기로")
+            n_ = true_weight(texts, faces, cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY))
+            if n_:
+                log(f"    스캔의 명암으로 굵기를 다시 정한 줄 {n_}개")
+        except Exception as e:
+            log(f"    ! 굵기 다시 보기 실패({type(e).__name__}: {str(e)[:80]})")
         # 글꼴이 다 정해진 뒤 번호와 짧은 보기를 다시 한 벌로: 앞에서 맞춘 것이 글꼴을 통일하며 다시 흩어졌다(1060)
         if LINE_READER is not None:
             try:
@@ -11315,6 +11382,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    글자 자리에 겹쳐 남은 획 {n_}개를 뺌")
     except Exception as e:
         log(f"    ! 겹친 획 빼기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = ranked.bar_scars(rules, (illus, unread, shapes), W, H)
+        if n_:
+            log(f"    막대에 남은 눈금선 자국 {n_}개를 뺌")
+    except Exception as e:
+        log(f"    ! 막대 자국 빼기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
         n_ = ranked.inks(texts)
         if n_:
