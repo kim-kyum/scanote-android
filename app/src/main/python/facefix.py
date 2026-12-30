@@ -17,7 +17,7 @@ def root(k):
     return next((r for t, r in ROOT.items() if t.replace(" ", "") in k.replace(" ", "")), None)
 
 
-DEPTH, BLUR, LIM = [0.0], 0.5, 0.3
+DEPTH, BLUR, LIM, NAMES = [0.0], 0.5, 0.3, 0.2
 
 
 def _fit(e, gray, S):
@@ -79,9 +79,10 @@ def run(texts, faces, gray, S):
         return []
     # 잉크는 그 줄의 가장 진한 점을 1로 놓고 잰다. 초점이 흐려 옅어진 줄은 잉크가 많아 보여 굵은 글이 되었다(시험지 오른쪽 단) → 옅어진 만큼을 절반 돌려준다
     mid = float(np.median([t["dep"] for t in T]))
+    tint = [t for t in T if t["n"] <= 6 and 70 < np.mean(t["e"]["bgr"]) < 165]
     for t in T:
-        # 회색으로 인쇄된 글은 흐려서 옅은 것이 아니다
-        t["dim"] = 0.0 if 70 < np.mean(t["e"]["bgr"]) < 165 else BLUR * math.log(t["dep"] / mid)
+        # 회색 이름표가 여럿이면(성도) 정말 회색으로 인쇄된 것이라 흐려서 옅은 것이 아니다. 한둘뿐인 회색은 작은 글이 옅게 찍힌 것일 때가 많다('Figure 1. …')
+        t["dim"] = 0.0 if len(tint) >= 6 and any(q is t for q in tint) else BLUR * math.log(t["dep"] / mid)
 
     def val(t, fc):
         """(맞춘 결과, 잉크 차이) 또는 None"""
@@ -219,6 +220,26 @@ def run(texts, faces, gray, S):
                 for t in g:
                     t["z"][k] = m if t["z"][k] is not None else None
                     t["kin"] = True
+    # 한 그림에 흩어진 같은 크기·같은 색의 한글 이름표(데네브·견우성·직녀성·알비레오)도 굵기가 같다
+    names = [t for t in T if t["tag"] and not t["white"] and not t.get("kin") and re.fullmatch("[가-힣]{2,6}", t["e"]["text"].strip())]
+    alone_ = lambda e: not any(q["e"] is not e and abs(q["e"]["y"] - e["y"]) < 0.22 * e["size"] and abs(q["e"]["x"] - e["x"]) < 30 * e["size"] for q in T)
+    names = [t for t in names if alone_(t["e"])]           # 표의 칸처럼 옆에 나란한 글이 있으면 아니다
+    while names:
+        a = names.pop(0)
+        g, more = [a], True
+        while more:
+            more = [t for t in names if abs(t["e"]["size"] / a["e"]["size"] - 1) < 0.07 and abs(float(np.mean(t["e"]["bgr"])) - float(np.mean(a["e"]["bgr"]))) < 25
+                    and any(math.hypot(t["e"]["x"] - q["e"]["x"], t["e"]["y"] - q["e"]["y"]) < 26 * a["e"]["size"] for q in g)]
+            g += more
+            names = [t for t in names if not any(t is q for q in more)]
+        for k in fam:
+            v = [(math.sqrt(t["n"]), t["z"][k]) for t in g if t["z"][k] is not None]
+            if len(v) >= 3:
+                m = sum(p * q for p, q in v) / sum(p for p, _ in v)
+                if math.sqrt(sum(p * (q - m) ** 2 for p, q in v) / sum(p for p, _ in v)) < NAMES:
+                    for t in g:
+                        t["z"][k] = m if t["z"][k] is not None else None
+                        t["kin"] = True
     # 이름표의 굵기 문턱: 이 쪽의 이름표가 두 무리로 갈리면 그 가운데
     cut = {}
     for k in fam:
@@ -243,7 +264,7 @@ def run(texts, faces, gray, S):
                 elif z is not None and t["tag"] and len(v) >= 3 and max(abs(q - m) for _, q in v) < 0.35:
                     z = 0.5 * (z + m)                      # 같은 구실의 이름표들은 서로 도와 정한다
                 # 여러 줄로 된 본문의 한 줄만 굵은 일은 드물다. 흰 글은 인쇄가 번져 굵기를 잴 수 없어 앞의 판정대로
-                lim = 0.12 if t["head"] else 0.32 if t["n"] >= 8 and not t["tag"] and kin.get(t["e"].get("blk"), 0) >= 3 else cut.get(k, LIM) if t["tag"] else LIM
+                lim = 0.12 if t["head"] else 0.32 if t["n"] >= 8 and not t["tag"] and kin.get(t["e"].get("blk"), 0) >= 3 else cut.get(k, LIM) if t["tag"] and t["n"] < 12 else LIM
                 if t["tag"]:                               # 초점이 많이 나간 자리의 짧은 이름표는 번져서 굵어 보인다
                     lim += 0.7 * max(0.0, -t["dim"] - 0.1)
                 lim += usual[k] - 0.05 * (t["e"]["face"].weight >= 600 and not t["head"]) + (0.1 if len(re.findall(r"[^\w\s.]", t["e"]["text"])) >= t["n"] / 2 else 0) + (0.12 if t["n"] <= 3 and re.search(r"[()/]", t["e"]["text"]) else 0)      # 괄호가 반인 글(')번')은 획이 적어 흔들린다

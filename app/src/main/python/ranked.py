@@ -1152,7 +1152,7 @@ def corners(shapes, flat, u):
     n = 0
     for e in shapes:
         r = e.get("rx", 0) if e["type"] == "rect" and e.get("stroke") else 0
-        if r <= 1 or min(e["w"], e["h"]) < 30 * u or r > 0.3 * min(e["w"], e["h"]):
+        if r <= 1 or e.get("_round") or min(e["w"], e["h"]) < 30 * u or r > 0.3 * min(e["w"], e["h"]):
             continue
         sw, sq = max(1.0, e.get("sw") or 1.0), []
         for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):

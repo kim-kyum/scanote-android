@@ -690,3 +690,79 @@ def row(texts, shapes, W, H):
                 e["x"] += m - (e["x"] + edit._right(e)) / 2
                 n += 1
     return n
+
+
+def spread(texts, gray):
+    """작은 글자에 띄어쓰기만 넓힌 줄('가까우면  더  더울까?'): 줄의 너비는 맞지만 낱말 사이가 스캔과 다르다.
+    스캔의 빈틈에 띄어쓰기를 맞추고 남는 너비만큼 글자 크기를 고친다. 고친 글"""
+    out = []
+    for e in texts:
+        t, s = e["text"], e["size"]
+        w = t.split(" ")
+        if e.get("rot") or e.get("rise") or len(w) < 2 or "" in w or len(HAN.findall(t)) < 4 or len(w) > 6 or not edit._right(e) - e["x"] > 2.5 * s:
+            continue
+        if sum(k["face"].label == e["face"].label and abs(k["size"] / s - 1) < 0.02 for k in texts) > 4:
+            continue                                       # 본문처럼 여러 줄이 함께 정한 크기는 한 줄 때문에 바꾸지 않는다
+        ink = [variables.tight(e["face"], k) for k in w]
+        if not all(ink):
+            continue
+        xs, at, box = edit.char_layout(e)[0], 0, []
+        for k, q in zip(w, ink):
+            box.append((xs[at][0] + q[0] / 200 * s, xs[at][0] + q[2] / 200 * s))
+            at += len(k) + 1
+        draw = [b[0] - a[1] for a, b in zip(box, box[1:])]
+        scan = [g for _, g in gaps(e, gray)]
+        if len(scan) != len(draw) or min(scan) < 0.1 * s:
+            continue
+        d = np.array(scan, float) - draw
+        if not (d.min() > 0.09 * s or d.max() < -0.09 * s) or np.ptp(d) > 0.2 * s:
+            continue
+        m, n = float(np.median(d)), len(draw)
+        L = edit._right(e) - e["x"]
+        flat = L - n * (e.get("wsp") or 0.0)               # 띄움을 뺀 너비는 크기에 비례한다
+        s2 = s * (L - n * ((e.get("wsp") or 0.0) + m)) / flat
+        h = tall(e, gray)
+        if not 0.88 < s2 / s < 1.14 or h is None or abs(h / s2 - 1) > min(0.09, abs(h / s - 1) + 0.004):
+            continue
+        right = edit._right(e)
+        e.update(size=float(s2), fit=None, wsp=0.0)
+        e["wsp"] = (right - edit._right(e)) / n
+        out.append(t)
+    return out
+
+
+def marks(texts, gray):
+    """줄 앞의 ①②③만 회색으로 찍힌 차례: 뒤의 본문보다 뚜렷이 옅으면 떼어 회색으로 둔다. 뗀 수"""
+    H, W = gray.shape
+
+    def deep(e, a, b):
+        z = gray[max(0, int(e["y"] - 0.95 * e["size"])):int(e["y"] + 0.22 * e["size"]), max(0, int(a)):int(b)]
+        z = z[z < 215]
+        return float(np.percentile(z, 10)) if z.size > 20 else None
+    got = []
+    for e in texts:
+        t = e["text"]
+        if e.get("rot") or e.get("rise") or not re.match(r"[①-⑳] \S", t) or max(e["bgr"]) > 60:
+            continue
+        xs = edit.char_layout(e)[0]
+        m, k = deep(e, xs[0][0] - 2, xs[0][1] + 2), deep(e, xs[2][0], xs[-1][1] + 2)
+        if m is not None and k is not None and m > 118 and m - k > 70:
+            got.append((e, m, xs))
+    gray_ = [e for e in texts if re.fullmatch(r"[①-⑳]", e["text"].strip()) and 60 < np.mean(e["bgr"]) < 170]      # 같은 차례에서 이미 회색인 것
+    if not got or len(got) + len(gray_) < 2:
+        return 0
+    col = np.array(gray_[0]["bgr"], np.uint8) if gray_ else np.array([int(np.clip(np.median([m for _, m, _ in got]) - 45, 70, 140))] * 3, np.uint8)
+    for e, _, xs in got:
+        head = {k: v for k, v in e.items() if k not in ("id", "ctx", "alts", "ul", "st", "hl", "fit")}
+        head.update(text=e["text"][0], bgr=col.copy(), fit=None, wsp=0.0, x=e["x"])
+        e.update(text=e["text"][2:], fit=None, first=False)
+        e["x"] += xs[2][0] - edit.char_layout(e)[0][0][0]
+        for k in ("ul", "st", "hl", "ctx", "alts"):
+            e.pop(k, None)
+        texts.append(head)
+    x, s = float(np.median([e["x"] for e in texts if e["text"][:1] in "①②③④⑤" and e["bgr"][0] == col[0]])), float(np.median([e["size"] for e, _, _ in got]))
+    for e in gray_:
+        e["bgr"] = col.copy()
+        if abs(e["x"] - x) < 0.3 * s and abs(e["size"] / s - 1) < 0.15:
+            e.update(x=x, size=s, fit=None)
+    return len(got)

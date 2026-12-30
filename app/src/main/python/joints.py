@@ -372,7 +372,7 @@ def corners(pools, gray, u):
             r = float(np.median(got))
             for q in [q for z in pools for q in _rects(z)]:    # 속을 칠한 짝도 함께
                 if abs(q["x"] - x0) < 3 * u and abs(q["y"] - y0) < 3 * u and abs(q["w"] - e["w"]) < 5 * u and abs(q["h"] - e["h"]) < 5 * u and "table" not in q:
-                    q["rx"] = round(r, 2)
+                    q["rx"], q["_round"] = round(r, 2), True
             n += 1
     return n
 
@@ -383,3 +383,109 @@ def _rects(z):
             yield from _rects(e["items"])
         elif e.get("type") == "rect":
             yield e
+
+
+def grid(pools, texts, gray, u, W, H):
+    """가로세로가 엇갈린 옅은 격자(성도·그래프 용지): 토막 난 줄은 하나로 잇고, 스캔에 있으면 끝까지 늘이고, 모두 한 색·한 굵기로. (줄 수, 없앤 토막 수)"""
+    P, lists = [], []
+
+    def look(z):
+        lists.append(z)
+        for e in z:
+            if e.get("type") == "group":
+                look(e["items"])
+            elif e.get("type") == "line" and "table" not in e and not e.get("dash") and e.get("bgr") is not None and np.mean(e["bgr"]) > 170:
+                dx, dy = abs(e["x1"] - e["x2"]), abs(e["y1"] - e["y2"])
+                if min(dx, dy) < 2 * u and max(dx, dy) > 25 * u:
+                    P.append((bool(dx < dy), e))
+    for z in pools:
+        look(z)
+    if len(P) < 6:
+        return 0, 0
+    g = cv2.GaussianBlur(gray, (0, 0), 0.6 * u)
+    ends = lambda f, e: tuple(sorted((e["y1"], e["y2"]) if f else (e["x1"], e["x2"])))
+    at = lambda f, e: ((e["x1"] + e["x2"]) if f else (e["y1"] + e["y2"])) / 2
+    tb = [edit.bbox(e, W, H) for e in texts]
+
+    def span(f):
+        """그쪽 줄들이 함께 시작하는 곳과 함께 끝나는 곳(둘 넘는 줄이 나누는 가장 바깥)"""
+        L = [(ends(f, e), at(f, e)) for q, e in P if q == f]
+
+        def edge(i, best):
+            c = [q[i] for q, _ in L if len({round(y / (8 * u)) for k, y in L if abs(k[i] - q[i]) < 4 * u}) >= 2]
+            return best(c) if c else None
+        lo, hi = edge(0, min), edge(1, max)
+        return (lo, hi) if lo is not None and hi is not None and hi - lo > 300 * u else None
+    R = {f: span(f) for f in (False, True)}
+    if not all(R.values()):
+        return 0, 0
+    rows = []
+    for f in (False, True):
+        lo, hi = R[f]
+        for q, e in P:
+            a, b = ends(f, e)
+            if q != f or a < lo - 6 * u or b > hi + 6 * u or not R[not f][0] - 8 * u < at(f, e) < R[not f][1] + 8 * u:
+                continue
+            r = next((r for r in rows if r[0] == f and abs(r[1] - at(f, e)) < 3.2 * u), None)
+            r[2].append(e) if r else rows.append([f, at(f, e), [e]])
+    size = lambda f, e: ends(f, e)[1] - ends(f, e)[0]
+    rows = [r for r in rows if sum(size(r[0], e) for e in r[2]) > 0.3 * (R[r[0]][1] - R[r[0]][0])]
+    if len(rows) < 5 or min(sum(r[0] == f for r in rows) for f in (False, True)) < 2:
+        return 0, 0
+    every = [(np.asarray(e["bgr"], float).mean(), e, size(f, e)) for f, _, L in rows for e in L]
+    every.sort(key=lambda k: k[0])
+    c = np.cumsum([k[2] for k in every])
+    tone = np.asarray(every[int(np.searchsorted(c, c[-1] / 2))][1]["bgr"], np.uint8)
+    sw = float(np.median([e.get("sw") or 2 for _, e, _ in every]))
+    lost = 0
+    for f, y, L in rows:
+        lo, hi = R[f]
+        main = max(L, key=lambda e: size(f, e))
+        y = at(f, main)
+
+        def there(p, q):
+            """p~q 사이에 스캔의 선이 있나(글자에 가린 곳은 빼고)"""
+            if q - p < 3 * u:
+                return True
+            t = np.arange(int(p), int(q))
+            band = np.arange(int(round(y - 4 * u)), int(round(y + 4 * u)) + 1)
+            I, J = np.meshgrid(np.clip(band, 0, (W if f else H) - 1), np.clip(t, 0, (H if f else W) - 1), indexing="ij")
+            v = (g[J, I] if f else g[I, J]).min(0)
+            free = np.array([not any((b[0] < y < b[2] and b[1] < k < b[3]) if f else (b[0] < k < b[2] and b[1] < y < b[3]) for b in tb) for k in t])
+            return free.sum() < 0.1 * len(t) or float((v[free] < 250).mean()) > 0.6
+        S_ = sorted(ends(f, e) for e in L)
+        runs = [list(S_[0])]
+        for a, b in S_[1:]:
+            if a <= runs[-1][1] + 1 or there(runs[-1][1], a):
+                runs[-1][1] = max(runs[-1][1], b)
+            else:
+                runs.append([a, b])
+        if runs[0][0] - lo > 1 and there(lo, runs[0][0]):
+            runs[0][0] = lo
+        if hi - runs[-1][1] > 1 and there(runs[-1][1], hi):
+            runs[-1][1] = hi
+        keep = [main] + [e for e in L if e is not main][:len(runs) - 1]
+        for z in lists:
+            z[:] = [q for q in z if not any(q is e for e in L) or any(q is e for e in keep)]
+        lost += len(L) - len(keep)
+        for e, (a, b) in zip(keep, runs):
+            e.update(dict(x1=y, x2=y, y1=a, y2=b) if f else dict(x1=a, x2=b, y1=y, y2=y))
+            e.update(sw=sw, bgr=tone.copy())
+    def crumb(e):
+        """격자선 위에 겹쳐 남은 짧은 토막"""
+        if "table" in e or e.get("dash") or e.get("type") not in ("line", "path") or (e["type"] == "line") and any(q is e for _, q in P):
+            return False
+        b = edit.bbox(e, W, H)
+        w, h = b[2] - b[0], b[3] - b[1]
+        for f, y, _ in rows:
+            c, k, t, p = ((b[0] + b[2]) / 2, h, w, b[1]) if f else ((b[1] + b[3]) / 2, w, h, b[0])
+            if abs(c - y) < 3 * u and 3 * max(t, 2) < k < 50 * u and t < 7 * u and R[f][0] + 10 * u < p < R[f][1] - k - 10 * u:
+                return True
+        return False
+    for z in lists:
+        n = len(z)
+        z[:] = [q for q in z if not crumb(q)]
+        lost += n - len(z)
+    for z in lists:
+        z[:] = [q for q in z if q.get("type") != "group" or q["items"]]
+    return len(rows), lost

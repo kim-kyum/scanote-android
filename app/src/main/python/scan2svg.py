@@ -11976,9 +11976,15 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 점과 선 다듬기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import nodes
-        n_ = nodes.run(texts, [shapes, illus, unread], gray_late, u, W, H, sys.modules[__name__])
+        g_ = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)         # 앞에서 도형으로 떼어 간 선도 보이는 스캔(사진 자리만 비운다)
+        if pic_at is not None:
+            g_[pic_at] = 255
+        n_ = nodes.run(texts, [shapes, illus, unread, rules], g_, u, W, H, sys.modules[__name__])
         if n_:
             log(f"    점을 이은 그림을 스캔에서 다시 세움: 점 {n_[0]}개, 선 {n_[1]}개, 고리 {n_[2]}개")
+        n_ = joints.grid((rules, shapes, illus, unread), texts, g_, u, W, H)
+        if n_[0]:
+            log(f"    엇갈린 격자선 {n_[0]}줄을 한 색으로 잇고 토막 {n_[1]}개를 합침")
         n_ = joints.corners([shapes, illus, unread, rules], gray_late, u)
         if n_:
             log(f"    둥근 상자 {n_}개의 귀를 둥글게")
@@ -11992,6 +11998,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = onebox.alike(texts, gray_late)
         if n_:
             log(f"    같은 부류의 이름표 {n_}개를 한 모양으로")
+        n_ = onebox.marks(texts, gray_late)
+        if n_:
+            log(f"    회색으로 찍힌 차례 번호 {n_}개를 뗌")
+        n_ = onebox.spread(texts, gray_late)
+        if n_:
+            log(f"    띄어쓰기만 벌어진 제목의 크기를 바로잡음: {', '.join(n_)[:80]}")
     except Exception as e:
         log(f"    ! 이름표 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
     try:

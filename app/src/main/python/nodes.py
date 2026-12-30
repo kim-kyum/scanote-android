@@ -158,7 +158,7 @@ def run(texts, pools, gray, u, W, H, S):
             if not a[2] + b[2] + 9 * u < L < 520 * u:
                 continue
             q = _solid(gray, a, b, rings, u)
-            if q is None or q[0] < 0.94 or q[3] < 200:
+            if q is None or q[0] < (0.94 if L > 90 * u else 0.87) or q[3] < 200:
                 continue
             dx, dy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
             if any(c is not a and c is not b and a[2] < (c[0] - a[0]) * dx + (c[1] - a[1]) * dy < L - b[2] and abs((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) < c[2] + 2 * u for c in D):
@@ -217,6 +217,33 @@ def run(texts, pools, gray, u, W, H, S):
     sw = float(np.clip(sw, 1.4 * u, 4 * u))
     dots = np.array(max(dot_c, key=dot_c.get), np.uint8) if dot_c else np.zeros(3, np.uint8)
 
+    new = []
+    for a, b, _, hit, L in E:
+        cut = [a[2]] + [v for t, q in sorted(hit, key=lambda k: k[0]) for v in (t - q[2], t + q[2])] + [L - b[2]]
+        dx, dy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        for p, q in zip(cut[::2], cut[1::2]):
+            if q - p > 1.5 * u:
+                new.append(dict(type="line", x1=a[0] + dx * p + 0.5, y1=a[1] + dy * p + 0.5, x2=a[0] + dx * q + 0.5, y2=a[1] + dy * q + 0.5, sw=round(sw, 2), stroke=True, bgr=line_c.copy()))
+    for e in flat:                                         # 점을 지나쳐 삐져나온 점선의 끝은 점의 둘레까지만
+        if e["type"] != "line" or not e.get("dash"):
+            continue
+        for k, o in ((1, 2), (2, 1)):
+            x, y, ox, oy = e[f"x{k}"], e[f"y{k}"], e[f"x{o}"], e[f"y{o}"]
+            L = math.hypot(ox - x, oy - y)
+            if L < 80 * u:
+                continue
+            dx, dy = (ox - x) / L, (oy - y) / L            # 끝에서 안쪽으로
+            for d in D:
+                t = (d[0] - x) * dx + (d[1] - y) * dy
+                if abs((d[0] - x) * dy - (d[1] - y) * dx) < 0.8 * d[2] + 1 and -60 * u < t < 40 * u:
+                    e[f"x{k}"], e[f"y{k}"] = x + dx * (t + d[2]), y + dy * (t + d[2])
+                    if t < -d[2]:                          # 끝까지 늘인 자리에 따로 남은 토막
+                        for q in flat:
+                            b = box[id(q)]
+                            c = ((b[0] + b[2]) / 2 - x, (b[1] + b[3]) / 2 - y)
+                            if q is not e and max(b[2] - b[0], b[3] - b[1]) < 32 * u and abs(c[0] * dy - c[1] * dx) < 4 * u and t + d[2] < c[0] * dx + c[1] * dy < 6 * u and q["type"] in ("line", "path"):
+                                drop.add(id(q))
+                    break
     def sift(z):
         for e in list(z):
             if e.get("type") == "group":
@@ -228,13 +255,6 @@ def run(texts, pools, gray, u, W, H, S):
                 z[:] = [k for k in z if k is not e]
     for z in pools:
         sift(z)
-    new = []
-    for a, b, _, hit, L in E:
-        cut = [a[2]] + [v for t, q in sorted(hit, key=lambda k: k[0]) for v in (t - q[2], t + q[2])] + [L - b[2]]
-        dx, dy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
-        for p, q in zip(cut[::2], cut[1::2]):
-            if q - p > 1.5 * u:
-                new.append(dict(type="line", x1=a[0] + dx * p + 0.5, y1=a[1] + dy * p + 0.5, x2=a[0] + dx * q + 0.5, y2=a[1] + dy * q + 0.5, sw=round(sw, 2), stroke=True, bgr=line_c.copy()))
     # 점의 크기: 거의 같은 것끼리 한 크기로(별의 등급)
     rs = sorted(d[2] for d in D)
     step = []
