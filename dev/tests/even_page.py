@@ -217,5 +217,15 @@ for e in E:
     g[m] = 20 if e is E[0] else 255
 E[0].update(bgr=np.full(3, 255, np.uint8), _rev=True)
 ok("안 보이는 글", evenly.unseen(E, g, 1.3) == ["흰 종이 위의 질문이다"] and not E[0]["bgr"].any() and "_rev" not in E[0] and E[1]["bgr"].min() == 255)
+# 한 줄로 선 굵은 이름표 몇 개만 보통으로 잡힌 것, 열두 줄 넘는 명조 제목은 고딕 본문에 끌려가지 않는다
+L = [T(f"가나다 라마바사 아자차 {i % 10}번", 100 + 480 * (i % 3), 100 + 40 * (i // 3)) for i in range(90)]
+L += [T(["우수상", "장려상", "동상", "금상"][i % 4], 1540, 100 + 40 * i, 22, BOLD) for i in range(16)]
+L += [T(f"제{i}회 전국 탐구 대회", 100 + 480 * (i % 3), 1400 + 40 * (i // 3), 22, SERIF) for i in range(15)]
+im9 = page(L)
+G = [dict(e) for e in L]
+for i in (91, 95, 98, 99, 104):
+    G[i]["face"] = SANS
+evenly.faces(G, im9, S)
+ok("이름표 굵기", all(e["face"] is BOLD for e in G[90:106]) and all(e["face"] is SERIF for e in G[106:]) and all(e["face"] is SANS for e in G[:90]))
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))

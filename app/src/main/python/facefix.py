@@ -124,6 +124,9 @@ def run(texts, faces, gray, S):
         if not any(S.is_serif(pair[k][0]) == kind for k in fam):
             few = [k for k, v in sorted(use.items(), key=lambda q: -q[1]) if pair.get(k, [None])[0] is not None and S.is_serif(pair[k][0]) == kind and pair[k][0].supports("가")]
             fam += few[:1]
+    # 굵은 글이 섞인 쪽의 으뜸 글꼴은 굵은 판도 있는 가족이다: 굵은 판이 없는 나눔휴먼으로 통일되어 신문의 제목·'우수상'이 모두 보통 굵기가 됐다
+    bolds = sum(t["e"]["face"].weight >= 600 for t in T) >= max(3, 0.03 * len(T))
+    single = lambda k: 0.03 if bolds and pair[k][1] is None else 0.0
     # 명조끼리·고딕끼리는 서로 닮아 줄마다 다르게 골라진다(함초롬바탕 ↔ 고운바탕) → 갈래마다 하나. 다른 하나는 제 줄에서 뚜렷이 나을 때만
     for kind in (True, False):
         K = [k for k in fam if S.is_serif(pair[k][0]) == kind]
@@ -134,7 +137,7 @@ def run(texts, faces, gray, S):
         if not mine:
             continue
         w = sum(math.sqrt(t["n"]) for t in mine)
-        M = {k: sum(math.sqrt(t["n"]) * top(t, k) for t in mine) / w + 0.01 * use[k] / tot for k in K}
+        M = {k: sum(math.sqrt(t["n"]) * top(t, k) for t in mine) / w + 0.01 * use[k] / tot - single(k) for k in K}
         win = max(M, key=M.get)
         for k in K:
             own = [t for t in mine if t["e"]["face"].family == k]
@@ -144,7 +147,7 @@ def run(texts, faces, gray, S):
     long, tally = sorted(T, key=lambda t: -t["n"])[:16], {}
     for k in fam:
         v = [(math.sqrt(t["n"]), max([q[0]["score"] for q in (val(t, fc) for fc in pair[k]) if q] or [0])) for t in long]
-        tally[k] = sum(a * b for a, b in v) / sum(a for a, _ in v) + 0.02 * use[k] / tot
+        tally[k] = sum(a * b for a, b in v) / sum(a for a, _ in v) + 0.02 * use[k] / tot - single(k)
     lead = max(tally, key=tally.get)
     # 표·그림의 이름표에는 본문과 다른 갈래를 쓰기도 한다(시험지: 본문 명조, 이름표 고딕): 이름표들만 따로 모아 으뜸을 정한다
     S_ = [t for t in T if isinstance(t["e"].get("role"), tuple) and t["e"]["role"][0] != "본문" and np.mean(t["e"]["bgr"]) <= 170]
@@ -153,7 +156,7 @@ def run(texts, faces, gray, S):
         tally = {}
         for k in fam:
             v = [(min(3, math.sqrt(t["n"])), max([q[0]["score"] for q in (val(t, fc) for fc in pair[k]) if q] or [0])) for t in S_[:60]]
-            tally[k] = sum(a * b for a, b in v) / sum(a for a, _ in v)
+            tally[k] = sum(a * b for a, b in v) / sum(a for a, _ in v) - single(k)
         tags = max(tally, key=tally.get)
     # 그 자리의 인쇄·사진이 얼마나 가늘게·굵게 나왔나: 둘레 줄들을 보통 굵기로 그렸을 때의 잉크 차이(한쪽 단만 진하게 찍히기도 한다)
     P = []

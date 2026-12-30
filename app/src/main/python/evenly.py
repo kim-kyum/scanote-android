@@ -329,7 +329,7 @@ def faces(texts, flat, S):
         if a:
             X.append((e, a))
     ref = [(e, a) for e, a in X if _n(e) >= 8]
-    G = {}
+    G, ink = {}, {}
     for e, a in X:
         near = sorted((q for q in ref if q[0] is not e and abs(np.log(q[0]["size"] / e["size"])) < 0.3),
                       key=lambda q: abs(q[0]["y"] - e["y"]) + 0.7 * max(0, q[0]["x"] - edit._right(e), e["x"] - edit._right(q[0])))[:9]
@@ -340,6 +340,7 @@ def faces(texts, flat, S):
         kind = "굵" if k > cut else "보통" if k < cut - 0.02 else None
         if kind:
             G.setdefault((kind, np.ptp(np.asarray(e["bgr"], int)) >= 30), []).append(e)
+            ink[id(e)] = k
     n = 0
     for (kind, _), g_ in G.items():
         done = set()
@@ -347,11 +348,28 @@ def faces(texts, flat, S):
             if id(e) in done:
                 continue
             z = [q for q in g_ if abs(q["size"] / e["size"] - 1) < 0.14]
+            sf = [q for q in z if S.is_serif(q["face"])]
+            if 12 <= len(sf) <= len(z) - 12:                # 명조 제목이 열두 줄 넘게 섞여 있으면 고딕 본문과는 다른 무리다
+                z = sf if S.is_serif(e["face"]) else [q for q in z if not S.is_serif(q["face"])]
             c, m = {}, {}
             for q in z:
                 c[q["face"].label] = c.get(q["face"].label, 0) + 1
                 m[q["face"].label] = q["face"]
             top = max(c, key=c.get)
+            if kind == "굵":                               # 굵은 이름표의 셋에 하나가 보통 굵기로 잡혔다: 굵은 것들끼리의 으뜸 글꼴로
+                hv = {k: v for k, v in c.items() if m[k].weight >= 600}
+                if sum(hv.values()) >= max(4, 0.25 * len(z)):
+                    top = max(hv, key=hv.get)
+                    size = float(np.median([q["size"] for q in z if q["face"].label == top]))
+                    for q in [e] if e["face"].weight < 600 and ink[id(e)] > 1.43 and hv[top] >= 0.6 * sum(hv.values()) else []:
+                        w = _worn(q, m[top])
+                        q.update(face=m[top], fit=None)
+                        onebox.resize(q, size if abs(w["size"] / size - 1) < 0.07 else w["size"], gray)
+                        n += 1
+                        done.add(id(q))
+                    if e["face"].weight < 600 or id(e) in done:
+                        continue
+                    c, z = hv, [q for q in z if q["face"].weight >= 600]
             if len(z) < 10 or c[top] < 0.7 * len(z) or (kind == "보통" and m[top].family == fam and m[top].weight > 500):
                 continue
             size = float(np.median([q["size"] for q in z if q["face"].label == top]))
@@ -362,6 +380,26 @@ def faces(texts, flat, S):
                 e.update(face=m[top], fit=None)
                 onebox.resize(e, to, gray)
                 n += 1
+    # 같은 이름표('우수상'·'동상')나 한 세로줄에 선 짧은 이름표는 굵기가 같다
+    tag = [e for e, _ in X if _n(e) <= 5 and id(e) in ink]
+    was = {id(e): e["face"].weight >= 600 for e in tag}
+    for e in tag * 2:                                      # 두 번: 앞에서 굵어진 이름표가 뒤의 근거가 된다
+        if was[id(e)] or ink[id(e)] < 1.2:
+            continue
+        mate = [q for q in tag if q is not e and abs(np.log(q["size"] / e["size"])) < 0.15 and S.is_serif(q["face"]) == S.is_serif(e["face"])
+                and (q["text"] == e["text"] or abs(q["x"] - e["x"]) < 0.4 * e["size"])]
+        up = [q for q in mate if was[id(q)]]
+        if len(mate) >= 4 and len(up) >= 0.6 * len(mate):
+            c = {}
+            for q in up:
+                c.setdefault(q["face"].label, []).append(q)
+            top = max(c.values(), key=len)
+            w = _worn(e, top[0]["face"])
+            size = float(np.median([q["size"] for q in top]))
+            e.update(face=top[0]["face"], fit=None)
+            onebox.resize(e, size if abs(w["size"] / size - 1) < 0.07 else w["size"], gray)
+            was[id(e)] = True
+            n += 1
     return n
 
 
