@@ -14,7 +14,7 @@ import formula
 
 FORMULA = re.compile(r"[a-z]{1,2}|[a-z][′']{0,2}\((?:[a-z]|\d{1,2})\)|[a-z]\s*=\s*[−-]?\s*\d*[a-z]?[²³]?(?:\s*[+−-]\s*\d*[a-z]?[²³]?){0,3}|[A-Z]")      # 한글 없는 짧은 식: ab, f′(x), x = 1, 원점 O
 TWO = re.compile(r"[A-Za-zα-ω]")
-ONE = re.compile(r"(?<![A-Za-z.'’/·])[A-Za-zα-ω](?![A-Za-z'’/])")
+ONE = re.compile(r"(?<![A-Za-z.'’/·])[A-Za-zα-ω](?![A-Za-z'’/])|(?<![A-Za-z.'’/·0-9])[a-z](?=[a-z](?![A-Za-z'’/]))|(?<=[a-z])(?<![A-Za-z.'’/·0-9][a-z])[a-z](?![A-Za-z'’/])")      # 홀로 선 글자와 두 글자 곱(ab)
 
 
 @functools.lru_cache(8192)
@@ -119,6 +119,31 @@ def _start(gray, x, y, s):
     return int(x) + 1 + k + int(on[0]) if len(on) else None
 
 
+def _slice(gray, x0, x1, y, s, face, c):
+    """뒷글자와 붙은 글자(a의): 앞쪽 빈틈에서 그 글자의 폭만큼만 잘라 본다"""
+    q = tight(face, c)
+    w, h = (q[2] - q[0]) / 200 * s, (q[3] - q[1]) / 200 * s
+    a, top, bot = max(0, int(x0 - 0.2 * s)), max(0, int(y + q[1] / 200 * s - 0.1 * s)), int(y + q[3] / 200 * s + 0.08 * s)
+    z = gray[top:bot, a:int(x1 + 0.6 * s)].astype(np.float32)
+    if z.size == 0 or np.percentile(z, 95) - z.min() < 50:
+        return None
+    lo, hi = float(z.min()), float(np.percentile(z, 95))
+    on = (z < (lo + hi) / 2).any(0)
+    best = None
+    for k in range(1, len(on)):
+        if on[k] and not on[k - 1] and abs(a + k - x0) < 0.25 * s:
+            for d in (0.94, 1.0, 1.06):
+                p = np.clip((hi - z[:, k:k + int(round(w * d))]) / (hi - lo), 0, 1)
+                ys = np.nonzero((p > 0.3).any(1))[0]
+                if len(ys) < 0.7 * h:
+                    continue
+                p = p[ys[0]:ys[-1] + 1]
+                m = _match(p, face, c)
+                if best is None or m > best[0]:
+                    best = (m, p, (a + k, top + int(ys[0]), a + k + p.shape[1], top + int(ys[-1]) + 1))
+    return (best[1], best[2]) if best and best[0] > 0.72 else None
+
+
 def _find(faces, names):
     name = lambda f: re.split(r"[\\/]", str(f.path))[-1].lower()
     return next((f for k in names for f in faces if name(f).startswith(k)), None)
@@ -187,6 +212,8 @@ def slant(texts, maths, faces, gray, font, S, light=False):
             if r is None and c.islower():
                 r = max((k for k in _each(gray, *xs[i], e["y"] - 0.95 * e["size"], e["y"] + 0.35 * e["size"], 0.32 * e["size"])), key=lambda k: _match(k[0], it, c), default=None)
                 r = r if r and _match(r[0], it, c) > 0.8 else None
+            if r is None and maths and c in "abckmnptxyzα":
+                r = _slice(gray, *xs[i], e["y"], e["size"], it, "a" if c == "α" else c)
             if r and c == "α" and _match(r[0], it, "a") > _match(r[0], it, c):     # 기운 a를 α로 읽은 것
                 c = "a"
                 e["text"] = e["text"][:i] + c + e["text"][i + 1:]
@@ -195,9 +222,10 @@ def slant(texts, maths, faces, gray, font, S, light=False):
     if not seen:
         return []
     need = {}                                              # 쪽의 소문자가 대체로 기울었으면 한 글자의 흔들림은 봐준다. 대문자(점 P, 물질 X)는 따로 본다
+    lone = 0.02 if maths else 0.1                          # 식이 있는 쪽의 홀로 선 소문자는 대개 변수다
     for up in (False, True):
         D = [d for _, _, c, d, _ in seen if c.isupper() == up]
-        need[up] = -0.07 if len(D) >= 3 and np.median(D) > 0.05 else 0.1
+        need[up] = -0.07 if len(D) >= 3 and np.median(D) > 0.05 else 0.1 if up else lone
     pick = {}
     for e, i, c, d, b in seen:
         if d > (0.03 if len(e["text"].strip()) == 1 and maths else need[c.isupper()]):
@@ -208,6 +236,9 @@ def slant(texts, maths, faces, gray, font, S, light=False):
     for e, at in pick.values():
         xs, t, s = edit.char_layout(e)[0], e["text"], e["size"]
         runs = [(m.start(), m.end()) for m in formula.RUN.finditer(t) if any(m.start() <= i < m.end() for i in at)]
+        for n in range(len(runs) - 1, 0, -1):              # 붙은 두 글자(ab)는 한 식으로
+            if runs[n - 1][1] == runs[n][0]:
+                runs[n - 1:n + 1] = [(runs[n - 1][0], runs[n][1])]
         whole = FORMULA.fullmatch(t.strip()) is not None
         if whole:
             runs = [(len(t) - len(t.lstrip()), len(t.rstrip()))]

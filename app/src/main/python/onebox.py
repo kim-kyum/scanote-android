@@ -154,9 +154,11 @@ def dots(texts, gray):
             if mark and not (mark == "." and i == len(t) and not (c in "다요오까음함됨임" or c.isascii() and " " in t)):
                 right = xs[len(t) - 1][1]
                 e["text"] = t[:i] + mark + t[i:]
+                k = t.count(" ")
                 if i < len(t):
-                    k = t.count(" ")
                     e["wsp"] = (right - edit._right(dict(e, wsp=0.0))) / k
+                elif k and mark == ":":                    # 점의 폭까지 띄어쓰기가 떠안고 있던 줄
+                    e["wsp"] = float(np.clip((tiny[0][2] + 0.07 * s - edit._right(dict(e, wsp=0.0))) / k, -0.1 * s, max(0.0, e.get("wsp") or 0.0)))
                 t, e["fit"] = e["text"], None
                 xs = edit.char_layout(e)[0]
                 out.append(t[max(0, i - 6):i + 3])
@@ -368,12 +370,97 @@ def edges(texts):
 POINT = re.compile(r"\[\s*\d(?:\.\d)?\s*점\s*\]")
 
 
+TICK = re.compile(r"[+−-]?\d{1,4}(?:\.\d+)?(?:°|h(?: \d+m)?)?")
+
+
+def ticks(texts, gray):
+    """그래프·성도의 눈금 숫자: 하나씩 재면 1px에도 5%씩 흔들리지만 여럿의 가운데값은 정확하다. 한 그림의 눈금은 모두 그 크기로. 고친 수"""
+    long = [tall(e, gray) / e["size"] for e in texts if not e.get("rot") and len(e["text"]) >= 9 and HAN.search(e["text"]) and tall(e, gray)]
+    if len(long) < 3:
+        return 0
+    bias = float(np.median(long))
+    T = [(e, tall(e, gray)) for e in texts if not e.get("rot") and not e.get("rise") and TICK.fullmatch(e["text"].strip()) and np.mean(e["bgr"]) < 170]
+    name = lambda e: e["role"][0] if isinstance(e.get("role"), tuple) else None
+    G = []
+    for e, v in T:
+        if name(e) != "이름표":
+            continue
+        for g in G:
+            if g[0][0]["face"] is e["face"] and abs(np.log(g[0][0]["size"] / e["size"])) < 0.12:
+                g.append((e, v))
+                break
+        else:
+            G.append([(e, v)])
+    n = 0
+    for g in G:
+        w = [v / bias for _, v in g if v]
+        if len(w) < 4:
+            continue
+        size = 1.025 * float(np.median(w))                 # 숫자는 한글보다 낮게 재인다
+        now = float(np.median([e["size"] for e, _ in g]))
+        if abs(np.log(size / now)) < 0.035:
+            size = now
+        x0, x1, y0, y1 = min(e["x"] for e, _ in g), max(e["x"] for e, _ in g), min(e["y"] for e, _ in g), max(e["y"] for e, _ in g)
+        # 나중에 따로 주운 숫자(칸도 이름표도 아닌 것)도 그 그림 안이면 한 무리
+        late = [(e, v) for e, v in T if e.get("role") is None and x0 - 2 * size < e["x"] < x1 + 2 * size and y0 - 2 * size < e["y"] < y1 + 2 * size and abs(np.log(e["size"] / size)) < 0.5 and v and abs(np.log(v / bias / size)) < 0.12]
+        for e, _ in g + late:
+            if abs(e["size"] / size - 1) > 0.004:
+                resize(e, size, gray)
+                e["fit"] = None
+                n += 1
+            if e.get("role") is None and e["face"].weight < 600:
+                e["face"] = g[0][0]["face"]
+    return n
+
+
+def ghosts(texts, pools, W, H):
+    """글자 뒤에 겹쳐 남은 조각: 못 읽어 도형으로 두었던 획이, 줄을 통째로 다시 읽은 뒤에도 남아 글자가 번져 보인다. 지운 수"""
+    B = []
+    for e in texts:
+        if e.get("rot") or e.get("rise") or len(e["text"].strip()) < 4 or e.get("score", 1) < 0.5:
+            continue
+        s, X = e["size"], edit.char_layout(e)[0]
+        B.append((X[0][0], e["y"] - 0.95 * s, X[len(e["text"].rstrip()) - 1][1], e["y"] + 0.25 * s, s, [q for q, c in zip(X, e["text"]) if c != " "]))
+
+    def under(g):
+        if "table" in g or g.get("type") in ("image", "text", "math"):
+            return False
+        b = edit.bbox(g, W, H)
+        w, h, cx = b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2
+        for x0, y0, x1, y1, s, X in B:
+            if b[0] > x0 - 0.1 * s and b[2] < x1 + 0.1 * s and b[1] > y0 - 2 and b[3] < y1 + 2 and h < 0.98 * s and not (h < 0.2 * s and w > 0.75 * s):
+                return w > 1.2 * s or any(p - 0.06 * s < cx < q + 0.06 * s for p, q in X)
+        return False
+    n = 0
+    for z in pools:
+        for g in list(z):
+            if g.get("type") == "group":
+                if g.get("items") and all(under(i) for i in g["items"]):
+                    z[:] = [k for k in z if k is not g]
+                    n += 1
+            elif under(g):
+                z[:] = [k for k in z if k is not g]
+                n += 1
+    return n
+
+
 def points(texts, gray):
     """시험지의 배점 '[4점]'은 문제 글보다 작게 찍는 일이 많다: 쪽의 배점들을 함께 재어 모두 같은 크기로. 줄 끝에 붙은 것은 떼어 낸다. 고친 수"""
     L = [e for e in texts if not e.get("rot") and POINT.search(e["text"])]
     long = [e for e in texts if not e.get("rot") and len(HAN.findall(e["text"])) >= 8 and not POINT.search(e["text"])]
     if not L or len(long) < 3:
         return 0
+    for e in L:                                            # '[7점 ]'
+        e["text"] = re.sub(r"\[\s*(\d{1,2})\s*점\s*\]", r"[\1점]", e["text"])
+    alone = [e for e in L if POINT.fullmatch(e["text"].strip())]
+    vote = {}
+    for e in L:
+        vote.setdefault(e["face"].label, []).append(e["face"])
+    most = max(vote.values(), key=len)
+    if len(most) >= 3 and len(most) >= 0.6 * len(L):       # 홀로 선 배점 하나만 다른 글꼴이면 나머지를 따른다
+        for e in alone:
+            if e["face"].label != most[0].label:
+                e.update(face=most[0], fit=None)
     R = [(tall(e, gray), e["size"]) for e in long]
     R = [v / s for v, s in R if v]
     if len(R) < 3:
@@ -427,4 +514,45 @@ def points(texts, gray):
             e["size"], e["wsp"] = size, 0.0
             e["x"] += c - (e["x"] + edit._right(e)) / 2
         n += 1
+    return n
+
+
+def alike(texts, gray):
+    """같은 부류의 이름표('백조자리·독수리자리', 'M11·M27')는 색·크기·글꼴이 같다: 스캔에서 똑같이 진한 것끼리 많은 쪽으로. 고친 수"""
+    B, n = {}, 0
+    for e in texts:
+        t = e["text"].strip()
+        key = "M" if re.fullmatch(r"[A-Z]\d{1,3}", t) else t[-2:] if re.fullmatch("[가-힣]{3,6}", t) else None
+        r = e.get("role")
+        if key and not e.get("rot") and np.mean(e["bgr"]) <= 170 and not (isinstance(r, tuple) and r[0] == "본문"):
+            B.setdefault(key, []).append(e)
+    for g in B.values():
+        D = {}
+        for e in g:
+            b = [max(0, int(v)) for v in edit.bbox(e, gray.shape[1], gray.shape[0])]
+            v = gray[b[1]:b[3], b[0]:b[2]]
+            v = v[v < 170]
+            D[id(e)] = float(np.percentile(v, 25)) if v.size > 12 else None
+        g = [e for e in g if D[id(e)] is not None]
+        if len(g) < 3:
+            continue
+        mid, size = float(np.median([D[id(e)] for e in g])), float(np.median([e["size"] for e in g]))
+        g = [e for e in g if abs(D[id(e)] - mid) < 26 and abs(e["size"] / size - 1) < 0.16]
+        if len(g) < 3:
+            continue
+        size = float(np.median([e["size"] for e in g]))
+        most = lambda f: max({f(e) for e in g}, key=lambda v: (sum(f(e) == v for e in g), str(v)))
+        # 색은 비슷한 것끼리 묶어 센다. 옅게 찍힌 글이 검정으로 읽히는 일은 있어도 그 반대는 드물다
+        bw = lambda e: float(np.mean(e["bgr"])) > 60
+        gray_ = sum(bw(e) for e in g) * 2 >= len(g)
+        c = np.median([np.asarray(e["bgr"], float) for e in g if bw(e) == gray_], axis=0).round().astype(np.uint8)
+        lab = most(lambda e: e["face"].label)
+        face = next(e["face"] for e in g if e["face"].label == lab)
+        for e in g:
+            if np.abs(np.asarray(e["bgr"], float) - c).max() > 2 or abs(e["size"] / size - 1) > 0.005 or e["face"].label != lab:
+                x = (edit._right(e) + e["x"]) / 2
+                e["y"] += 0.36 * (size - e["size"])
+                e.update(bgr=c.copy(), size=size, face=face, fit=None, wsp=0.0)
+                e["x"] += x - (edit._right(e) + e["x"]) / 2
+                n += 1
     return n

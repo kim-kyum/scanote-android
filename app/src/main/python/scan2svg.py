@@ -11827,6 +11827,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             t = time.time()
             n_ = sweep.run(texts, maths, images, [shapes, unread, illus], gray_late, u, W, H, font_, LINE_READER.read, faces or [], sys.modules[__name__])
             log(f"    빠진 글 훑기: {', '.join(map(str, n_))[:160] or '없음'} ({time.time() - t:.1f}s)")
+            import bands
+            n_ = bands.run(texts, (shapes, unread, illus), gray_late, W, H, LINE_READER.read, sys.modules[__name__])
+            if n_:
+                log(f"    어두운 띠의 글을 다시 읽음: {', '.join(n_)[:120]}")
     except Exception as e:
         log(f"    ! 빠진 글 훑기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
@@ -11853,6 +11857,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         el.pop("first", None)
     try:
         import onebox
+        import bands
+        n_ = bands.even(texts, gray_late)
+        if n_:
+            log(f"    한 띠에 나란한 글 {n_}개를 한 크기로")
         n_ = onebox.dots(texts, gray_late)
         if n_:
             log(f"    낱말 끝에 남은 마침표·쌍점을 채움: {', '.join(n_)[:120]}")
@@ -11862,6 +11870,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = onebox.sizes(texts, gray_late, None, [edit.bbox(m_, W, H) for m_ in maths])
         if n_:
             log(f"    글상자 안의 글 {n_}개를 본문 크기로")
+        n_ = onebox.ghosts(texts, (shapes, illus, unread), W, H)
+        if n_:
+            log(f"    글자에 겹쳐 남은 조각 {n_}개를 지움")
+        n_ = onebox.ticks(texts, gray_late)
+        if n_:
+            log(f"    눈금 숫자 {n_}개를 한 크기로")
         n_ = onebox.numbers(texts)
         if n_:
             log(f"    문항 번호 {n_}개를 그 문항의 글 크기로")
@@ -11951,6 +11965,23 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    점과 선: 잉크 조각 {n_[0]}개를 선·원으로, 닮은 것 {n_[1]}곳을 하나로 맞춤, 부스러기 {n_[2]}개 지움")
     except Exception as e:
         log(f"    ! 점과 선 다듬기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import nodes
+        n_ = nodes.run(texts, [shapes, illus, unread], gray_late, u, W, H, sys.modules[__name__])
+        if n_:
+            log(f"    점을 이은 그림을 스캔에서 다시 세움: 점 {n_[0]}개, 선 {n_[1]}개, 고리 {n_[2]}개")
+        n_ = joints.corners([shapes, illus, unread, rules], gray_late, u)
+        if n_:
+            log(f"    둥근 상자 {n_}개의 귀를 둥글게")
+    except Exception as e:
+        log(f"    ! 점을 이은 그림 다시 세우기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import onebox
+        n_ = onebox.alike(texts, gray_late)
+        if n_:
+            log(f"    같은 부류의 이름표 {n_}개를 한 모양으로")
+    except Exception as e:
+        log(f"    ! 이름표 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import lastlook
         for x_, y_, w_, h_, k_ in lastlook.run(texts, maths, images, shapes, illus, unread, rules, flat, u, sys.modules[__name__], scanned):

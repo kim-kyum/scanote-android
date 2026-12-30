@@ -39,7 +39,13 @@ def _fill(flat, pic, u):
     on = (((p < 60) & (g > 112)) | ((p > 249) & (g < 229))).astype(np.uint8)
     n, cc, st, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
     big = np.array([0] + [int(st[i][4] > 260 * u * u and min(st[i][2], st[i][3]) > 11 * u) for i in range(1, n)], np.uint8)
-    return big[cc] > 0
+    out = big[cc] > 0
+    # 작은 칠(젓개)도: 회색 망점을 까맣게 칠한 것
+    g, p = (cv2.GaussianBlur(cv2.cvtColor(q, cv2.COLOR_BGR2GRAY), (0, 0), 1.6 * u) for q in (flat, pic))
+    on = cv2.morphologyEx(((p < 60) & (g > 108)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((max(3, int(6 * u)),) * 2, np.uint8))
+    n, cc, st, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
+    big = np.array([0] + [int(st[i][4] > 170 * u * u) for i in range(1, n)], np.uint8)
+    return out | (big[cc] > 0)
 
 
 def mend(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
@@ -121,6 +127,117 @@ def mend(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
     return n
 
 
+def not_tables(texts, maths, shapes, illus, unread, rules, images, W, H):
+    """표로 읽힌 그림(비커와 젓개): 칸 안에 글이 하나도 없고 다른 그림이 들어 있으면 표가 아니다. 푼 수"""
+    n = 0
+    box = lambda e: edit.bbox(e, W, H)
+    mid = lambda e: (lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))(box(e))
+    word = [mid(e) for e in list(texts) + list(maths)]
+    for z in (shapes, rules):
+        for e in list(z):
+            t = e.get("table")
+            if not isinstance(t, dict) or len(t.get("rows", ())) < 2 or len(t.get("cols", ())) < 2:
+                continue
+            a, b, c, d = t["cols"][0], t["rows"][0], t["cols"][-1], t["rows"][-1]
+            if any(a < x < c and b < y < d for x, y in word):
+                continue
+            own = [q for p in (shapes, illus, unread, images) for q in p if q is not e and not q.get("_cells") and "table" not in q
+                   and a - 6 < mid(q)[0] < c + 6 and b - 6 < mid(q)[1] < d + 6]
+            if len(own) < 2:
+                continue
+            e.pop("table", None)
+            e.pop("_table", None)
+            for q in shapes:
+                if q.get("_cells") and a - 4 < mid(q)[0] < c + 4 and b - 4 < mid(q)[1] < d + 4:
+                    q.pop("_cells")
+            n += 1
+    return n
+
+
+def _wash(flat, pic, u):
+    """옅은 칠(빛줄기)이 통째로 빠진 자리: 조금 흐려 보면 고르게 어두운데 그린 쪽은 흰 종이다"""
+    g, p = (cv2.GaussianBlur(cv2.cvtColor(q, cv2.COLOR_BGR2GRAY), (0, 0), 4 * u) for q in (flat, pic))
+    on = cv2.morphologyEx(((g < 248) & (p > 253)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(9 * u),) * 2, np.uint8))
+    n, cc, st, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
+    big = np.array([0] + [int(st[i][4] > 1500 * u * u and min(st[i][2], st[i][3]) > 28 * u) for i in range(1, n)], np.uint8)
+    return big[cc] > 0
+
+
+def frames(R, texts, maths, shapes, unread, illus, W, H, u):
+    """테두리 상자 하나에 든 그림의 조각들은 한 그림이다(벌집 안의 꿀벌 춤): 함께 판정한다. R은 find의 결과"""
+    out = list(R)
+    for e in shapes:
+        if e.get("type") != "rect" or not e.get("stroke") or "table" in e:
+            continue
+        a, b, c, d = edit.bbox(e, W, H)
+        if min(c - a, d - b) < 90 * u or (c - a) * (d - b) > 0.3 * W * H:
+            continue
+        word = sum((q[2] - q[0]) * (q[3] - q[1]) for q in (edit.bbox(t, W, H) for t in list(texts) + list(maths)) if q[0] > a and q[1] > b and q[2] < c and q[3] < d)
+        if word > 0.1 * (c - a) * (d - b):
+            continue                                       # 글상자
+        own = [q for q in out if q[0] > a - 6 and q[1] > b - 6 and q[2] < c + 6 and q[3] < d + 6]
+        bad = [q for q in own if q[4] > 0.15 and q[5] > 20]
+        s = sum(q[5] for q in own)
+        if len(own) > 1 and s > 120 and len(bad) >= 2:
+            out = [q for q in out if not any(q is k for k in own)] + [(max(4, int(a)), max(4, int(b)), min(W - 4, int(c) + 1), min(H - 4, int(d) + 1), sum(q[4] * q[5] for q in own) / s, s)]
+    return out
+
+
+def kin(R, texts, maths, W, H, u):
+    """사진이 될 그림 바로 옆의 그림 조각은 같은 그림이다(손전등 둘과 자): 사이에 글이 없으면 함께 사진으로"""
+    ok = lambda q: q[4] >= 0.015 and q[5] >= 100 and min(q[2] - q[0], q[3] - q[1]) >= 60 * u
+    word = [edit.bbox(t, W, H) for t in list(texts) + list(maths)]
+    R = list(R)
+    go = True
+    while go:
+        go = False
+        for p in [q for q in R if ok(q)]:
+            for q in R:
+                if q is p or min(p[2] - p[0], p[3] - p[1]) > 260 * u:
+                    continue
+                gx, gy = max(q[0] - p[2], p[0] - q[2], 0), max(q[1] - p[3], p[1] - q[3], 0)
+                b = (min(p[0], q[0]), min(p[1], q[1]), max(p[2], q[2]), max(p[3], q[3]))
+                if gx > 190 * u or gy > 60 * u or gx and gy or (b[2] - b[0]) * (b[3] - b[1]) > 0.12 * W * H or q[0] < 5 or q[2] > W - 5:
+                    continue
+                if any(min(t[2], b[2]) - max(t[0], b[0]) > 2 and min(t[3], b[3]) - max(t[1], b[1]) > 0.3 * (t[3] - t[1]) for t in word):
+                    continue
+                R = [k for k in R if k is not p and k is not q] + [b + (max(p[4], 0.02), p[5] + q[5])]
+                go = True
+                break
+            if go:
+                break
+    return R
+
+
+def flat_bar(images, shapes, illus, u, W, H):
+    """사진으로 남은 막대 하나: 속이 고르고 테두리가 곧으며 같은 폭의 막대가 옆에 있으면 막대로. 바꾼 수"""
+    n = 0
+    flat_ = list(shapes) + [q for e in illus if e.get("type") == "group" for q in e["items"]]
+    bars = [e for e in flat_ if e.get("type") == "rect" and "table" not in e and e.get("bgr") is not None and 20 * u < e["w"] < 160 * u]
+    for e in list(images):
+        im = e.get("bgr")
+        if not isinstance(im, np.ndarray) or im.ndim != 3 or min(im.shape[:2]) < 24 * u or max(im.shape[:2]) > 400 * u:
+            continue
+        g = cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), (0, 0), 3 * u)
+        h, w = g.shape
+        k = int(7 * u)
+        core = g[k:h - k, k:w - k]
+        like = [q for q in bars if abs(q["w"] - w) < 8 * u and abs(q["y"] + q["h"] - e["y"] - h) < 12 * u and not q.get("stroke")]
+        if core.size < 100 or core.std() > 7 or core.mean() > 235 or len(like) < 2:
+            continue
+        edge = [q for q in bars if q.get("stroke") and any(abs(q["x"] - p["x"]) < 5 * u and abs(q["w"] - p["w"]) < 8 * u for p in like)]
+        bw, base = float(np.median([q["w"] for q in like])), float(np.median([q["y"] + q["h"] for q in like]))
+        c = np.median(cv2.GaussianBlur(im, (0, 0), 3 * u)[k:h - k, k:w - k].reshape(-1, 3), axis=0).round().astype(np.uint8)
+        x, y = e["x"] + (w - bw) / 2, float(e["y"]) + 2
+        new = [dict(type="rect", x=x, y=y, w=bw, h=base - y, rx=0.0, bgr=c)]
+        if edge:
+            new.append({a: b for a, b in dict(edge[0], x=x, y=y, w=bw, h=base - y).items() if a != "id"})
+        images[:] = [q for q in images if q is not e]
+        shapes.extend(new)
+        n += 1
+    return n
+
+
 def find(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
     """[(x0, y0, x1, y1, 틀린 몫, 틀린 넓이)] — 그림 덩어리마다"""
     H, W = flat.shape[:2]
@@ -131,12 +248,25 @@ def find(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
         x0, y0, x1, y1 = [int(v) for v in edit.bbox(e, W, H)]
         g = int(0.14 * e.get("size", 20 * u)) + 1
         word[max(0, y0 - g):y1 + g + 1, max(0, x0 - g):x1 + g + 1] = 1
-    for e in images:                                       # 사진으로 둔 자리는 볼 것이 없다
+    for e in images:                                       # 사진으로 둔 자리는 볼 것이 없다(다른 도형에 가려 안 보이면 본다)
         x0, y0, x1, y1 = [int(v) for v in edit.bbox(e, W, H)]
+        z = pic[max(0, y0):y0 + e["bgr"].shape[0], max(0, x0):x0 + e["bgr"].shape[1]] if isinstance(e.get("bgr"), np.ndarray) and e["bgr"].ndim == 3 else None
+        if z is not None and z.shape == e["bgr"].shape and (np.abs(z.astype(np.int16) - e["bgr"]).max(2)[e["alpha"] > 128] > 60).mean() > 0.07:
+            continue
         word[max(0, y0 - 2):y1 + 3, max(0, x0 - 2):x1 + 3] = 1
     free = word == 0
     lost = _pale(flat, pic, u) & free
     tone = _fill(flat, pic, u) & free
+    wash = _wash(flat, pic, u) & free
+    near = np.zeros((H, W), np.uint8)                      # 빛줄기는 그림에 닿아 있다. 그냥 얼룩은 세지 않는다
+    for e in list(illus) + list(unread):
+        x0, y0, x1, y1 = [int(v) for v in edit.bbox(e, W, H)]
+        near[max(0, y0 - 12):y1 + 13, max(0, x0 - 12):x1 + 13] = 1
+    n, cc, _, _ = cv2.connectedComponentsWithStats(wash.astype(np.uint8), connectivity=8)
+    touch = np.zeros(n, bool)
+    touch[np.unique(cc[(near > 0) & wash])] = True
+    touch[0] = False
+    tone |= touch[cc]
     wrong = (_miss(a, b, u) | _more(a, b, u) | lost | tone) & free
     ink = ((a < 200) | (b < 200) | lost | tone) & free
     # 그림 덩어리: 글자 줄보다 가까이 붙은 획의 모임. 표의 괘선·쪽을 가르는 긴 선은 그림이 아니다
@@ -165,6 +295,39 @@ def find(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
     return out
 
 
+def _wipe(im, x0, y0, x1, y1, u):
+    """사진 im에서 글자만 지운다: 상자 안에 다 들어 있는 획만 둘레의 색으로 메우고, 상자를 지나가는 선(호·자의 테두리)은 남긴다"""
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(im.shape[1], x1), min(im.shape[0], y1)
+    if x1 - x0 < 3 or y1 - y0 < 3:
+        return
+    m = 6
+    X0, Y0, X1, Y1 = max(0, x0 - m), max(0, y0 - m), min(im.shape[1], x1 + m), min(im.shape[0], y1 + m)
+    big = im[Y0:Y1, X0:X1]
+    soft = cv2.GaussianBlur(big, (0, 0), 0.8 * u)
+    g = cv2.cvtColor(soft, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    box = np.zeros(g.shape, bool)
+    box[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = True
+    base = float(np.median(g[~box])) if (~box).any() else float(np.percentile(g, 85))
+    low = float(np.percentile(g[box], 2))
+    if abs(base - low) < 25 and abs(float(np.percentile(g[box], 98)) - base) < 25:
+        return
+    ink = (np.abs(g - base) > 0.35 * max(base - low, float(np.percentile(g[box], 98)) - base)).astype(np.uint8)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    out = np.zeros(n, bool)
+    out[np.unique(cc[~box])] = True                        # 상자 밖으로 나가는 획
+    size = np.bincount(cc[box], minlength=n)
+    size[0] = 0
+    if size[out].sum() > 0.45 * max(1, size.sum()):        # 글자가 선에 닿아 한 덩어리: 상자째 지운다
+        hole = box
+    else:
+        out[0] = True
+        hole = cv2.dilate((~out[cc] & box).astype(np.uint8), np.ones((2 * int(round(2 * u)) + 1,) * 2, np.uint8)) > 0
+        hole &= box & ~((ink > 0) & out[cc])
+    rest = ~hole & ((ink == 0) | ~box)
+    c = np.median(cv2.GaussianBlur(big, (0, 0), 2.5)[rest], axis=0) if rest.any() else np.full(3, 255.0)
+    big[hole] = 255 if c.min() > 246 else c.round().astype(np.uint8)
+
+
 def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=None):
     """사진으로 바꾼 그림들 [(x, y, w, h, 틀린 몫)]"""
     H, W = flat.shape[:2]
@@ -172,7 +335,13 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
     n = mend(texts, maths, images, shapes, illus, unread, rules, flat, u, S)
     if n:
         S.log(f"    빠진 옅은 눈금선 {n}개를 되살림")
-    for x0, y0, x1, y1, k, area in find(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
+    n = flat_bar(images, shapes, illus, u, W, H)
+    if n:
+        S.log(f"    사진으로 남은 막대 {n}개를 옆 막대와 같은 모양으로")
+    n = not_tables(texts, maths, shapes, illus, unread, rules, images, W, H)
+    if n:
+        S.log(f"    표로 읽힌 그림 {n}개를 그림으로")
+    for x0, y0, x1, y1, k, area in kin(frames(find(texts, maths, images, shapes, illus, unread, rules, flat, u, S), texts, maths, shapes, unread, illus, W, H, u), texts, maths, W, H, u):
         if min(x1 - x0, y1 - y0) < 60 * u or x0 < 4 or y0 < 4 or x1 > W - 4 or y1 > H - 4 or (x1 - x0) * (y1 - y0) > 0.45 * W * H:
             continue                                       # 쪽 가장자리에 닿은 것은 옆쪽·그림자다
         if k < 0.015 or area < 100:
@@ -194,11 +363,10 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
         im = scanned(im, a, b).copy() if scanned else im   # 곧게 옮긴 선은 원래 자리로
         im[im.min(2) > 236] = 255                          # 종이의 옅은 얼룩은 흰색으로
         for e in list(texts) + list(maths):                # 글로 읽은 것은 사진에서 지운다
-            q, g = box(e), int(0.12 * e.get("size", 20 * u)) + 1
-            p = [max(0, int(q[0]) - g - a), max(0, int(q[1]) - g - b), min(c - a, int(q[2]) + g + 1 - a), min(d - b, int(q[3]) + g + 1 - b)]
-            if p[2] > p[0] and p[3] > p[1]:
-                z = im[p[1]:p[3], p[0]:p[2]]
-                z[:] = np.percentile(z.reshape(-1, 3), 85, axis=0).astype(np.uint8)
+            q = box(e)
+            if e.get("type") == "text" and not e.get("rot"):
+                q = (q[0], max(q[1], e["y"] - 0.9 * e["size"]), q[2], min(q[3], e["y"] + 0.24 * e["size"]))
+            _wipe(im, int(q[0]) - a - 2, int(q[1]) - b - 1, int(q[2]) - a + 3, int(q[3]) - b + 2, u)
         images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=a, y=b, bgr=im, alpha=np.full(im.shape[:2], 255, np.uint8)))
         out.append((x0, y0, x1 - x0, y1 - y0, round(k, 3)))
     return out

@@ -49,6 +49,17 @@ def _residue(texts, maths, images, gray, u, W, H, S):
     return [(int(x), int(y), int(x + w), int(y + h), int(a)) for (x, y, w, h, a), t in list(zip(st, hit))[1:] if t < 0.35 * a]
 
 
+def _nodots(C, gray, s):
+    """글자 옆의 속이 찬 큰 점(범례의 ● 1)은 빼고 묶는다: 함께 읽으면 숫자까지 못 읽었다"""
+    out = []
+    for c in C:
+        w, h = c[2] - c[0], c[3] - c[1]
+        if min(w, h) > 0.27 * s and 0.75 < w / h < 1.33 and c[4] > 0.68 * w * h and _plain(gray, c):
+            continue
+        out.append(c)
+    return out
+
+
 def _groups(C, s):
     """글자 크기의 덩어리를 한 낱말·한 줄로"""
     C = [c for c in C if c[3] - c[1] < 1.35 * s and c[2] - c[0] < 1.9 * s and c[4] >= 5]
@@ -97,7 +108,7 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
         return 0
     s, T = e0["size"], [edit.bbox(e, W, H) for e in texts if not e.get("rot")]
     got = []
-    for b, g in _groups(_residue(texts, maths, images, gray, u, W, H, S), s):
+    for b, g in _groups(_nodots(_residue(texts, maths, images, gray, u, W, H, S), gray, s), s):
         if b[3] - b[1] < 0.2 * s or b[2] - b[0] < 0.2 * s or len(g) == 1 and _plain(gray, b):
             continue
         b = _grow(gray, b, s)
@@ -372,7 +383,7 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
     F = [f for f, _ in sorted(use.values(), key=lambda v: -v[1])[:6]]
     small = np.percentile([e["size"] for e in texts], [5, 95])
     said, T = [], [edit.bbox(e, W, H) for e in list(texts) + list(maths) if not e.get("rot")]
-    for b, g in _groups(_residue(texts, maths, images, gray, u, W, H, S), s):
+    for b, g in _groups(_nodots(_residue(texts, maths, images, gray, u, W, H, S), gray, s), s):
         if b[3] - b[1] < 0.16 * s or b[2] - b[0] < 0.12 * s:
             continue
         b = _grow(gray, b, s)
@@ -386,11 +397,23 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
         ink = _soft(gray, b)
         t, conf, low = _read(gray, b, read)
         t = re.sub(r"\s+", " ", t).strip()
+        m = re.fullmatch(r"([A-Za-z가-힣0-9°]{2,})\s*[/|\\]", t) or re.fullmatch(r"[/|\\]\s*([A-Za-z가-힣0-9°]{2,})", t)
+        if m and len(g) > 2:                               # 'M57 /': 끝에 딸려 온 그림의 선은 뗀다
+            g = sorted(g)
+            g = g[:-1] if t.startswith(m[1]) else g[1:]
+            t, b = m[1], (min(q[0] for q in g), min(q[1] for q in g), max(q[2] for q in g), max(q[3] for q in g))
+            ink = _soft(gray, b)
         c = t.replace(" ", "")
         if not c:
             continue
         if len(c) == 1 or w < 1.15 * s and len(c) < 3 and conf < 90:
             r = _lone(ink, b, c, F, small, texts)
+            if r is None and len(g) > 1 and len(c) == 1:   # 옆의 테두리 부스러기가 함께 묶였다: 가장 큰 덩어리만
+                k = max(g, key=lambda q: q[4])
+                if k[4] > 0.7 * sum(q[4] for q in g):
+                    b = tuple(k[:4])
+                    ink = _soft(gray, b)
+                    r = _lone(ink, b, c, F, small, texts)
             if r is None:
                 continue
             t, r = r
@@ -405,6 +428,8 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
             if r is None or r[0] < (0.6 if len(c) > 3 else 0.68):
                 continue
         m, f, size, q, ws = r
+        if len(c) <= 2 and size < 0.8 * small[0]:            # 이 쪽의 가장 작은 글보다도 훨씬 작은 한두 글자는 칠한 무늬의 얼룩이다(막대 속의 'B')
+            continue
         near = min((e for e in texts if e["face"] is f), key=lambda e: abs(np.log(e["size"] / size)) + 0.0006 * (abs(e["y"] - b[3]) + 0.3 * abs(e["x"] - b[0])), default=e0)
         if abs(near["size"] / size - 1) < 0.07:
             size = near["size"]
@@ -585,6 +610,10 @@ EXTRA = []
 def run(texts, maths, images, pools, gray, u, W, H, font, read, faces, S):
     EXTRA[:] = faces or []
     SEEN.clear()
+    for e in texts:                                        # '견우성°': 한글 뒤의 °는 옆의 별(점)을 읽은 것이다
+        t = re.sub(r"(?<=[가-힣])\s?[°˚º]$", "", e["text"].rstrip())
+        if len(t) > 1 and t != e["text"].rstrip():
+            e.update(text=t, fit=None)
     OURS["key"] = None
     spots(texts, pools, gray, W, H)
     junk(texts, gray, W, H)

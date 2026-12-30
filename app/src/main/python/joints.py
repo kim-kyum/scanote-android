@@ -185,7 +185,7 @@ def dashed(pools, u):
             over = min(max(t), L) - max(min(t), 0)
             # 휜 종이의 긴 점선은 두 토막이 서로 살짝 꺾여 있다: 겹치거나 맞닿은 끝에서 가깝고, 기울기 차이가 작으면 한 선
             lb = max(1e-6, abs(t[1] - t[0]))
-            if over > -25 * u and min(s) < 5 * u and abs(s[1] - s[0]) / lb < 0.035 and max(s) < 14 * u:
+            if over > -25 * u and min(s) < (11 if over > 0 else 5) * u and abs(s[1] - s[0]) / lb < 0.035 and max(s) < 16 * u:
                 P = [(a["x1"], a["y1"]), (a["x2"], a["y2"]), (b["x1"], b["y1"]), (b["x2"], b["y2"])]
                 p, q = max(((p, q) for p in P for q in P), key=lambda v: math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1]))
                 a.update(x1=p[0], y1=p[1], x2=q[0], y2=q[1])
@@ -328,3 +328,58 @@ def run(pools, gray, u, S):
         for z in pools:
             sift(z)
     return made, even_, gone
+
+
+def corners(pools, gray, u):
+    """각지게 그린 상자의 네 귀를 스캔에서 다시 본다: 귀퉁이는 비었고 안쪽 호가 진하면 둥근 상자다. 고친 수"""
+    H, W = gray.shape
+    g = cv2.GaussianBlur(gray, (0, 0), 0.7 * u)
+    n = 0
+
+    def look(z):
+        for e in z:
+            if e.get("type") == "group":
+                yield from look(e["items"])
+            elif e.get("type") == "rect" and e.get("stroke") and "table" not in e and float(e.get("rx") or 0) < 2 * u:
+                yield e
+    for e in [e for z in pools for e in look(z)]:
+        x0, y0, x1, y1 = e["x"], e["y"], e["x"] + e["w"], e["y"] + e["h"]
+        top = min(30 * u, 0.42 * min(e["w"], e["h"]))
+        if min(e["w"], e["h"]) < 30 * u or x0 < 6 or y0 < 6 or x1 > W - 6 or y1 > H - 6:
+            continue
+
+        def dark(X, Y):
+            """그 자리 둘레 두 칸 안의 가장 진한 값들의 평균"""
+            X, Y = np.asarray(X), np.asarray(Y)
+            v = [g[np.clip((Y + b).round().astype(int), 0, H - 1), np.clip((X + a).round().astype(int), 0, W - 1)] for a in (-1.5, 0, 1.5) for b in (-1.5, 0, 1.5)]
+            return np.min(v, axis=0).astype(np.float32)
+        t = np.linspace(0.12, math.pi / 2 - 0.12, 9)
+        got = []
+        for cx, cy, sx, sy in ((x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)):
+            k = np.linspace(0, 1, 6)
+            side = np.median(np.r_[dark(cx + sx * (top + 4 + 14 * u * k), np.full(6, cy)), dark(np.full(6, cx), cy + sy * (top + 4 + 6 * u * k))])
+            best = None
+            for r in np.arange(4 * u, top, 0.5):
+                v = dark(cx + sx * (r - r * np.cos(t)), cy + sy * (r - r * np.sin(t)))
+                s = float(np.percentile(v, 85))
+                if best is None or s < best[0]:
+                    best = (s, r)
+            q = 0.18 * best[1] if best else 0
+            tip = float(np.min(dark([cx + sx * q * 0.3], [cy + sy * q * 0.3])))
+            if best and best[0] < side + 45 and side < 228 and tip > best[0] + 0.45 * (255 - best[0]):
+                got.append(best[1])
+        if len(got) >= 3 and np.ptp(got) < 0.5 * np.median(got) + 2:
+            r = float(np.median(got))
+            for q in [q for z in pools for q in _rects(z)]:    # 속을 칠한 짝도 함께
+                if abs(q["x"] - x0) < 3 * u and abs(q["y"] - y0) < 3 * u and abs(q["w"] - e["w"]) < 5 * u and abs(q["h"] - e["h"]) < 5 * u and "table" not in q:
+                    q["rx"] = round(r, 2)
+            n += 1
+    return n
+
+
+def _rects(z):
+    for e in z:
+        if e.get("type") == "group":
+            yield from _rects(e["items"])
+        elif e.get("type") == "rect":
+            yield e

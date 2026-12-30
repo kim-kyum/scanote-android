@@ -269,7 +269,7 @@ def run(texts, faces, gray, S):
         S_ = [t for t in T if t["n"] <= 6 and not t["white"] and not t["num"] and alone(t)]
         for t in S_:
             c, w = t["f"], math.sqrt(t["n"])
-            N = [q for q in S_ if q is not t and abs(q["f"].x0 - c.x0) < 15 * t["e"]["size"] and abs(q["f"].y0 - c.y0) < 9 * t["e"]["size"]]
+            N = [q for q in S_ if q is not t and abs(math.log(q["e"]["size"] / t["e"]["size"])) < 0.3 and abs(q["f"].x0 - c.x0) < 15 * t["e"]["size"] and abs(q["f"].y0 - c.y0) < 9 * t["e"]["size"]]
             if len(N) < 2:
                 continue
             sum_ = t["d"] * w + 0.6 * sum(q["d"] * math.sqrt(q["n"]) for q in N)      # 점수 차의 합: 하나하나는 흔들려도 모으면 갈린다
