@@ -432,6 +432,17 @@ def find(runner, img, hint=None):
         t = None
     if t is not None:
         r = dict(grid=t[0], sides=[float(x) for x in t[1]["support"]], score=max(0.92, r["score"]), top=True)
+    elif 0.35 < r["score"] < GOOD:
+        # 흰 종이들 위의 흰 종이: 둘레도 종이라 테두리가 흐리게 나오지만 네 변을 따라 옅은 그늘 줄이 이어지면 맞게 짚은 것이다.
+        # 앞의 방법이 종이를 아예 못 찾았을 때만 쓰인다(better가 0.85 아래는 덮어쓰지 않는다). 전에는 글 둘레만 잘라 쪽 번호가 잘렸다(1061)
+        try:
+            now = onepaper.straight(img, r["grid"])[1]
+            if min(now) >= 0.62 and sum(now) / 4 >= 0.78:
+                g = np.asarray(r["grid"], np.float64)
+                c = g.reshape(-1, 2).mean(0)                    # 변이 조금 부풀어 옆 종이의 글자가 끝에 비친다 → 변마다 0.8%쯤 들인다
+                r = dict(r, grid=c + (g - c) * 0.984, score=0.8, faint=True)
+        except Exception:
+            pass
     return r
 
 

@@ -1524,6 +1524,20 @@ def extract_rules(flat, u):
             g_all = float(np.percentile(mn[s0 - a0:s1 - a0], 20))
             on = (paper_g - mn) > max(6.0, 0.4 * (paper_g - g_all))
             for ra, rb in _runs(on, 3):
+                if not horiz:                              # 단 나눔 선 바로 아래의 쪽 번호 1까지 한 선으로 이었다(1061): 틈 뒤의 짧은 토막에 받침이 있으면 글자다
+                    z_ = np.nonzero(~on[max(ra, rb - int(45 * u)):rb])[0]
+                    e_ = max(ra, rb - int(45 * u)) + int(z_[-1]) + 1 if len(z_) else rb
+                    if len(z_) >= 2 and rb - e_ >= 12 * u:
+                        r_ = int(30 * u)
+                        foot = ((paper_g - gray[max(0, a0 + rb - int(5 * u)):a0 + rb, max(0, ci - r_):ci + r_]) > max(6.0, 0.4 * (paper_g - g_all))).any(0)
+                        m_ = min(ci, r_)
+                        l_, q_ = m_, m_
+                        while l_ > 0 and foot[l_ - 1]:
+                            l_ -= 1
+                        while q_ < len(foot) - 1 and foot[q_ + 1]:
+                            q_ += 1
+                        if tw + 4 * u <= q_ - l_ + 1 <= 24 * u:
+                            rb = max(ra, rb - int(45 * u)) + int(z_[0])
                 if rb - ra < 0.9 * Lmin or on[ra:rb].mean() < 0.9:
                     continue
                 seg_mn = mn[ra:rb]
@@ -2692,11 +2706,19 @@ def _is_hangul(ch):
     return 0xAC00 <= ord(ch) <= 0xD7A3
 
 
+_SIGNS = re.compile("[\u0370-\u03ff\u2150-\u218b\u2190-\u22ff\u3131-\u314e]")
+
+
+def has_signs(fc, text):
+    """줄에 든 기호(④·㉠, φ·δ, Ⅲ, →, ≤, ㄱ)가 그 글꼴에 다 있나. 없는 글꼴로 맞추면 빈 네모가 찍힌다(1060의 ④, 1061의 φ·δ)"""
+    return all(fc.supports(ch) for ch in set(text) if _enclosed(ch) or _SIGNS.match(ch))
+
+
 def face_ok(fc, need, text):
     """글꼴이 그 줄을 그릴 수 있는가: 문자 체계가 맞고, 2350자만 남긴 한글 글꼴이면 그 줄의 한글을 모두 가졌는가."""
     if not need <= set(fc.scripts):
         return False
-    if not all(fc.supports(ch) for ch in set(text) if _enclosed(ch) or "ㄱ" <= ch <= "ㅎ"):   # ④·㉠이 없는 글꼴로 맞추면 빈 네모가 찍혔다(1060)
+    if not has_signs(fc, text):
         return False
     return getattr(fc, "hangul_full", True) or all(fc.supports(ch) for ch in text if _is_hangul(ch))
 
@@ -6917,7 +6939,8 @@ def _one_face(els, main_, wide=False):
         cnt[fc] = sum(a for a, _ in q)
         # 한두 줄에서 크게 어긋난 것(강조한 줄)이 전체를 흔들지 않게 깎이는 정도를 묶는다
         tot[fc] = sum(a * max(-0.12, b) for a, b in q) / max(1e-6, cnt[fc]) - (0.0 if cnt[fc] >= 0.7 * sum(math.sqrt(n_(el)) for el in ev) else 1.0)
-    dom = max(pool, key=lambda fc: tot[fc] + (0.004 if fc in main_[:1] else 0.0))
+    said = "".join(el["text"] for el in els)      # 문단에 나온 기호(φ)가 없는 글꼴은 뒤로: 그 줄만 다른 글꼴이 되지 않게
+    dom = max(pool, key=lambda fc: tot[fc] + (0.004 if fc in main_[:1] else 0.0) - (0.0 if has_signs(fc, said) else 0.05))
     n = 0
     for el in els:
         own = el["face"]
@@ -7858,7 +7881,7 @@ def without_josa(flat, box, u):
         return n if n > dot and n <= len(c) - 2 and max(q) >= least and np.mean(q) >= least - 0.15 else 0
     try:
         c, p, col, a, ink = read(x1 - 2, y1 - 2, x2 + 2, y2 + 2)
-        n = tail(c, p, 0.5)
+        n, x2_ = tail(c, p, 0.5), x2
         if not n:                                          # 적분·분수처럼 키 큰 수식: 오른쪽 끝만 다시
             w = min(x2 - x1, 110 * u)
             tight = ink[:, :np.nonzero(ink.sum(0) > 0.5)[0].max() + 1] if (ink.sum(0) > 0.5).any() else ink
@@ -7870,6 +7893,26 @@ def without_josa(flat, box, u):
         if n:
             mid = lambda q: 0.5 * (q[1] + q[2]) - 8
             x2 = a + gap(col, mid(c[-n - 1]), mid(c[-n]), c[-n][1] - 8) + 0.5
+        elif y2 - y1 <= 60 * u:                            # 상자가 '의'의 왼쪽 반만 물면 2의 → 29, 0이 → 0로 읽는다: 오른쪽으로 한 글자 더 보고 읽는다(1061)
+            c, p, col, a, ink = read(x1 - 2, y1 - 2, x2 + 0.9 * min(y2 - y1, 45 * u), y2 + 2)
+            k = next((i for i, q in enumerate(c) if _is_hangul(q[0])), 0)
+            if k >= 3 and p[k] >= 0.5 and min(p[k - 1], p[k - 2]) >= 0.5:
+                x2 = min(x2, a + gap(col, 0.5 * (c[k - 1][1] + c[k - 1][2]) - 8, 0.5 * (c[k][1] + c[k][2]) - 8, c[k][1] - 8) + 0.5)
+        if not n and x2 == x2_ and y2 - y1 > 32 * u:       # 분수·적분 바로 뒤의 '의': ㅇ만 상자에 들어 x − 2 ∘가 됐다 → 가운데 높이의 오른쪽만 읽는다(1061)
+            q_ = 0.5 * (y1 + y2)
+            for back in (4, 16, 28):
+                c, p, col, a, ink = read(x2 - back * u, q_ - 17 * u, x2 + 62 * u, q_ + 17 * u)
+                k = next((i for i, q in enumerate(c) if _is_hangul(q[0])), None)
+                if k is None or k > 2 or p[k] < 0.6 or len(c) < k + 2:
+                    continue
+                on = np.nonzero(col > 0.5)[0]
+                st = [int(on[0])] + [int(j) for i, j in zip(on, on[1:]) if j - i > 1.5 * u] if len(on) else []
+                st = [s for s in st if abs(s - (c[k][1] - 8)) < 9 * u and s > 1]      # 그 글자가 시작하는 빈틈
+                if st:
+                    s = min(st, key=lambda s: abs(s - (c[k][1] - 8)))
+                    if a + s < x2 + 1:
+                        x2 = a + s - 0.5
+                    break
         c, p, col, a, ink = read(x1 - 2, y1 - 2, x2, y2 + 2)
         if len(c) > 4 and c[0][0] in "ㄱㄴㄷㄹㅁ" and c[1][0] in ".,)·" and p[0] >= 0.25:     # 보기 기호
             on = np.nonzero(col > 0.5)[0]                  # 점 뒤의 첫 빈틈까지(lim을 건너뛰고 f부터 읽기도 해서 글자 자리는 못 믿는다)
@@ -7995,7 +8038,12 @@ def place_formulas(flat, labels, u, stats):
             crop = flat[Y0:Y1, X0:X1].copy()               # 옆 글자가 같이 들어가면 엉뚱하게 읽는다(K_a → ∂/∂θ K_a, 1053) → 이 수식 것만 남긴다
             other = cv2.dilate(((raw > 0) & ~ink).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
             other &= cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8)) == 0
-            crop[other] = np.percentile(crop.reshape(-1, 3), 85, axis=0)
+            paper_ = np.percentile(crop.reshape(-1, 3), 85, axis=0)
+            crop[other] = paper_
+            if cut_[1] < W:                                # 떼어 낸 '의'의 ㅡ 끝이 남아 'dx −'로 읽혔다(1061)
+                crop[:, max(0, int(math.ceil(cut_[1])) - X0):] = paper_
+            if cut_[0] > 0:
+                crop[:, :max(0, int(cut_[0]) - X0)] = paper_
             tex = mb.read(crop).strip()
             if kind == "script":                           # 굵은 큰 글자를 칠판 글씨(ℂ)로, 아래첨자 1을 엘로 읽곤 한다
                 tex = re.sub(r"\\math(bb|bf|cal|sf)\b", r"\\mathrm", tex)
@@ -10283,7 +10331,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if LINE_READER is not None:
         try:
             import ranked
-            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.latin(fits) + ranked.circled(fits) + ranked.heads(fits, nums) + ranked.sequence(fits) + ranked.gaps(fits) + ranked.exam(fits) + ranked.choices(fits)
+            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.numerals(fits) + ranked.cases(fits) + ranked.latin(fits) + ranked.circled(fits) + ranked.heads(fits, nums) + ranked.sequence(fits) + ranked.gaps(fits) + ranked.exam(fits) + ranked.choices(fits)
             if a_ or b_:
                 log(f"    또렷이 읽은 글자 {a_}개 되돌림, 기호 {b_}개를 그려 보고 바꿈")
         except Exception as e:

@@ -4,6 +4,7 @@ PP-OCR이 틀린 글자의 3분의 2는 2순위에 정답이 있었다. 그래�
  1) 한글 줄은 PP-OCR을 으뜸으로 하고, 그 엔진이 모르는 기호(°, ㉠, 첨자 …)만 기기 OCR에서 받는다
  2) 확신이 낮은 글자는 2~6순위를 넣어 본 낱말 가운데 사전에 있는 것을 고른다"""
 import difflib
+import math
 import re
 
 import cv2
@@ -355,9 +356,14 @@ def circled(fits):
         done = [i for i, c in enumerate(f.text) if c in CIRC or c in HANC or 0x24D0 <= ord(c) <= 0x24E9]
         # 동그라미가 줄의 어디쯤인지로 글자와 짝짓는다
         W, L = f.mask.shape[1], max(1, len(f.text))
-        free = [g for g in ring if not any(abs((g[0] + g[1]) / 2 / W - (i + 0.5) / L) < 0.06 for i in done)]
-        near = [min(at, key=lambda i: abs((g[0] + g[1]) / 2 / W - (i + 0.5) / L)) for g in free]
-        if not free or len(set(near)) != len(near) or any(abs((g[0] + g[1]) / 2 / W - (i + 0.5) / L) > 0.12 for g, i in zip(free, near)):
+        pos = {i: (i + 0.5) / L for i in range(L)}
+        try:                                                  # 글자 폭이 저마다 달라('ㄱ. ㉠과') 고르게 나눈 자리로는 ㉡을 ㉠으로 여겼다(1061)
+            pos.update({c[0]: (c[1] + c[2]) / 2 / W for c in f.cells(r)})
+        except Exception:
+            pass
+        free = [g for g in ring if not any(abs((g[0] + g[1]) / 2 - pos[i] * W) < 0.45 * f.H for i in done)]
+        near = [min(at, key=lambda i: abs((g[0] + g[1]) / 2 / W - pos[i])) for g in free]
+        if not free or len(set(near)) != len(near) or any(abs((g[0] + g[1]) / 2 / W - pos[i]) > 0.12 for g, i in zip(free, near)):
             continue
         at = near
         seen = set()
@@ -367,8 +373,8 @@ def circled(fits):
                 if not r["face"].supports(c) or c in seen:
                     continue
                 f.set_words((old[:i] + c + old[i + 1:]).split(" "))
-                rr = f.refit(r["face"], r["s"], r["d"])
-                if rr is not None:
+                rr = max((q for q in (f.refit(r["face"], r["s"], r["d"]), f.fine(r["face"])) if q is not None), key=lambda q: q["score"], default=None)
+                if rr is not None:                            # ㉡은 ㄴ보다 넓어서 폭도 다시 맞춰야 한다
                     v = rr["score"] + (0.02 if old[i] == _IN[c] else 0.0)
                     if best is None or v > best[0]:
                         best = (v, c, rr)
@@ -389,14 +395,8 @@ def circled(fits):
             t = "(나)" if m.group(1) in "4L" else "(가)"
             if not r["face"].supports(t[1]) or m.group(1) == "7" and any(g.text.strip() == "(가)" for g in fits):
                 continue
-            old = f.text
-            f.set_words([t])
-            rr = f.refit(r["face"], r["s"], r["d"])
-            if rr is not None and rr["score"] > r["score"] - 0.12:
-                f.result = rr
-                n += 1
-            else:
-                f.set_words(old.split(" "))
+            twin = next((g.result for g in fits if g.text.strip() == "(가)" and getattr(g, "result", None)), r)      # 짝의 글꼴·크기로도
+            n += _try(f, [(t, r["face"], r["s"], 0.0), (t, twin["face"], twin["s"], 0.0)], r, 0.12, free=True)
     return n
 
 
@@ -431,6 +431,124 @@ def latin(fits):
                 n += 1
             else:
                 f.set_words(old.split(" "))
+    return n
+
+
+def bars(f):
+    """줄 그림에서 나란한 곧은 세로 막대 묶음(Ⅰ·Ⅱ·Ⅲ): [(왼쪽 x, 오른쪽 x, 막대 수, 바로 뒤가 짧은 가로줄(-)인가, 줄의 끝인가)]"""
+    q = (np.asarray(f.soft) > 0.45).astype(np.uint8)
+    H = q.shape[0]
+    _, _, st, _ = cv2.connectedComponentsWithStats(q, 8)
+    c = sorted((tuple(int(v) for v in s) for s in st[1:] if s[4] >= 0.004 * H * H), key=lambda s: s[0])
+    out, i = [], 0
+
+    def bar(s):
+        return s[3] >= 0.45 * H and s[2] <= 0.36 * s[3] and s[4] >= 0.62 * s[2] * s[3]
+    while i < len(c):
+        if not bar(c[i]):
+            i += 1
+            continue
+        k = i + 1
+        while k < len(c) and bar(c[k]) and abs(c[k][3] / c[i][3] - 1) < 0.1 and abs(c[k][1] - c[i][1]) < 0.08 * H \
+                and 0 < c[k][0] - c[k - 1][0] - c[k - 1][2] < 0.4 * c[i][3]:
+            k += 1
+        x1, h, top = c[k - 1][0] + c[k - 1][2], c[i][3], c[i][1]
+        nx = c[k] if k < len(c) else None
+        dash = nx is not None and nx[0] - x1 < 0.45 * h and nx[3] < 0.3 * h and 0.12 * h < nx[2] < 0.7 * h and 0.25 * h < nx[1] + nx[3] / 2 - top < 0.8 * h
+        out.append((c[i][0], x1, k - i, dash, nx is None))
+        i = k
+    return out
+
+
+_RTOK = r"(?:[ⅠⅡⅢⅣMmIVl|1!H] ?){1,5}"
+_RFIG = re.compile(r"(?:^|(?<=[가-힣] )|(?<=[가-힣]))(" + _RTOK + r")(?=[-–−] ?\d)")
+_REND = re.compile(r"(?<=[학어문사])\s?(" + _RTOK + r")$")
+
+
+def numerals(fits):
+    """'그림 Ⅲ-7', '수학 Ⅱ'의 로마 숫자는 세로 막대를 세어서 정한다(1061): 글꼴로 그려 견주면 Ⅲ보다 Ⅳ가 높게 나오기도 하고(1060의 Ⅳ-7)
+    기기 OCR은 l·Ill·I1·!1로 읽었다"""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        if r is None:
+            continue
+        for pat in (_RFIG, _REND):
+            m = pat.search(f.text)
+            if not m or not re.search("[^1 ]", m.group(1)):
+                continue
+            L, W = max(1, len(f.text)), f.soft.shape[1]
+            at = (m.start(1) + m.end(1)) / 2 / L
+            b = [q for q in bars(f) if q[2] <= 3 and (q[3] if pat is _RFIG else q[4] and q[2] >= 2) and abs((q[0] + q[1]) / 2 / W - at) < max(0.12, 2.5 / L)]
+            if len(b) != 1:
+                continue
+            a = "ⅠⅡⅢ"[b[0][2] - 1]
+            if m.group(1).strip() == a:
+                continue
+            old, best = f.text, None
+            head = old[:m.start(1)].rstrip() + " " if pat is _REND else old[:m.start(1)]
+            if not r["face"].supports(a):                    # 글꼴에 Ⅲ이 없으면 대문자 I로: 그 줄만 다른 글꼴이 되지 않게
+                a = "I" * b[0][2]
+            f.set_words((head + a + old[m.end(1):]).split(" "))
+            for rr in (f.refit(r["face"], r["s"], r["d"]), f.fine(r["face"])):
+                if rr is not None and (best is None or rr["score"] > best["score"]):
+                    best = rr
+            if best is not None and best["score"] > r["score"] - 0.2:
+                f.result = best
+                n += 1
+            else:
+                f.set_words(old.split(" "))
+            break
+    return n
+
+
+_CASE = "cCkKoOpPsSvVwWxXzZ"
+
+
+def cases(fits):
+    """한글 사이에 홀로 선 로마자의 대·소문자(X에서 → x에서)는 높이로 정한다: 그 글꼴의 X와 x 가운데 스캔의 높이에 가까운 쪽"""
+    n = 0
+    for f in fits:
+        r = getattr(f, "result", None)
+        if r is None or r["score"] < 0.55 or not re.search("[가-힣]", f.text):
+            continue
+        at = [m.start() for m in re.finditer(r"(?<![A-Za-z0-9'^_=+×/])[" + _CASE + r"](?![A-Za-z0-9'^_=+×/(])", f.text)]
+        if not at:
+            continue
+        cell = {j: (a, b) for j, a, b, *_ in f.cells(r)}
+        for j in at[:6]:
+            c = f.text[j]
+            if j not in cell or not (r["face"].supports(c.upper()) and r["face"].supports(c.lower())):
+                continue
+            a, b = cell[j]
+            a, b = max(0, int(a)), min(f.soft.shape[1], int(math.ceil(b)))
+            if b - a < 5:
+                continue
+            _, _, st, _ = cv2.connectedComponentsWithStats((f.soft > 0.25).astype(np.uint8), 8)
+            q = 0.25 * (b - a)                                 # 가는 빗금은 끊겨 여러 조각이다 → 칸 가운데에 걸친 조각을 모두 합쳐 잰다
+            hit = [s for s in st[1:] if s[0] < b - q and s[0] + s[2] > a + q and s[4] > 3]
+            if not hit:
+                continue
+            wide = max(s[0] + s[2] for s in hit) - min(s[0] for s in hit)
+            h = float(max(s[1] + s[3] for s in hit) - min(s[1] for s in hit))
+            ink = {}
+            for ch in (c.upper(), c.lower()):
+                box = r["face"].pil(200).getbbox(ch)
+                ink[ch] = (box[3] - box[1]) * r["size"] / 200
+            up, lo = ink[c.upper()], ink[c.lower()]
+            if up - lo < 4 or not 0.8 * lo < h < 1.2 * up or wide > 1.4 * up:
+                continue
+            k = (h - 1 - lo) / (up - lo)                       # 1쯤은 번진 테두리
+            t = c.upper() if k > 0.65 else c.lower() if k < 0.35 else c
+            if t != c:
+                old = f.text
+                f.set_words((old[:j] + t + old[j + 1:]).split(" "))
+                rr = max((q for q in (f.refit(r["face"], r["s"], r["d"]), f.fine(r["face"])) if q is not None), key=lambda q: q["score"], default=None)
+                if rr is None or rr["score"] < r["score"] - 0.05:
+                    f.set_words(old.split(" "))
+                    continue
+                f.result = r = rr
+                n += 1
     return n
 
 
@@ -701,7 +819,7 @@ def heads(fits, nums):
             n += _try(f, [(m.group(1) + " " + t, r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.03, free=True)
             r = f.result
         t = re.sub(r"(?<![\w])([1-9])(?=\s?[~∼-]\s?[①-⑨])", lambda q: CIRC[int(q.group(1)) - 1], f.text)
-        t = re.sub(r"(?<=[①-⑨][~∼-])([1-9])(?!\d)", lambda q: CIRC[int(q.group(1)) - 1], t)
+        t = re.sub(r"(?<=[①-⑨][~∼])([1-9])(?!\d)", lambda q: CIRC[int(q.group(1)) - 1], t)      # '-'는 뺀다: 선지 '② -1'이 '②-①'이 됐다(1061)
         if t != f.text:
             n += _try(f, [(t, r["face"], r["s"], r["d"])], r, 0.03, free=True)
     return n
