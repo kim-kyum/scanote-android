@@ -124,6 +124,22 @@ object Pipeline {
         JSONObject().put("ok", false).put("error", e.toString())
     }
 
+    /** 되면 빈 글, 안 되면 까닭(null을 주면 Engine.background가 알리지 않는다) */
+    fun retakeTry(ctx: Context, pageDir: File, shotDir: File, box: FloatArray): String = try {
+        val r = JSONObject(python(ctx).getModule("android_main").callAttr("retake_try", pageDir.absolutePath, shotDir.absolutePath, boxJson(box)).toString())
+        Log.i(TAG, "retake $r")
+        if (r.optBoolean("ok")) "" else r.optString("error", "다시 찍은 사진을 넣지 못했어요")
+    } catch (e: Throwable) {
+        Log.e(TAG, "retake failed", e)
+        "다시 찍은 사진을 넣지 못했어요"
+    }
+
+    fun retakeKeep(ctx: Context, pageDir: File, box: FloatArray) {
+        python(ctx).getModule("android_main").callAttr("retake_keep", pageDir.absolutePath, boxJson(box))
+    }
+
+    private fun boxJson(b: FloatArray) = b.joinToString(",", "[", "]")
+
     /** 지금 도는 변환을 그 자리에서 그만두게 한다. 아무 스레드에서나 */
     fun stop(ctx: Context) {
         try {

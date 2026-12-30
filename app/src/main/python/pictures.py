@@ -145,7 +145,48 @@ def find(flat, u, why=None):
     for q in maybe:                                            # 같은 줄에 같은 크기의 둥근 사진이 둘 넘으면 하늘뿐인 것도 그 형제다
         if sum(p[4] and abs(p[1] - q[1]) < 0.12 * q[3] and abs(p[2] - q[2]) < 0.15 * q[2] for p in out) >= 2:
             out.append(q)
-    return out
+    return out + _row(lab, [p for p in out if p[4]], k, W, H)
+
+
+def _row(lab, rounds, k, W, H):
+    """둥근 사진이 한 줄에 고르게 놓였으면 그 사이·옆 빈자리도 본다: 바탕이 옅거나 흰 것(돌·교표)은 덩어리로는 안 잡혀 따라 그리다 망가졌다(1061)"""
+    new, used = [], set()
+    for a in rounds:
+        R = sorted((p for p in rounds if abs(p[1] + p[3] / 2 - a[1] - a[3] / 2) < 0.15 * a[3] and abs(p[2] - a[2]) < 0.12 * a[2]), key=lambda p: p[0])
+        if len(R) < 2 or R[0] in used:
+            continue
+        used.add(R[0])
+        c = np.array([p[0] + p[2] / 2 for p in R])
+        d = float(np.median(np.diff(c)))
+        if np.abs(np.diff(c) / d - np.round(np.diff(c) / d)).max() > 0.12:
+            continue
+        r = float(np.median([(p[2] + p[3]) / 4 for p in R]))
+        cy = float(np.median([p[1] + p[3] / 2 for p in R]))
+        t = np.linspace(0, 2 * np.pi, 180, endpoint=False)
+        g = cv2.GaussianBlur(lab, (0, 0), 0.8)
+
+        def ring(x, y, q):
+            """둥근 테두리 안팎의 색 차이가 또렷한 몫"""
+            s = lambda e: cv2.remap(g, np.float32((x + (q + e) * np.cos(t)) * k)[None], np.float32((y + (q + e) * np.sin(t)) * k)[None], cv2.INTER_LINEAR)[0]
+            i, m, o = s(-0.05 * q), s(0), s(0.05 * q)
+            v = np.maximum(np.linalg.norm(i - o, axis=1), np.linalg.norm(m - (i + o) / 2, axis=1))
+            return float((v > 2.5).mean()), float((np.linalg.norm(o - np.float32([100, 0, 0]), axis=1) < 7).mean())
+        for way in (-1, 1):
+            x = c[0] if way < 0 else c[-1]
+            for _ in range(6):
+                x += way * d
+                if x - r < 0 or x + r > W:
+                    break
+                best = max(((*ring(x + i * 0.03 * r, cy + j * 0.03 * r, r * z), i, j, z) for i in range(-6, 7) for j in range(-2, 3) for z in (0.97, 1.0, 1.03)))
+                X, Y = x + best[2] * 0.03 * r, cy + best[3] * 0.03 * r
+                q = lab[max(0, int((Y - r) * k)):int((Y + r) * k), max(0, int((X - r) * k)):int((X + r) * k)]
+                full = float((np.linalg.norm(q - np.float32([100, 0, 0]), axis=2) > 7).mean())
+                if best[0] < 0.6 or best[1] < 0.7 or full < 0.25:
+                    break
+                n = int(round(2 * r * best[4]))
+                new.append((int(round(X - n / 2)), int(round(Y - n / 2)), n, n, True))
+                x = X
+    return [p for p in new if not any(abs(p[0] - q[0]) < r and abs(p[1] - q[1]) < r for q in rounds)] if new else []
 
 
 def mask(shape, pics, grow=0):

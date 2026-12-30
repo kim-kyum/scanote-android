@@ -227,6 +227,10 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         prepared = S.prepare(image_path, max_side=2400, do_rectify=rect)
         flat = prepared[0]
         import cv2
+        import retake
+        if retake.items(out_dir):                    # 가까이서 다시 찍은 곳(1061)
+            flat = retake.apply(flat, out_dir, S, bridge.log)
+            prepared = (flat, *prepared[1:])
         tmp = os.path.join(out_dir, "result_scan.jpg.tmp")
         cv2.imwrite(tmp + ".jpg", flat, [cv2.IMWRITE_JPEG_QUALITY, 90])
         os.replace(tmp + ".jpg", os.path.join(out_dir, "result_scan.jpg"))
@@ -273,6 +277,21 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         return json.dumps(dict(ok=True, stats=stats), ensure_ascii=False, default=str)
     except BaseException as e:  # process()는 입력이 잘못되면 SystemExit를 던진다
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)
+
+
+def retake_try(page_dir, shot_dir, box):
+    """가까이서 다시 찍은 사진을 스캔에 넣어 본다 → {"ok":…, "error":…}. 남기는 그림은 retake.trial"""
+    try:
+        import retake
+        import scan2svg as S
+        return json.dumps(retake.trial(str(page_dir), str(shot_dir), json.loads(box), S), ensure_ascii=False)
+    except BaseException as e:
+        return json.dumps(dict(ok=False, error="다시 찍은 사진을 넣지 못했어요", why=f"{type(e).__name__}: {e}"), ensure_ascii=False)
+
+
+def retake_keep(page_dir, box):
+    import retake
+    retake.keep(str(page_dir), json.loads(box))
 
 
 def warm_edit(page_dir, font_dirs, cache_dir):

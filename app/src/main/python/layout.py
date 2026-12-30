@@ -72,6 +72,8 @@ def role(kind, text, cell=None):
         return ("그림 설명",)
     if CHOICE.match(t):
         return ("선지",)
+    if len(t) <= 9 and SOURCE.match(t + " "):              # 테두리에 앉은 <보기>·<자료>: 그림 이름표가 아니라 저희끼리 같다(굵은 것이 많다)
+        return ("상자 제목",)
     if kind == "낱글" or kind in ("한두 줄", "상자 이름표", "상자 글") and len(t) <= 8 and not t.endswith((".", "?", ",")) and not HEAD.match(t):
         return ("이름표",)
     if kind in ("문항", "한두 줄") and HEAD.match(t) and len(t) <= 16 and not t.endswith(("?", ".", "다", ",")):

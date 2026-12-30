@@ -763,6 +763,156 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             .setNegativeButton("취소", null).show()
     }
 
+    // ───────────── 고른 부분만 가까이서 다시 찍기 ─────────────
+
+    /** 스캔 위에 4:3 상자를 놓아 다시 찍을 곳을 고른다 */
+    private fun pickPart(p: Page) {
+        val bmp = decodeSmall(p.scan(doc), 1100) ?: run { Ui.toast(this, "스캔 그림을 읽지 못했어요"); return }
+        val v = PartView(this, bmp)
+        val turn = TextView(this).apply {
+            text = "상자 세우기"; textSize = 15f; setTextColor(Ui.SELECT); gravity = Gravity.CENTER
+            minHeight = Ui.dpi(context, 48); setPadding(Ui.dpi(context, 16), 0, Ui.dpi(context, 16), 0)
+            Ui.press(this)
+            setOnClickListener { v.turn(); text = if (v.tall) "상자 눕히기" else "상자 세우기" }
+        }
+        AlertDialog.Builder(this).setTitle("다시 찍을 곳을 골라 주세요").setView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val q = Ui.dpi(context, 16); setPadding(q, q / 2, q, 0)
+            addView(TextView(context).apply {
+                filters = Ui.wholeWords; textSize = 14f; setTextColor(Ui.DIM)
+                text = "상자를 끌어 옮기고, 모서리를 끌면 크기가 바뀌어요. 작게 고를수록 더 또렷하게 찍혀요."
+            })
+            addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = q / 2 })
+            addView(turn, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        }).setPositiveButton("찍으러 가기") { _, _ -> shootPart(p, v.part()) }.setNegativeButton("취소", null).show()
+    }
+
+    private fun shootPart(p: Page, b: FloatArray) {
+        val thumb = File(cacheDir, "part.jpg")
+        try {
+            val s = decodeSmall(p.scan(doc), 1600)!!
+            val x = (b[0] * s.width).toInt(); val y = (b[1] * s.height).toInt()
+            val c = Bitmap.createBitmap(s, x, y, ((b[2] - b[0]) * s.width).toInt().coerceIn(1, s.width - x), ((b[3] - b[1]) * s.height).toInt().coerceIn(1, s.height - y))
+            thumb.outputStream().use { c.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        } catch (_: Exception) { Ui.toast(this, "스캔 그림을 읽지 못했어요"); return }
+        // 카메라에 가 있는 동안 이 화면이 닫혔다 다시 열려도 이어지게
+        getPreferences(MODE_PRIVATE).edit().putString("part", p.id + "|" + b.joinToString(",")).apply()
+        startActivityForResult(Intent(this, ScanCameraActivity::class.java).putExtra(ScanCameraActivity.EXTRA_PART, thumb.path), REQ_PART)
+    }
+
+    /** 찍어 온 사진을 스캔에 맞춰 넣어 보고, 바뀐 모습을 보여 준 뒤 정하게 한다 */
+    private fun gotPart(f: File) {
+        val (id, at) = (getPreferences(MODE_PRIVATE).getString("part", null) ?: return).split("|")
+        val p = doc.pages.firstOrNull { it.id == id } ?: return
+        val b = at.split(",").map { it.toFloat() }.toFloatArray()
+        val dir = File(p.dir(doc), "retake").apply { deleteRecursively(); mkdirs() }
+        f.copyTo(File(dir, "src.jpg"), overwrite = true); f.delete()
+        for (k in 0..31) File(f.parentFile, f.nameWithoutExtension + "_b$k.yuv").let { if (it.exists() && !it.renameTo(File(dir, "burst_$k.yuv"))) { it.copyTo(File(dir, "burst_$k.yuv"), true); it.delete() } }
+        File(f.parentFile, f.nameWithoutExtension + "_focus.txt").let { if (it.exists()) { it.copyTo(File(dir, "focus.txt"), true); it.delete() } }
+        File(f.parentFile, f.nameWithoutExtension + "_quad.txt").delete()
+        busyMsg = "찍은 사진을 제자리에 맞추는 중이에요"
+        updateStatus()
+        Engine.background({ Pipeline.retakeTry(applicationContext, p.dir(doc), dir, b).also { dir.deleteRecursively() } }) { err ->
+            busyMsg = null
+            updateStatus()
+            if (isFinishing || isDestroyed) return@background
+            if (err.isNotEmpty()) {
+                AlertDialog.Builder(this).setTitle("넣지 못했어요").say("$err. 고른 부분이 화면에 가득 차게, 종이를 편 채로 다시 찍어 주세요.")
+                    .setPositiveButton("다시 찍기") { _, _ -> shootPart(p, b) }.setNegativeButton("그만두기", null).show()
+                return@background
+            }
+            val shown = File(p.dir(doc), "retake_view.jpg")
+            val img = android.widget.ImageView(this).apply {
+                setImageBitmap(decodeSmall(shown, 1400)); adjustViewBounds = true
+                maxHeight = (resources.displayMetrics.heightPixels * 0.5f).toInt()
+                contentDescription = "바뀐 모습"
+            }
+            AlertDialog.Builder(this).setTitle("이렇게 바꿀까요?").setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val q = Ui.dpi(context, 16); setPadding(q, q / 2, q, 0)
+                addView(img, LinearLayout.LayoutParams(-1, -2))
+                addView(TextView(context).apply {
+                    filters = Ui.wholeWords; textSize = 14f; setTextColor(Ui.DIM)
+                    text = "바꾸면 이 쪽을 다시 변환해요. 필기는 남지만, 고친 글자는 옮겨지지 않아요."
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = q / 2 })
+            }).setPositiveButton("바꾸기") { _, _ ->
+                try { Pipeline.retakeKeep(this, p.dir(doc), b); again(p) } catch (e: Throwable) { Ui.toast(this, "바꾸지 못했어요") }
+            }.setNeutralButton("다시 찍기") { _, _ -> shootPart(p, b) }.setNegativeButton("취소", null)
+                .setOnDismissListener { shown.delete() }.show()
+        }
+    }
+
+    /** 스캔 위의 4:3 상자. 안쪽을 끌면 옮기고 모서리를 끌면 비율을 지키며 크기가 바뀐다 */
+    private class PartView(ctx: Context, private val b: Bitmap) : View(ctx) {
+        var tall = false
+            private set
+        private val at = android.graphics.RectF()          // 그림 화소로
+        private val pic = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        private val shade = android.graphics.Paint().apply { color = 0x73000000 }
+        private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Ui.SELECT; style = android.graphics.Paint.Style.STROKE; strokeWidth = Ui.dp(ctx, 2f) }
+        private val knob = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Ui.SELECT }
+        private var corner = -1
+        private var lx = 0f
+        private var ly = 0f
+        private val ratio get() = if (tall) 3f / 4 else 4f / 3
+        init {
+            contentDescription = "다시 찍을 곳을 고르는 상자"
+            place(b.width / 2f, b.height / 2f, b.width * 0.5f)
+        }
+        fun part() = floatArrayOf(at.left / b.width, at.top / b.height, at.right / b.width, at.bottom / b.height)
+        fun turn() { tall = !tall; place(at.centerX(), at.centerY(), if (tall) at.width() * 3 / 4 else at.width() * 4 / 3) ; invalidate() }
+        private fun place(cx: Float, cy: Float, w0: Float) {
+            val w = w0.coerceIn(b.width * 0.16f, minOf(b.width.toFloat(), b.height * ratio))
+            val h = w / ratio
+            val x = (cx - w / 2).coerceIn(0f, b.width - w)
+            val y = (cy - h / 2).coerceIn(0f, b.height - h)
+            at.set(x, y, x + w, y + h)
+        }
+        override fun onMeasure(ws: Int, hs: Int) {
+            val w = MeasureSpec.getSize(ws)
+            setMeasuredDimension(w, (w.toFloat() * b.height / b.width).toInt().coerceAtMost((resources.displayMetrics.heightPixels * 0.52f).toInt()))
+        }
+        private fun scale() = minOf(width / b.width.toFloat(), height / b.height.toFloat())
+        private fun left() = (width - b.width * scale()) / 2
+        override fun onDraw(c: android.graphics.Canvas) {
+            val s = scale(); val x = left()
+            val all = android.graphics.RectF(x, 0f, x + b.width * s, b.height * s)
+            c.drawBitmap(b, null, all, pic)
+            val r = android.graphics.RectF(x + at.left * s, at.top * s, x + at.right * s, at.bottom * s)
+            c.drawRect(all.left, all.top, all.right, r.top, shade); c.drawRect(all.left, r.bottom, all.right, all.bottom, shade)
+            c.drawRect(all.left, r.top, r.left, r.bottom, shade); c.drawRect(r.right, r.top, all.right, r.bottom, shade)
+            c.drawRect(r, line)
+            for (k in 0..3) c.drawCircle(if (k % 2 == 0) r.left else r.right, if (k < 2) r.top else r.bottom, Ui.dp(context, 6f), knob)
+        }
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            val s = scale(); val x = (e.x - left()) / s; val y = e.y / s
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    val near = Ui.dp(context, 28f) / s
+                    corner = (0..3).minByOrNull { k -> kotlin.math.hypot(x - (if (k % 2 == 0) at.left else at.right), y - (if (k < 2) at.top else at.bottom)) }!!
+                    if (kotlin.math.hypot(x - (if (corner % 2 == 0) at.left else at.right), y - (if (corner < 2) at.top else at.bottom)) > near) {
+                        corner = -1
+                        if (!at.contains(x, y)) place(x, y, at.width())      // 밖을 누르면 그리로 옮긴다
+                    }
+                }
+                android.view.MotionEvent.ACTION_MOVE -> if (corner < 0) place(at.centerX() + x - lx, at.centerY() + y - ly, at.width()) else {
+                    // 맞은편 모서리는 그대로 두고 비율을 지킨다
+                    val fx = if (corner % 2 == 0) at.right else at.left
+                    val fy = if (corner < 2) at.bottom else at.top
+                    val roomX = if (corner % 2 == 0) fx else b.width - fx
+                    val roomY = if (corner < 2) fy else b.height - fy
+                    val w = maxOf(kotlin.math.abs(x - fx), kotlin.math.abs(y - fy) * ratio).coerceAtMost(minOf(roomX, roomY * ratio)).coerceAtLeast(b.width * 0.16f)
+                    place(if (corner % 2 == 0) fx - w / 2 else fx + w / 2, if (corner < 2) fy - w / ratio / 2 else fy + w / ratio / 2, w)
+                }
+            }
+            lx = x; ly = y
+            invalidate()
+            return true
+        }
+    }
+
     private class SplitView(ctx: Context, private val b: Bitmap, var at: Float) : View(ctx) {
         private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD62828.toInt(); strokeWidth = Ui.dp(ctx, 2.5f) }
         private val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
@@ -1490,6 +1640,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 showPage(doc.pages.size - 1)
                 Ui.toast(this, "${files.size}쪽을 넣었어요. 변환은 뒤에서 이어져요")
             }
+            REQ_PART -> data?.getStringArrayListExtra(ScanCameraActivity.EXTRA_FILES)?.firstOrNull()?.let { File(it) }
+                ?.takeIf { resultCode == RESULT_OK && it.length() > 0 }?.let { gotPart(it) }
             REQ_PDF -> {
                 val u = data?.data
                 if (resultCode != RESULT_OK || u == null) { dropIfEmpty(); return }
@@ -1532,6 +1684,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
             if (p.status == Page.STATUS_QUEUED || p.status == Page.STATUS_RUNNING) items += Triple(R.drawable.ic_close, "변환 멈추기") { askStop(p) }
             else if (p.kind != Page.KIND_NOTE) items += Triple(R.drawable.ic_refresh, if (p.isSheet && !p.done) "고칠 수 있게 변환하기" else "다시 변환") { reconvert(p) }
+            if (p.kind == Page.KIND_PHOTO && p.done && p.scan(doc).exists()) items += Triple(R.drawable.ic_photo_camera, "흐린 부분만 다시 찍기") { pickPart(p) }
             items += Triple(R.drawable.ic_document_scanner, "이 쪽 관리") { pageMenu(p) }
         }
         items += Triple(R.drawable.ic_title, "제목 바꾸기") { rename() }
@@ -1580,18 +1733,20 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun reconvert(p: Page) {
         AlertDialog.Builder(this).say("이 쪽을 다시 변환할까요? 필기는 그대로 둬요.")
-            .setPositiveButton("다시 변환") { _, _ ->
-                if (pending()) confirmMove()
-                saveInkNow()
-                // 쓴 필기가 있으면 지금 스캔을 그대로 보여 주다가, 새로 편 쪽의 같은 자리로 옮긴다
-                if (p.kind == Page.KIND_PHOTO && !p.onQuick && p.scanReady && p.widthPx > 0 && p.scan(doc).exists() && pageView.strokes.isNotEmpty()) {
-                    p.scan(doc).copyTo(p.quick(doc), overwrite = true)
-                    p.quickW = p.widthPx; p.quickH = p.heightPx; p.onQuick = true; p.scanReady = false
-                }
-                Engine.enqueue(this, doc, p)
-                showPage(index)
-                refreshStrip()
-            }.setNegativeButton("취소", null).show()
+            .setPositiveButton("다시 변환") { _, _ -> again(p) }.setNegativeButton("취소", null).show()
+    }
+
+    private fun again(p: Page) {
+        if (pending()) confirmMove()
+        saveInkNow()
+        // 쓴 필기가 있으면 지금 스캔을 그대로 보여 주다가, 새로 편 쪽의 같은 자리로 옮긴다
+        if (p.kind == Page.KIND_PHOTO && !p.onQuick && p.scanReady && p.widthPx > 0 && p.scan(doc).exists() && pageView.strokes.isNotEmpty()) {
+            p.scan(doc).copyTo(p.quick(doc), overwrite = true)
+            p.quickW = p.widthPx; p.quickH = p.heightPx; p.onQuick = true; p.scanReady = false
+        }
+        Engine.enqueue(this, doc, p)
+        showPage(index)
+        refreshStrip()
     }
 
     private fun movePage(d: Int) {
@@ -1649,6 +1804,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         const val REQ_PDF = 3
         const val REQ_SCAN = 4
         const val REQ_INSERT = 5
+        const val REQ_PART = 6
         val MODES = listOf(Triple(PageView.Mode.VECTOR, R.drawable.ic_format_shapes, "변환본 보기"),
             Triple(PageView.Mode.SCAN, R.drawable.ic_document_scanner, "스캔본 보기"),
             Triple(PageView.Mode.PHOTO, R.drawable.ic_image, "원본 사진 보기"))

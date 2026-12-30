@@ -86,7 +86,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             paras = if (pa == null) emptyList() else List(pa.length()) { pa.getJSONObject(it) }
             hasParas = pa != null
             fun list(k: String) = o.optJSONArray(k)?.let { l -> List(l.length()) { l.getJSONObject(it) } }
-            hasLines = (o.has("lines") || o.has("lines_error")) && o.optInt("ver") >= 60   // edit.INDEX
+            hasLines = (o.has("lines") || o.has("lines_error")) && o.optInt("ver") >= 61   // edit.INDEX
             lines = list("lines") ?: emptyList()
             cells = list("cells") ?: emptyList()
             objs = list("objs") ?: emptyList()
@@ -276,7 +276,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         if (!active) return
         if (placing) { placing = false; insertSheet(x, y, null); return }
         if (pe == null && sel?.optString("kind") == "cells") cellAt(x, y)?.takeIf { it.optString("table") == sel!!.optString("id") }?.let { toggleCell(it); return }
-        if (!hasLines) { if (textAt(x, y) != null) refreshThen { if (hasLines) touch(x, y) } else tap(x, y); return }
+        if (!hasLines) { if (textAt(x, y) != null || pixelHit(x, y) != null || shapeAt(x, y) != null) refreshThen { if (hasLines) touch(x, y) else tap(x, y) } else tap(x, y); return }
         lastTap = floatArrayOf(x, y)
         val ph = pixelHit(x, y)
         val c = cellAt(x, y)
@@ -1512,8 +1512,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             ra = ra.coerceIn(0, n - 1); rb = rb.coerceIn(ra + 1, n)
             rects += RectF(ch.getJSONArray(ra).optDouble(0).toFloat(), it.optDouble("top").toFloat(),
                 ch.getJSONArray(rb - 1).optDouble(1).toFloat(), it.optDouble("bottom").toFloat())
-        } else if (it.has("members") && members(it).let { q -> q.isNotEmpty() && q.all { e -> e.optString("kind") == "text" } }) {
-            for (e in members(it)) rects += RectF(arr4(e, "bbox")!![0], e.optDouble("top").toFloat(), arr4(e, "bbox")!![2], e.optDouble("bottom").toFloat())   // 문단: 줄마다
+        } else if (prose(it)) {
+            rects += lines(members(it))
         } else if (it.has("members")) {
             val b = arr4(it, "bbox")!!
             rects += RectF(b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4)
@@ -1522,12 +1522,27 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             rects += RectF(b[0], b[1], b[2], b[3])
         }
         pageView.marks = rects
-        val text = it.optString("kind") == "text" || it.has("members") && members(it).all { e -> e.optString("kind") == "text" }
+        val text = it.optString("kind") == "text" || prose(it)
         if (!text) pageView.outline = (try { outlineOf(it) } catch (_: Throwable) { null })
             ?: android.graphics.Path().apply { for (r in rects) addRoundRect(r, 6f, 6f, android.graphics.Path.Direction.CW) }
         pageView.marksMovable = true
         pageView.guides = if (isTable(it)) tableGuides(tableId(it)) else emptyList()
         buildBar()
+    }
+
+    /** 글이 주인 묶음(수식·번호가 섞인 문단도): 글처럼 줄마다 옅은 바탕으로 보인다 */
+    private fun prose(s: JSONObject) = s.has("members") && members(s).let { m -> m.isNotEmpty() && (s.optString("kind") == "block" || m.all { it.optString("kind") == "text" }) }
+
+    /** 조각들을 줄로 모은 띠: 위아래로 절반 넘게 겹치면 같은 줄 */
+    private fun lines(m: List<JSONObject>): List<RectF> {
+        val r = ArrayList<RectF>()
+        for (e in m.sortedBy { arr4(it, "bbox")?.get(1) ?: 0f }) {
+            val b = arr4(e, "bbox") ?: continue
+            val q = if (e.optString("kind") == "text") RectF(b[0], e.optDouble("top").toFloat(), b[2], e.optDouble("bottom").toFloat()) else RectF(b[0], b[1], b[2], b[3])
+            val at = r.firstOrNull { minOf(it.bottom, q.bottom) - maxOf(it.top, q.top) > 0.5f * minOf(it.height(), q.height()) }
+            if (at != null) at.union(q) else r += q
+        }
+        return r
     }
 
     private fun isText() = sel?.optString("kind") == "text"

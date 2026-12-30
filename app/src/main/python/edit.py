@@ -214,7 +214,7 @@ def _fmt_of(e):
     return {k: v for k, v in q.items() if v}
 
 
-INDEX = 60      # elements.json에 적는 목록의 판. 묶는 법이 바뀌면 올린다(앱은 낮은 판이면 처음 누를 때 다시 만든다: Editor.INDEX)
+INDEX = 61      # elements.json에 적는 목록의 판. 묶는 법이 바뀌면 올린다(앱은 낮은 판이면 처음 누를 때 다시 만든다: Editor.INDEX)
 
 
 def write_index(page_dir, page):

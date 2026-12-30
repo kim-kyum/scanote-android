@@ -752,6 +752,63 @@ def tone(els, texts, flat, u, S):
     return n
 
 
+def edge_width(g):
+    """글 한 줄의 획이 번진 폭(px): 농담 차이 ÷ 가장 가파른 기울기. 또렷한 글은 1.5~2.5, 초점이 나간 글은 그 두 배가 넘는다"""
+    g = g.astype(np.float32)
+    c = float(np.percentile(g, 95) - np.percentile(g, 4))
+    if c < 12:
+        return None
+    s = np.hypot(cv2.Sobel(g, cv2.CV_32F, 1, 0) / 8, cv2.Sobel(g, cv2.CV_32F, 0, 1) / 8)
+    return c / max(1e-3, float(np.percentile(s, 97)))
+
+
+def blurry(unread, texts, flat, u, S, others=()):
+    """초점이 나가 못 읽은 줄은 윤곽을 따면 까만 얼룩이 된다 → 스캔 그대로 오려 넣는다(1061). 새 사진 상자들 [(x, y, w, h)].
+    others: 그 자리에 도형으로 따로 남은 토막도 뺄 목록들"""
+    import edit
+    H, W = flat.shape[:2]
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    cut = lambda b: g[max(0, int(b[1])):int(b[3]) + 1, max(0, int(b[0])):int(b[2]) + 1]
+    ref = [w for t in texts if not t.get("rot") for w in [edge_width(cut(edit.bbox(t, W, H)))] if w and t.get("size", 0) < 40 * u]
+    if len(ref) < 8 or not unread:
+        return []
+    ref = float(np.percentile(ref, 30))                            # 또렷하게 찍힌 쪽의 번짐
+    out, gone, read = [], set(), [edit.bbox(t, W, H) for t in texts]
+    for e in unread:
+        x0, y0, x1, y1 = e["box"]
+        if not 6 <= y1 - y0 < 40 * u or x1 - x0 < 1.5 * (y1 - y0):
+            continue
+        w = edge_width(cut(e["box"]))
+        if w and w > max(1.18 * ref, 2.2):
+            # 같은 줄에서 이어지는 글자까지(첫 글자가 따로 떨어져 반쪽만 남지 않게). 제대로 읽은 글 앞에서는 멈춘다
+            h, at = y1 - y0, lambda b: b[1] < y1 - 0.3 * h and b[3] > y0 + 0.3 * h
+            wall0 = max([0] + [b[2] for b in read if at(b) and b[2] <= x0 + 0.3 * h])
+            wall1 = min([W] + [b[0] for b in read if at(b) and b[0] >= x1 - 0.3 * h])
+            row = np.nonzero((g[int(y0):int(y1) + 1] < 225).any(0))[0]
+            # 위아래로 더 이어지는 세로줄(상자의 변) 앞에서도 멈춘다
+            tall = np.nonzero((g[max(0, int(y0 - 0.5 * h)):int(y1 + 0.5 * h) + 1] < 225).mean(0) > 0.9)[0]
+            wall0, wall1 = max([wall0] + [int(x) + 2 for x in tall if x < x0]), min([wall1] + [int(x) - 2 for x in tall if x > x1])
+            for x in row[row < x0][::-1]:
+                if x0 - x > 0.5 * h or x <= wall0:
+                    break
+                x0 = x
+            for x in row[row > x1]:
+                if x - x1 > 0.5 * h or x >= wall1:
+                    break
+                x1 = x
+            m = int(round(2 * u))
+            x0, y0, x1, y1 = max(0, int(x0) - m), max(0, int(y0) - m), min(W, int(x1) + m), min(H, int(y1) + m)
+            gone.add(id(e))
+            out.append((x0, y0, x1 - x0, y1 - y0))
+    inside = lambda b: any(q[0] <= (b[0] + b[2]) / 2 <= q[0] + q[2] and q[1] <= (b[1] + b[3]) / 2 <= q[1] + q[3] and b[2] - b[0] <= q[2] + 4 and b[3] - b[1] <= 1.3 * q[3] for q in out)
+    unread[:] = [e for e in unread if id(e) not in gone and not inside(e["box"])]
+    for z in others:
+        z[:] = [e for e in z if e.get("_in_cell") or e.get("type") == "line" or not inside(edit.bbox(e, W, H))]
+    out = [q for i, q in enumerate(out) if not any(j != i and p[0] <= q[0] and p[1] <= q[1] + 3 and p[0] + p[2] >= q[0] + q[2] and p[1] + p[3] >= q[1] + q[3] - 3
+                                                   and (p != q or j < i) for j, p in enumerate(out))]
+    return out
+
+
 def give_up(shapes, illus, unread, texts, flat, u, S):
     """도형으로 바꿔 봤지만 스캔과 다른 그림은 반듯이 편 스캔에서 그 자리를 오려 사진으로 넣는다
     (사용자, 1060: "SVG 형태로 변환을 해보다가 안 될 것 같으면 딱 펴진 사진을 좀 넣어버렸으면"). 새 사진 상자들 [(x, y, w, h)]"""

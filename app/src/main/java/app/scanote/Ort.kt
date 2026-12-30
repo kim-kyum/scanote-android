@@ -75,11 +75,9 @@ object Ort {
     } }
 
     private fun readBuf(path: String): ByteBuffer {
+        // 파일을 메모리에 옮기지 않고 그대로 비춰 쓴다(앱 메모리 한도가 작은 기기에서 손글씨 찾기가 빠졌다, 1061)
         RandomAccessFile(path, "r").use { f ->
-            val b = ByteBuffer.allocateDirect(f.length().toInt()).order(ByteOrder.LITTLE_ENDIAN)
-            f.channel.read(b)
-            b.rewind()
-            return b
+            return f.channel.map(FileChannel.MapMode.READ_ONLY, 0, f.length()).order(ByteOrder.LITTLE_ENDIAN)
         }
     }
 

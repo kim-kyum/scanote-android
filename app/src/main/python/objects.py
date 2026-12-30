@@ -145,12 +145,20 @@ def annotate(page, items):
             small = min(_area(top[a][1]), _area(top[b][1]))
             if small > 0 and x > 0.6 * small:
                 T.join(a, b)
+    ruled = {}
+    for ks, b in _boxes(top, W):
+        for k in ks:
+            T.join(k, ks[0])
+            ruled[k] = b
     out, used = [], set()
     for g in T.groups():
         ids = [top[k][0] for k in g]
         box = [min(top[k][1][0] for k in g), min(top[k][1][1] for k in g), max(top[k][1][2] for k in g), max(top[k][1][3] for k in g)]
         # 안에 든 이름표(원 안의 글자, 그래프의 눈금)는 그림을 따라간다
         inside, w0 = [], box[2] - box[0]
+        rb = next((ruled[k] for k in g if k in ruled), None)
+        if rb is not None:                       # 선으로 두른 상자: 안의 글과, 끊긴 자리의 이름까지 함께 다닌다
+            inside = [i for i, b, _ in words if i not in used and _cross(b, (rb[0], rb[1] - 0.02 * W, rb[2], rb[3])) > 0.9 * max(1.0, _area(b))]
         if not any(frame[k] for k in g) and any(e["type"] == "group" or role(e) == "image" or closed(e) for e in (top[k][2] for k in g)):
             for i, b, e in words:
                 if i in used or by[i].get("block") and _wide(by[i], by, page, box):
@@ -199,9 +207,85 @@ def _wide(it, by, page, box):
     return _cross(u, box) < 0.8 * _area(u)
 
 
+def _boxes(top, W):
+    """선 몇 개로 그려진 테두리 상자(위쪽 가운데에 <보 기> 같은 이름이 끼어 끊긴 것도). 돌려주는 값: [(선들의 번호, 상자)]"""
+    u = W / 1654
+    bars = []
+    for k, (_, b, e) in enumerate(top):
+        w, h = b[2] - b[0], b[3] - b[1]
+        if e["type"] not in ("group", "image") and min(w, h) < 9 * u and max(w, h) > 24 * u and max(w, h) > 6 * min(w, h):
+            bars.append((k, b, w > h))
+    t, S = 9 * u, _Sets(len(bars))
+    for a, (_, p, ph) in enumerate(bars):
+        for c, (_, q, qh) in enumerate(bars):
+            if ph and not qh and min(abs(p[0] - q[0]), abs(p[2] - q[2])) < t and min(abs((p[1] + p[3]) / 2 - q[1]), abs((p[1] + p[3]) / 2 - q[3])) < t:
+                S.join(a, c)                     # 가로 선의 끝과 세로 선의 끝이 만나는 귀
+    out = []
+    for g in S.groups():
+        if len(g) < 4:
+            continue
+        m = [bars[i] for i in g]
+        x0, y0, x1, y1 = min(b[0] for _, b, _ in m), min(b[1] for _, b, _ in m), max(b[2] for _, b, _ in m), max(b[3] for _, b, _ in m)
+        side = lambda v, lo, near: sum((b[2] - b[0] if v else b[3] - b[1]) for _, b, h in m if h == v and near(b)) / max(1.0, lo)
+        sides = (side(True, x1 - x0, lambda b: b[1] - y0 < t), side(True, x1 - x0, lambda b: y1 - b[3] < t),
+                 side(False, y1 - y0, lambda b: b[0] - x0 < t), side(False, y1 - y0, lambda b: x1 - b[2] < t))
+        # 네 변이 다 있어야 상자다: 세로 변과 가로 변 하나는 온전하고, 나머지 한 변은 이름 자리만큼 끊겨도 된다
+        if min(sides[2:]) > 0.85 and max(sides[:2]) > 0.85 and min(sides[:2]) > 0.4:
+            out.append(([k for k, _, _ in m], [x0, y0, x1, y1]))
+    return out
+
+
+def solder(rules, u, busy=()):
+    """선 네댓 개로 읽힌 테두리를 네모 하나로(1061, 사용자: "<보기> 상자는 상자가 아닌 것 같은데? 테두리 선이 떠있기까지").
+    위나 아래 변에 이름이 끼어 끊긴 자리는 gap=(변 t·b, 시작, 끝)으로 남긴다(왼쪽 위 귀에서 잰 거리). 바꾼 개수를 돌려준다.
+    표가 rules의 번호를 기억하므로 자리는 그대로 두고, 남는 선에는 _in_cell(나중에 뺄 것)을 적는다. busy: 표가 쓰는 번호"""
+    W = 1654 * u
+    top = []
+    for k, r in enumerate(rules):
+        if r["type"] == "line" and k not in busy and not r.get("dash") and not r.get("_in_cell") and "_arrow" not in r:
+            top.append((k, [min(r["x1"], r["x2"]), min(r["y1"], r["y2"]), max(r["x1"], r["x2"]), max(r["y1"], r["y2"])], r))
+    n = 0
+    for ks, _ in _boxes(top, W):
+        m = [top[k] for k in ks]
+        hz, vt = [q for q in m if q[1][2] - q[1][0] > q[1][3] - q[1][1]], [q for q in m if q[1][2] - q[1][0] <= q[1][3] - q[1][1]]
+        ym = np.mean([min(q[1][1] for q in hz), max(q[1][1] for q in hz)])
+        xm = np.mean([min(q[1][0] for q in vt), max(q[1][0] for q in vt)])
+        up, dn = [q for q in hz if q[1][1] < ym], [q for q in hz if q[1][1] >= ym]
+        lf, rt = [q for q in vt if q[1][0] < xm], [q for q in vt if q[1][0] >= xm]
+        if not (up and dn and lf and rt):
+            continue
+        long = lambda L, a, b: float(np.average([(q[1][a] + q[1][b]) / 2 for q in L], weights=[max(q[1][2] - q[1][0], q[1][3] - q[1][1]) for q in L]))
+        x0, x1, y0, y1 = long(lf, 0, 2), long(rt, 0, 2), long(up, 1, 3), long(dn, 1, 3)
+        # 안쪽을 가르는 선이 있거나 어느 변이 다른 것(제각각의 높이)이면 그냥 상자가 아니다
+        if any(min(abs(q[1][1] - y0), abs(q[1][3] - y1)) > 6 * u for q in hz) or any(min(abs(q[1][0] - x0), abs(q[1][2] - x1)) > 6 * u for q in vt):
+            continue
+        gap = None
+        for s, L in (("t", up), ("b", dn)):
+            L = sorted(q[1] for q in L)
+            cuts = [(a[2], b[0]) for a, b in zip(L, L[1:]) if b[0] - a[2] > 8 * u]
+            if len(cuts) > 1 or cuts and gap:
+                gap = 0
+                break
+            if cuts:
+                gap = (s, round(cuts[0][0] - x0, 1), round(cuts[0][1] - x0, 1))
+        if gap == 0:
+            continue
+        best = max(m, key=lambda q: max(q[1][2] - q[1][0], q[1][3] - q[1][1]))[2]
+        el = {k: v for k, v in best.items() if k not in ("x1", "y1", "x2", "y2")}
+        el.update(type="rect", x=round(x0, 2), y=round(y0, 2), w=round(x1 - x0, 2), h=round(y1 - y0, 2), rx=0.0, stroke=True, shape=best.get("shape") or True,
+                  sw=round(float(np.median([q[2]["sw"] for q in m])), 2), bgr=np.median([np.asarray(q[2]["bgr"], float) for q in m], 0).round().astype(np.uint8))
+        if gap:
+            el["gap"] = gap
+        for q in m[1:]:
+            q[2]["_in_cell"] = True
+        rules[m[0][0]] = el
+        n += 1
+    return n
+
+
 def fill_of(e, bgr):
     """테두리만 있는 모양 e의 안을 칠할 새 요소"""
-    q = {k: v for k, v in e.items() if k not in ("stroke", "sw", "_fk", "_bb", "dash", "deleted")}
+    q = {k: v for k, v in e.items() if k not in ("stroke", "sw", "gap", "_fk", "_bb", "dash", "deleted")}
     q["bgr"] = bgr
     q["id"] = edit._base(e["id"]) + ":f"
     return q

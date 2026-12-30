@@ -49,6 +49,7 @@ class ScanCameraActivity : ComponentActivity() {
     private var silent = true   // 설정 '소리 없이 찍기'
     @Volatile private var lastRot = 0   // 분석 영상의 회전(센서 → 화면). 사진 찍기 때 quad.txt에 함께 적는다
     private var busy = false
+    private var part = false            // 쪽의 한 부분만 가까이서 다시 찍기: 종이를 찾지 않고, 한 장만 찍고 돌아간다
 
     // 안정 판단: 최근 모서리들
     private val recent = ArrayDeque<FloatArray>()
@@ -61,12 +62,14 @@ class ScanCameraActivity : ComponentActivity() {
         window.statusBarColor = Color.BLACK
         auto = Settings.autoShoot(this)
         silent = Settings.silentShot(this)
+        part = intent.hasExtra(EXTRA_PART)
+        if (part) auto = false
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         overlay = QuadOverlay(this)
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-        hint = Ui.text(this, "종이를 화면에 맞춰 주세요", 16f, CAM_INK, bold = true).apply {
+        hint = Ui.text(this, if (part) PART_HINT else "종이를 화면에 맞춰 주세요", 16f, CAM_INK, bold = true).apply {
             background = Ui.round(0xD9161616.toInt(), Ui.dp(context, 20f))
             setPadding(Ui.dpi(context, 16), Ui.dpi(context, 8), Ui.dpi(context, 16), Ui.dpi(context, 8))
         }
@@ -86,7 +89,7 @@ class ScanCameraActivity : ComponentActivity() {
         }
         showAuto()
         bottom.addView(LinearLayout(this).apply {
-            addView(autoBtn, LinearLayout.LayoutParams(-2, -2))
+            if (!part) addView(autoBtn, LinearLayout.LayoutParams(-2, -2))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val shutter = View(this).apply {
             // 셔터: 로고 종이처럼 귀퉁이가 접힌 밝은 종이
@@ -107,6 +110,20 @@ class ScanCameraActivity : ComponentActivity() {
         bottom.addOnLayoutChangeListener { _, _, t, _, b, _, _, _, _ ->
             for (v in listOf<View>(preview, overlay)) (v.layoutParams as FrameLayout.LayoutParams).let {
                 if (it.bottomMargin != b - t) { it.bottomMargin = b - t; v.post { v.requestLayout() } }
+            }
+        }
+        // 다시 찍을 곳의 지금 모습: 무엇을 찍어야 하는지 바로 견줘 본다
+        if (part) android.graphics.BitmapFactory.decodeFile(intent.getStringExtra(EXTRA_PART))?.let { b ->
+            val w = Ui.dpi(this, if (b.width > b.height) 168 else 126)
+            val small = android.widget.ImageView(this).apply {
+                setImageBitmap(b); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                contentDescription = "다시 찍을 곳"
+                background = Ui.round(CAM_INK, Ui.dp(context, 10f)); clipToOutline = true
+                setPadding(Ui.dpi(context, 2), Ui.dpi(context, 2), Ui.dpi(context, 2), Ui.dpi(context, 2))
+            }
+            root.addView(small, FrameLayout.LayoutParams(w, w * b.height / b.width, Gravity.TOP or Gravity.START).apply { topMargin = Ui.dpi(this@ScanCameraActivity, 76); leftMargin = Ui.dpi(this@ScanCameraActivity, 14) })
+            hint.addOnLayoutChangeListener { _, _, _, _, bottomY, _, _, _, _ ->      // 안내글이 두 줄이어도 그 아래에
+                (small.layoutParams as FrameLayout.LayoutParams).let { val y = bottomY + Ui.dpi(this, 10); if (it.topMargin != y) { it.topMargin = y; small.post { small.requestLayout() } } }
             }
         }
         setContentView(root)
@@ -319,6 +336,7 @@ class ScanCameraActivity : ComponentActivity() {
                 }
                 return
             }
+            if (part) return                // 가까이서 찍을 때는 종이 끝이 보이지 않는다
             val kq = PaperFinder.find(img)  // 빠른 찾기: 사진(센서 방향) 좌표 [x0,y0,…] 0..1
             val kEdge = PaperFinder.lastTouchesEdge
             // 정밀 찾기(엔진과 같은 방법, 파이썬): 쉬고 있으면 지금 장을 작게 넘긴다. 결과는 1초쯤 늦게 온다
@@ -416,6 +434,7 @@ class ScanCameraActivity : ComponentActivity() {
         lastShotAt = System.currentTimeMillis()
         lastShotQuad = overlay.quad?.copyOf()
         recent.clear()
+        if (part) { finishWithShots(); return }
         updateCount()
         hint.text = "${shots.size}장 찍음. 다음 장을 놓으세요"
     }
@@ -562,6 +581,9 @@ class ScanCameraActivity : ComponentActivity() {
         /** 카메라 화면은 늘 어둡게: 아이콘 다크 모드판처럼 짙은 회색 + 베이지 펜 */
         val CAM_INK = 0xFFE8DDC7.toInt()
         const val EXTRA_FILES = "files"
+        /** 있으면 한 부분만 다시 찍기: 그 부분의 지금 모습(그림 파일) */
+        const val EXTRA_PART = "part"
+        private const val PART_HINT = "종이를 손으로 펴고, 이 부분이 화면에 가득 차게 가까이 대 주세요"
         /** 무음 찍기 때 이어서 떼어 낼 영상 장수(엔진이 맞춰 겹쳐 합친다 — 폰 카메라의 여러 장 합성과 같은 원리, 장수도 비슷하게) */
         const val BURST = 12
         /** 이만큼 찍은 뒤 흐린 곳이 있으면 초점을 다시 맞춘다 */
@@ -606,7 +628,7 @@ object Blur {
             val best = seen[seen.size * 3 / 4]
             // 흐린 칸이 붙어 있는 덩어리마다 재서 가장 심한 덩어리의 가운데로(흩어진 칸까지 평균하면 멀쩡한 가운데가 나온다)
             val bad = BooleanArray(r.size) { r[it] >= 0 && r[it] <= 0.68f * best }
-            if (bad.count { it } < 0.05f * seen.size) return null
+            if (bad.count { it } < 0.05f * seen.size) bad.fill(false)
             var top = 0f; var at: FloatArray? = null
             val stack = IntArray(r.size)
             for (s0 in r.indices) {

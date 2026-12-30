@@ -140,6 +140,8 @@ def _placed(el, M=None):
     elif t == "rect":
         x, y = p(el["x"] + 0.5 * el["w"], el["y"] + 0.5 * el["h"])
         el.update(w=el["w"] * sx, h=el["h"] * sy)
+        if el.get("gap"):
+            el["gap"] = (el["gap"][0], el["gap"][1] * sx, el["gap"][2] * sx)
         el.update(x=x - 0.5 * el["w"], y=y - 0.5 * el["h"])
     elif t == "ellipse":
         el["cx"], el["cy"] = p(el["cx"], el["cy"])

@@ -2304,19 +2304,25 @@ def mark_reversed(labels, n_pal, u):
             planes[k] = (*cv2.connectedComponentsWithStats((labels == k).astype(np.uint8), 8)[1:3], {})
         pcc, pst, thick = planes[k]
         j = int(np.bincount(pcc[Y0:Y1, X0:X1][rm & (reg == k)]).argmax())
-        if pst[j][4] < max(6 * area, (40 * u) ** 2):
+        if pst[j][4] < max((6 if pst[j][4] >= (40 * u) ** 2 else 3) * area, (32 * u) ** 2):
             continue
         if j not in thick:  # 둘러싼 덩어리가 '면'인가(획이 아니라): 안쪽으로 12u 이상 들어갈 수 있어야 한다
             jx, jy, jw, jh = pst[j][:4]
             pm_ = cv2.copyMakeBorder((pcc[jy:jy + jh, jx:jx + jw] == j).astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT)
             r_ = float(cv2.distanceTransform(pm_, cv2.DIST_L2, 3).max())
-            thick[j] = r_ >= 12 * u
+            thick[j] = r_ >= 12 * u and pst[j][4] >= (40 * u) ** 2
             if not thick[j] and r_ >= 5 * u and jh >= 28 * u and 0.85 * jh <= jw:
                 # 문제 번호 상자(갈색 네모 속 흰 '70')는 숫자가 꽉 차 둘레가 얇다: 겉이 꽉 찬 네모이고 뚫린 데가 셋 중 하나가 안 되면 면이다
                 # (흰 숫자를 못 보면 상자째 글자 '70'으로 읽어 바탕이 사라졌다, 1053)
                 full = np.zeros_like(pm_)
                 cv2.drawContours(full, cv2.findContours(pm_, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], -1, 1, -1)
                 thick[j] = full.sum() >= 0.88 * jw * jh and pst[j][4] >= 0.7 * full.sum()
+                if not thick[j] and jw >= 1.2 * jh and full.sum() >= 0.76 * jw * jh and pst[j][4] >= 0.6 * full.sum():
+                    # 둥근 이름표(갈색 알약 속 흰 '교훈', 1061): 볼록하고 옆으로 길며 구멍이 둘 이상. 글자(O·D·B)는 옆으로 길지 않다
+                    hull = np.zeros_like(pm_)
+                    cv2.fillConvexPoly(hull, cv2.convexHull(cv2.findNonZero(pm_)), 1)
+                    holes = cv2.connectedComponentsWithStats(((full > 0) & (pm_ == 0)).astype(np.uint8), 8)[2][1:, 4]
+                    thick[j] = full.sum() >= 0.95 * hull.sum() and (holes >= 6 * u * u).sum() >= 2
         if not thick[j]:
             continue
         reg[isl > 0] = n_pal + 1
@@ -7259,6 +7265,10 @@ def shape_mask(el, shape, ox=0.0, oy=0.0):
         filled_or_stroked(lambda g: rrect_pts(x - g, y - g, w + 2 * g, h + 2 * g, r + g if r > 0.3 else 0),
                           lambda g: rrect_pts(x + g, y + g, w - 2 * g, h - 2 * g, max(0, r - g))
                           if w > 2 * g and h > 2 * g else None)
+        if el.get("gap"):                        # 테두리 위에 앉은 이름(<보 기>) 자리는 비운다
+            s_, a, b = el["gap"]
+            yy, g = y if s_ == "t" else y + h, sw / 2 + 1
+            _poly(m, np.array([[x + a, yy - g], [x + b, yy - g], [x + b, yy + g], [x + a, yy + g]]) - o, 0)
     elif t == "ellipse":
         cx, cy, rx, ry, a = el["cx"], el["cy"], el["rx"], el["ry"], el.get("angle", 0.0)
         filled_or_stroked(lambda g: ellipse_pts(cx, cy, rx + g, ry + g, a),
@@ -8415,6 +8425,13 @@ def svg_shape(el, extra=""):
     col = to_hex(el["bgr"])
     paint = (f'fill="none" stroke="{col}" stroke-width="{_n(el["sw"])}"' if el.get("stroke") is not None
              else f'fill="{col}"')
+    if t == "rect" and el.get("gap") and el.get("stroke") is not None:
+        s_, a, b = el["gap"]
+        x0, y0, x1, y1 = el["x"], el["y"], el["x"] + el["w"], el["y"] + el["h"]
+        if s_ != "t":
+            y0, y1 = y1, y0
+        P = [(x0 + b, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0), (x0 + a, y0)]
+        return f'<polyline points="{" ".join(f"{_n(p)},{_n(q)}" for p, q in P)}" {paint}{extra}/>'
     if t == "rect":
         r = f' rx="{_n(el["rx"])}"' if el.get("rx", 0) > 0.3 else ""
         return f'<rect x="{_n(el["x"])}" y="{_n(el["y"])}" width="{_n(el["w"])}" height="{_n(el["h"])}"{r} {paint}{extra}/>'
@@ -9758,6 +9775,31 @@ def clean_rim(flat, depth=0.012):
         near = [i for i in range(1, n) if i not in bad and st[i, 1] + st[i, 3] <= lo + 2 and st[i, 4] < 0.02 * w * d]   # 그 띠 안의 부스러기
         v[:3 * d][cv2.dilate(np.isin(cc, bad + near).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0] = 255
         done += 1
+    # 종이 귀퉁이가 말리거나 사진 밖이라 비스듬한 세모로 남은 바닥(신문 오른쪽 위, 1061). 꾸민 귀퉁이(네모·색 있는 것)는 그대로 둔다
+    for side in range(4):
+        v = np.rot90(flat, side)          # 오른쪽 위 귀퉁이로 돌려 본다
+        h, w = v.shape[:2]
+        a, b = int(0.16 * h), int(0.16 * w)
+        z = v[:a, w - b:].astype(np.int16)
+        m = cv2.morphologyEx(((z.min(2) < 225)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        n, cc, st, _ = cv2.connectedComponentsWithStats(m, 8)
+        i = int(cc[0, b - 1]) or int(np.bincount(cc[:4, -4:].ravel()).argmax())
+        if not i:
+            continue
+        x, y, cw, ch, ar = st[i]
+        if y > 3 or x + cw < b - 3 or min(cw, ch) < 6 or max(cw, ch) >= min(a, b) and (cw >= b or ch >= a) or not 0.03 < min(cw / ch, ch / cw):
+            continue
+        on = cc == i
+        if min(cw / w, ch / h) > 0.06 or np.median(np.ptp(z, axis=2)[on]) > 28 or np.median(z.min(2)[on]) > 205:
+            continue
+        # 세모: 안쪽으로 갈수록 고르게 좁아진다
+        run = on[y:y + ch].sum(1).astype(np.float32)
+        t = np.arange(ch, dtype=np.float32)
+        k = np.polyfit(t, run, 1)
+        if k[0] >= -0.25 * cw / ch or np.abs(np.polyval(k, t) - run).mean() > 0.16 * cw:
+            continue
+        v[:a, w - b:][cv2.dilate(on.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0] = 255
+        done += 1
     return done
 
 
@@ -10030,6 +10072,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     quad = True if found else None
     H, W = flat.shape[:2]
     u = W / 1654.0  # 길이 임계값의 기준 단위(A4 200dpi에서 1)
+    raw = flat      # 또렷하게 고치기 전: 얼마나 흐린지는 이것으로 잰다
     try:   # 초점이 흐린 줄은 다른 줄만큼 또렷하게(저장하는 스캔도 이 그림)
         import focus
         flat, n_ = focus.sharpen(flat, u)
@@ -10057,6 +10100,18 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 사진 찾기 실패({type(e).__name__}: {str(e)[:80]})")
         pics, flat, pic_at = [], pic_src, None
+    # 둥근 이름표(알약)는 먼저 떼어 내 글만 남긴다. 저장할 때 한 벌로 똑같이 그린다(1061)
+    pills, pill_src, pill_at = [], flat, None
+    try:
+        import badge
+        blank = lambda im: im if pic_at is None else np.where(pic_at[..., None], np.uint8(255), im)
+        pills, flat, pill_at = badge.find(flat, u, blank(raw))
+        if pills:
+            raw = badge.clear(raw, pills, u)
+            log(f"    둥근 이름표 {len(pills)}개를 {len({b['group'] for b in pills})}벌로")
+    except Exception as e:
+        log(f"    ! 이름표 찾기 실패({type(e).__name__}: {str(e)[:80]})")
+        pills, flat, pill_at = [], pill_src, None
     # 겹친 도형(고리 있는 행성, 축이 지나는 지구, 맞닿은 공)은 층으로 읽어 통째로 떼어 둔다. 아래 단계는 비운 그림을 보고, 저장할 때 원래 스캔을 되돌린다
     figs, fig_src, fig_at = [], flat, None
     try:
@@ -10248,7 +10303,16 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         c_ = max(cv2.findContours(q_, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
         return cv2.contourArea(c_) > 0.92 * cv2.contourArea(cv2.convexHull(c_))
 
-    for ln in find_text_lines(cmap, comps, cand, H, W, u, paper_ink or 0):
+    found_ = find_text_lines(cmap, comps, cand, H, W, u, paper_ink or 0)
+    if LINE_READER is not None:
+        try:
+            import headline
+            found_, said_ = headline.rows(found_, comps, cand, gray_full, u, LINE_READER, paper_ink or 0)
+            for t_ in said_:
+                log(f"    토막 난 제목을 한 줄로: {t_}")
+        except Exception as e:
+            log(f"    ! 제목 모으기 실패({type(e).__name__}: {str(e)[:80]})")
+    for ln in found_:
         x0, y0, x1, y1 = ln["box"]
         ids = ln["ids"]
         if len(ids) <= 12 and y1 - y0 >= 14 * u:   # 달·그림자처럼 속이 꽉 찬 볼록한 덩어리는 글자가 아니다('cYalowb'로 읽혔다, 1057)
@@ -10945,6 +11009,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                         m_["bgr"] = np.array([0, 0, 0], np.uint8)
                 stats["text_black_snapped"] = n_black
                 log(f"    본문 글자색: 무채색 본문(밝기 {body_L:.0f}) → 검정으로 맞춤 {n_black}줄")
+    try:
+        import objects as _objects
+        n_ = _objects.solder(rules, u, {k_ for T_ in tables_pre for k_ in T_["parts"]})
+        if n_:
+            log(f"    선 몇 개로 끊긴 테두리 {n_}개를 네모 하나로 이음")
+    except Exception as e:
+        log(f"    ! 테두리 잇기 실패({type(e).__name__}: {str(e)[:80]})")
     # 글상자 묶기: 줄 → 글상자 → (감싸는) 테두리 상자. 앱에서 한 요소로 고르고, 글상자 안은 글꼴·크기·색을 맞춘다
     frames = [r for r in rules if r.get("shape") and r["type"] == "rect"]
     for k_, r_ in enumerate(frames):
@@ -10968,6 +11039,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     blocks = find_blocks(line_boxes,
                          [(r_["x"], r_["y"], r_["x"] + r_["w"], r_["y"] + r_["h"]) for r_ in frames]
                          + [tuple(c_) for _, c_ in cell_frames], hls)
+    for B in blocks:   # 테두리 위에 앉은 이름(<보 기>)도 그 상자의 것: 상자를 옮기면 함께 다닌다
+        for k_, r_ in enumerate(frames if B["frame"] is None else ()):
+            if r_.get("gap"):
+                s_, a_, b_ = r_["gap"]
+                y_ = r_["y"] + (r_["h"] if s_ == "b" else 0)
+                if all(line_boxes[i][1] < y_ < line_boxes[i][3] and r_["x"] + a_ - 6 * u <= line_boxes[i][0] and line_boxes[i][2] <= r_["x"] + b_ + 6 * u for i in B["lines"]):
+                    B["frame"] = k_
+                    break
     for B in blocks:   # 칸에 든 글상자: 테두리 = 그 표(앱에서 표를 고르면 칸의 글까지 함께), 칸 자리도 적어 둔다(고칠 때 줄 너비)
         if B["frame"] is not None and B["frame"] >= len(frames):
             ti, c_ = cell_frames[B["frame"] - len(frames)]
@@ -11488,6 +11567,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         for x, y, w, h in fills.give_up(shapes, illus, unread, texts, flat, u, sys.modules[__name__]):
             images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(), alpha=np.full((h, w), 255, np.uint8)))
             log(f"    도형으로 되살리지 못한 그림 {w}×{h}을 사진으로")
+        hold_ = [e for e in unread if any(b["fill"] is not None and badge.inside(b, e["box"]) for b in pills)]    # 칠한 이름표 속 글은 스캔 조각을 얹지 않는다
+        unread[:] = [e for e in unread if not any(e is q for q in hold_)]
+        n_ = fills.blurry(unread, texts, raw, u, sys.modules[__name__], (shapes, illus))
+        unread += hold_
+        for x, y, w, h in n_:
+            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=raw[y:y + h, x:x + w].copy(), alpha=np.full((h, w), 255, np.uint8)))
+        if n_:
+            log(f"    초점이 나가 못 읽은 줄 {len(n_)}개는 스캔 그대로")
     except Exception as e:
         log(f"    ! 칠 색·사진 되돌리기 실패({type(e).__name__}: {str(e)[:80]})")
     n_ = true_ink(shapes + illus + unread, flat, u, bool(stats.get("text_black_snapped")))
@@ -11500,6 +11587,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    옅게 인쇄된 선 {n_}개의 진하기를 스캔대로")
     except Exception as e:
         log(f"    ! 선 진하기 재기 실패({type(e).__name__}: {str(e)[:80]})")
+    if pills:
+        try:
+            n_ = badge.finish(pills, texts, unread, W, H)
+            log(f"    이름표 속의 글 {n_}개를 한 글꼴·한 크기로")
+        except Exception as e:
+            log(f"    ! 이름표 글 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+        shapes[:0] = badge.shapes(pills)
+        flat = np.where(pill_at[..., None], pill_src, flat)
     try:
         n_ = ranked.neutral((texts, shapes, illus, unread), flat, W, H)
         if n_:
