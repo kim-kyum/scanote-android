@@ -60,6 +60,109 @@ def gaps(e, gray):
     return out
 
 
+def _cracks(e, gray):
+    """붙여 쓴 두 한글 사이마다 스캔의 빈틈: [(뒤 글자 번호, 폭)]"""
+    s, xs, t = e["size"], edit.char_layout(e)[0], e["text"]
+    x0 = max(0, int(xs[0][0] - 0.2 * s))
+    z = gray[max(0, int(e["y"] - 0.9 * s)):int(e["y"] + 0.1 * s), x0:int(xs[-1][1] + 0.2 * s)].astype(np.float32)
+    if z.size == 0:
+        return []
+    paper, dark = float(np.percentile(z, 92)), float(np.percentile(z, 3))
+    on = np.r_[True, (z < paper - 0.3 * (paper - dark)).any(0), True]
+    out = []
+    for i in range(1, len(t)):
+        if not (HAN.match(t[i - 1]) and HAN.match(t[i])):
+            continue
+        k = int(round((xs[i - 1][1] + xs[i][0]) / 2 - x0 + 1))
+        near = [j for j in range(max(1, k - int(0.22 * s)), min(len(on) - 1, k + int(0.22 * s) + 1)) if not on[j]]
+        if not near:
+            out.append((i, 0))
+            continue
+        a = b = min(near, key=lambda j: abs(j - k))
+        while not on[a - 1]:
+            a -= 1
+        while not on[b + 1]:
+            b += 1
+        out.append((i, b - a + 1))
+    return out
+
+
+def spaces(texts, gray):
+    """붙여 읽은 띄어쓰기('춘다면꽃은'): 같은 줄의 띄어쓰기만큼 벌어져 있고 다른 글자 사이보다 훨씬 넓은 틈. 바꾼 글"""
+    out = []
+    for e in texts:
+        t = e["text"]
+        if e.get("rot") or e.get("rise") or t.count(" ") < 3 or "  " in t or len(HAN.findall(t)) < 8 or np.mean(e["bgr"]) > 170:
+            continue
+        g, c = [w for _, w in gaps(e, gray)], _cracks(e, gray)
+        if not g or len(c) < 5:
+            continue
+        lo, mid = min(w for w in sorted(g)[len(g) // 5:]), float(np.median([w for _, w in c]))
+        top = sorted(w for _, w in c)
+        for i, w in reversed(c):
+            if w >= max(0.95 * lo, 0.17 * e["size"], 2.2 * mid + 1) and w > 1.4 * top[-2 if w == top[-1] else -1]:
+                xs = edit.char_layout(e)[0]
+                right = xs[-1][1]
+                e["text"] = t = t[:i] + " " + t[i:]
+                q = dict(e, wsp=0.0)
+                e["wsp"] = (right - edit._right(q)) / t.count(" ")
+                e["fit"] = None
+                out.append(t[max(0, i - 4):i + 5])
+    return out
+
+
+def dots(texts, gray):
+    """낱말 끝에 또렷이 남아 있는데 글에는 없는 마침표·쌍점을 채운다: 다시 읽은 줄이 끝의 점을 잃곤 한다('distance: the' → 'distance the'). 채운 글"""
+    out = []
+    for e in texts:
+        t, s = e["text"].rstrip(), e["size"]
+        if e.get("rot") or e.get("rise") or len(t) < 2 or "  " in t:
+            continue
+        xs = edit.char_layout(e)[0]
+        x0, y0 = max(0, int(xs[0][0] - 0.2 * s)), max(0, int(e["y"] - 0.95 * s))
+        z = gray[y0:int(e["y"] + 0.3 * s), x0:int(xs[len(t) - 1][1] + 0.9 * s)].astype(np.float32)
+        if min(z.shape) < 6:
+            continue
+        if np.mean(e["bgr"]) > 170:
+            z = 255 - z
+        paper, dark = float(np.percentile(z, 85)), float(np.percentile(z, 3))
+        if paper - dark < 50:
+            continue
+        n, _, st, _ = cv2.connectedComponentsWithStats((z < paper - 0.42 * (paper - dark)).astype(np.uint8), connectivity=8)
+        D = [(x + x0, y + y0, x + w + x0, y + h + y0, a) for x, y, w, h, a in st[1:] if a >= 0.45 * w * h]
+        ends = [i for i in range(1, len(t)) if t[i] == " "] + [len(t)]
+        for i in reversed(ends):
+            c = t[i - 1]
+            if not (HAN.match(c) or c.isascii() and c.islower()):
+                continue
+            r = xs[i - 1][1]
+            stop = xs[i + 1][0] - 0.06 * s if i < len(t) else r + 0.8 * s
+            near = [d for d in D if r - 0.4 * s < d[0] and d[2] < stop and d[1] > e["y"] - 0.8 * s]
+            tiny = [d for d in near if 0.07 * s <= max(d[2] - d[0], d[3] - d[1]) <= 0.24 * s and 0.6 < (d[2] - d[0]) / (d[3] - d[1]) < 1.6 and d[0] < r + 0.3 * s]
+            if len(tiny) != 2:                             # 점 하나는 글자에서 떨어진 획일 수도 있어 더 좁은 자리만
+                near, tiny = [d for d in near if d[0] > r - 0.16 * s], [d for d in tiny if d[0] > r - 0.16 * s]
+                if len(near) != len(tiny):
+                    continue
+            low = [d for d in tiny if abs(d[3] - e["y"]) < 0.11 * s]
+            mark = ""
+            if len(tiny) == 2 and len(low) == 1:
+                a, b = sorted(tiny, key=lambda d: d[1])
+                if abs(a[0] - b[0]) < 0.06 * s and 0.2 * s < b[3] - a[3] < 0.5 * s:
+                    mark = ":"
+            elif len(tiny) == 1 and low and (i == len(t) or c in "다요오까"):
+                mark = "."
+            if mark and not (mark == "." and i == len(t) and not (c in "다요오까음함됨임" or c.isascii() and " " in t)):
+                right = xs[len(t) - 1][1]
+                e["text"] = t[:i] + mark + t[i:]
+                if i < len(t):
+                    k = t.count(" ")
+                    e["wsp"] = (right - edit._right(dict(e, wsp=0.0))) / k
+                t, e["fit"] = e["text"], None
+                xs = edit.char_layout(e)[0]
+                out.append(t[max(0, i - 6):i + 3])
+    return out
+
+
 def resize(e, size, gray):
     """크기를 바꾸되 양 끝은 스캔 자리 그대로: 늘거나 준 폭은 띄어쓰기가 받는다. 스캔에 빈틈이 없는 띄어쓰기('값 은 ?')는 잘못 넣은 것이라 뺀다"""
     left, right, t = e["x"], edit._right(e), e["text"]
@@ -155,6 +258,26 @@ def sizes(texts, gray, seen=None, walls=()):
     return len(plan)
 
 
+def numbers(texts):
+    """문항 번호('1.', '2.')는 뒤따르는 첫 줄과 같은 크기다: 한 글자의 높이로 잰 크기는 흐림에 흔들려 저마다 달랐다. 맞춘 수"""
+    K = []
+    for e in texts:
+        if not re.fullmatch(r"\d{1,2}\.", e["text"].strip()) or e.get("rot") or e.get("rise"):
+            continue
+        s = e["size"]
+        q = [k for k in texts if k is not e and abs(k["y"] - e["y"]) < 0.2 * s and 0 < k["x"] - e["x"] < 3 * s and len(k["text"].strip()) >= 5]
+        if q:
+            K.append((e, min(q, key=lambda k: k["x"])["size"]))
+    if not K or not 0.85 < float(np.median([e["size"] / b for e, b in K])) < 1.15:
+        return 0
+    n = 0
+    for e, b in K:
+        if 0.02 < abs(e["size"] / b - 1) < 0.2:
+            e["size"] = float(b)
+            n += 1
+    return n
+
+
 def twice(texts, maths, W, H):
     """같은 자리에 글과 식으로 두 번 놓인 것: 식을 남긴다(표의 f′(x)가 겹쳐 굵어 보였다). 지운 글 목록"""
     out = []
@@ -184,7 +307,7 @@ def natural(texts, gray, S):
         wide = X[-1][1] - X[0][0]
         new = s * wide / max(1.0, wide - k * w) if k and abs(w) < 0.6 * s else None
         for g in G:
-            if g[0][0]["face"] is e["face"] and str(g[0][0].get("role")) == str(e.get("role")) and abs(g[0][0]["size"] / s - 1) < 0.07:
+            if g[0][0]["face"].family == e["face"].family and str(g[0][0].get("role")) == str(e.get("role")) and abs(g[0][0]["size"] / s - 1) < 0.07:
                 g.append((e, new))
                 break
         else:
@@ -196,12 +319,23 @@ def natural(texts, gray, S):
         new, now = float(np.median(v)), float(np.median([e["size"] for e, _ in g]))
         if not 1.025 < new / now < 1.13:
             continue
+        late, good, bad = [], 0, 0
         for e, _ in g:
             f = facefix._fit(e, gray, S)
+            if f is None:                                  # 밑줄·이름표에 닿아 잉크를 따로 뗄 수 없는 제목은 다른 제목을 따른다
+                late.append(e)
+                continue
             a, b = (f.fine(e["face"]), f.refit(e["face"], new / S.REF, f.implied_delta(e["face"], new / S.REF) if f.nsp else 0.0)) if f else (None, None)
             if a is None or b is None or b["score"] < a["score"] - (0.04 if e["text"].count(" ") else 0.015):
+                bad += 1
+                late.append(e)                             # 셋 가운데 둘이 맞으면 나머지도 같은 제목이다
                 continue
             e.update(size=b["size"], x=b["x"], y=b["y"], wsp=b["wsp"], score=b["score"], fit=None)
+            n += 1
+            good += 1
+        for e in late if good > bad else ():
+            resize(e, new, gray)
+            e["fit"] = None
             n += 1
     return n
 

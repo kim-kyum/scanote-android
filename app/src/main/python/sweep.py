@@ -17,9 +17,27 @@ ONE = "0123456789ABCDEFGHKLMNPQRSTUVXYZabcdefghkmnpqrstuvxyzㄱㄴㄷㄹㅁㅂ�
 GOOD = re.compile(r"[가-힣ㄱ-ㅎA-Za-z0-9α-ωΑ-Ω①-⑳㉠-㉭.,?!:;()<>\[\]~%°′″·…+=×÷/→←↑↓−\- ]+")
 
 
+OURS = {"key": None}
+
+
+def _ours(texts, maths, W, H, S):
+    """글·수식이 덮은 자리. 한 쪽을 다 그리는 데 5초가 넘어, 앞서 그린 것에 새로 생긴 글만 더한다"""
+    E = list(texts) + list(maths)
+    key = {(id(e), e.get("text"), round(e.get("x", e.get("tx", 0)), 2), round(e.get("y", e.get("ty", 0)), 2), round(e.get("size", e.get("s", 0)), 3), id(e.get("face"))): e for e in E}
+    old = OURS["key"]
+    if old is None or OURS["at"] != (W, H) or not old <= set(key):
+        OURS.update(at=(W, H), m=S.render(E, W, H).min(2) < 215)
+    else:
+        new = [e for k, e in key.items() if k not in old]
+        if new:
+            OURS["m"] = OURS["m"] | (S.render(new, W, H).min(2) < 215)
+    OURS["key"] = set(key)
+    return OURS["m"]
+
+
 def _residue(texts, maths, images, gray, u, W, H, S):
     """글·수식으로 덮이지 않은 잉크의 덩어리: [(x0, y0, x1, y1, 넓이)]"""
-    ours = S.render(list(texts) + list(maths), W, H).min(2) < 215
+    ours = _ours(texts, maths, W, H, S)
     k = max(3, int(round(5 * u))) | 1
     ours = cv2.dilate(ours.astype(np.uint8), np.ones((k, k), np.uint8))
     ink = (gray < 178).astype(np.uint8)
@@ -79,8 +97,8 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
         return 0
     s, T = e0["size"], [edit.bbox(e, W, H) for e in texts if not e.get("rot")]
     got = []
-    for b, _ in _groups(_residue(texts, maths, images, gray, u, W, H, S), s):
-        if b[3] - b[1] < 0.2 * s or b[2] - b[0] < 0.2 * s:
+    for b, g in _groups(_residue(texts, maths, images, gray, u, W, H, S), s):
+        if b[3] - b[1] < 0.2 * s or b[2] - b[0] < 0.2 * s or len(g) == 1 and _plain(gray, b):
             continue
         b = _grow(gray, b, s)
         w, h, cy = b[2] - b[0], b[3] - b[1], (b[1] + b[3]) / 2
@@ -89,6 +107,45 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
         if any(q[0] - 2 < (b[0] + b[2]) / 2 < q[2] + 2 and q[1] - 0.1 * s < cy < q[3] + 0.1 * s for q in T):
             continue
         got.append(list(b))
+    # 글줄의 앞뒤·틈: 너무 흐려 획으로도 잡히지 않은 낱말은 옅은 그늘로만 남는다 → 줄 높이의 띠에서 글이 덮지 않은 그늘을 찾는다
+    soft = cv2.GaussianBlur(gray, (0, 0), 0.05 * s)
+    busy = np.zeros((H, W), bool)
+    for q in [edit.bbox(e, W, H) for e in list(texts) + list(maths) + list(images)]:
+        busy[max(0, int(q[1])):int(q[3]) + 1, max(0, int(q[0]) - 2):int(q[2]) + 3] = True
+
+    def shade(y0, y1, x0, x1):
+        """띠 안에서 이어진 그늘들 [(왼쪽, 오른쪽)]"""
+        z = soft[y0:y1, x0:x1].astype(np.float32)
+        if z.size < 50:
+            return []
+        c = (z < np.percentile(z, 92) - 13).sum(0) * 1.0
+        c[busy[(y0 + y1) // 2, x0:x1]] = -1
+        on, out, k = c >= 2, [], int(0.75 * s)
+        i = 0
+        while i < len(on):
+            if on[i]:
+                j = i
+                while j + 1 < len(on) and on[j + 1:j + 1 + k].any() and not (c[j + 1:j + 1 + k] < 0).any():
+                    j += 1 + int(np.argmax(on[j + 1:j + 1 + k]))
+                out.append((x0 + i, x0 + j + 1))
+                i = j + 1
+            else:
+                i += 1
+        return out
+    lone = [e for e in texts if not e.get("rot") and edit._right(e) - e["x"] > 9 * s and 0.85 < e["size"] / s < 1.2]
+    left, right = (min([e["x"] for e in lone], default=0), max([edit._right(e) for e in lone] + [b[2] for b in got if b[0] > 0.6 * W], default=0))
+    for e in lone:                                         # 본문 줄마다 본문의 너비 안에서
+        y0, y1 = int(e["y"] - 0.86 * e["size"]), int(e["y"] + 0.2 * e["size"])
+        if y0 < 4 or y1 > H - 4 or len(lone) < 5:
+            continue
+        for a, b in shade(y0, y1, max(4, int(left - 0.3 * s)), min(W - 4, int(right + 0.3 * s))):
+            q = (a, y0, b, y1)
+            if b - a > 0.45 * s and not (soft[y0 - int(0.35 * s):y0, a:b] < np.percentile(soft[y0:y1, a:b], 92) - 13).any(0).mean() > 0.5 and ppocr.sharpness(_soft(gray, q)) < 0.3:
+                got.append(list(q))
+    for b in got:                                          # 잡힌 낱말도 옆으로 이어진 그늘 끝까지
+        for a, c in shade(b[1], b[3], max(4, int(b[0] - 14 * s)), min(W - 4, int(b[2] + 14 * s))):
+            if a < b[2] and c > b[0]:
+                b[0], b[2] = min(a, b[0]), max(c, b[2])
     got.sort()
     row = lambda a, b: abs((a[1] + a[3]) - (b[1] + b[3])) / 2 < 0.45 * s
     out = []
@@ -100,6 +157,9 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
             out.append(b)
     n = 0
     for b in out:
+        area = lambda q: max(0, min(q[2], b[2]) - max(q[0], b[0])) * max(0, min(q[3], b[3]) - max(q[1], b[1]))
+        if any(area(q) > 0.15 * min((b[2] - b[0]) * (b[3] - b[1]), (q[2] - q[0]) * (q[3] - q[1])) for q in T):      # 이미 읽은 글을 덮지 않는다
+            continue
         side = any(row(q, b) and max(q[0] - b[2], b[0] - q[2]) < 2.5 * s and q[2] - q[0] > 2 * s for q in T)      # 글줄에 이어진 낱말
         if not side:                                       # 홀로 선 것은 글로 보이는 줄만(쪽 머리말·쪽 번호)
             t, conf, _ = _read(gray, b, read)
@@ -188,9 +248,43 @@ def _soft(gray, b):
     return np.clip((244 - z) / max(40.0, 244 - dark), 0, 1)
 
 
+def _plain(gray, b):
+    """글자일 수 없는 획: 속이 찬 둥근 점(별), 곧고 가는 선 토막. 성도 한 쪽에 백 개가 넘어, 하나하나 읽어 보면 1분이 더 걸렸다"""
+    z = gray[b[1]:b[3], b[0]:b[2]]
+    if min(z.shape) < 3:
+        return True
+    on = z < (float(z.max()) + float(z.min())) / 2
+    w, h = z.shape[1], z.shape[0]
+    if 0.72 < w / h < 1.38 and on.mean() > (0.56 if max(w, h) < 14 else 0.66) and on[h // 2, w // 2] and not on[[0, 0, -1, -1], [0, -1, 0, -1]].any():
+        return True
+    ys, xs = np.nonzero(on)
+    if len(xs) < 5:
+        return True
+    (_, (p, q), _) = cv2.minAreaRect(np.stack([xs, ys], 1).astype(np.float32))
+    p, q = min(p, q) + 1, max(p, q) + 1
+    c = max(cv2.findContours(on.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], key=cv2.contourArea)
+    if min(w, h) > 7 and cv2.contourArea(c) > 0.83 * cv2.contourArea(cv2.convexHull(c)) and len(xs) > 0.9 * cv2.contourArea(c):
+        return True                                        # 속이 찬 볼록한 모양: 화살촉·세모
+    # 곧은 막대: 점선의 토막·이끎선. 비스듬한 것은 짧고 뭉툭해도 글자가 아니다
+    slant = abs(np.corrcoef(xs, ys)[0, 1]) > 0.6 if np.ptp(xs) and np.ptp(ys) else False
+    return p < 0.42 * q and len(xs) > 0.7 * p * q or p < 0.09 * q or slant and p < 0.5 * q and len(xs) > 0.5 * p * q
+
+
+SEEN = {}
+
+
 def _read(gray, b, read):
+    key = tuple(int(v) for v in b)
+    if key not in SEEN:
+        SEEN[key] = _read3(gray, b, read)
+    return SEEN[key]
+
+
+def _read3(gray, b, read):
     best = None
     for m in (3, 6, 10):
+        if best and (best[1] < 45 or best[1] > 98.5):       # 글이 아니거나 이미 또렷하다
+            break
         ink, _ = ranked.gray_line(gray, (b[0] - m, b[1] - m, b[2] + m, b[3] + m))
         v = read(ink) if ink is not None else None
         if v and v["words"] and (best is None or v["conf"] > best[1]):
@@ -286,6 +380,8 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
         if any(q[0] - 2 < cx < q[2] + 2 and q[1] - 0.1 * s < cy < q[3] + 0.1 * s for q in T):      # 이미 글이 있는 자리(조금 비켜 놓인 낱말의 획)
             continue
         if not 0.3 * s < h < 1.4 * s or w < 0.2 * s or b[0] < 3 or b[1] < 3 or b[2] > W - 3 or b[3] > H - 3:
+            continue
+        if len(g) == 1 and _plain(gray, b):
             continue
         ink = _soft(gray, b)
         t, conf, low = _read(gray, b, read)
@@ -488,6 +584,8 @@ EXTRA = []
 
 def run(texts, maths, images, pools, gray, u, W, H, font, read, faces, S):
     EXTRA[:] = faces or []
+    SEEN.clear()
+    OURS["key"] = None
     spots(texts, pools, gray, W, H)
     junk(texts, gray, W, H)
     a = fractions(texts, maths, images, pools, gray, u, W, H, font, read, S)

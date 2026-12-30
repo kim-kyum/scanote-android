@@ -56,7 +56,9 @@ def sharpen(flat, u, least=100):
     n, lb = cv2.connectedComponents(cv2.dilate(hit.astype(np.uint8), np.ones((3, 3), np.uint8)), connectivity=8)
     keep = np.zeros(hit.shape, np.uint8)
     for i in range(1, n):
-        if (hit & (lb == i)).sum() >= least:
+        h = hit & (lb == i)
+        # 흐린 글자는 옅어져도 또렷한 글자의 절반쯤은 남는다. 훨씬 옅은 타일이 많으면 원래 옅은 무늬(벌집·모눈)다: 진하게 하면 그림이 망가진다
+        if h.sum() >= least and (pk[h] < 0.32 * D).mean() < 0.33:
             keep[lb == i] = 1
     if not keep.any():
         return flat, 0

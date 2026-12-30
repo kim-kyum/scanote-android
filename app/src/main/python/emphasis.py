@@ -114,7 +114,7 @@ def bold(texts, faces, gray):
         cut = []
         for i, ((a, b), r) in enumerate(zip(W, R)):
             base = around(i)
-            if r is None or r[0] - base < 0.12:
+            if r is None or r[0] - base < 0.12 or not re.search(r"[가-힣A-Za-z0-9]", t[a:b]):      # 기호(+ → =)만 굵게 쓰지는 않는다
                 continue
             best = None
             for k in ends(t[a:b]):

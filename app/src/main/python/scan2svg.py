@@ -1463,6 +1463,19 @@ def straighten_lines(flat, u):
     return out, P
 
 
+def as_scanned(im, x, y, before, after):
+    """사진으로 남길 조각 im에서, 선을 곧게 옮기며 바뀐 픽셀을 원래 스캔으로 되돌린다(1061: 기운 화살표가 흰 띠로 잘렸다).
+    조각 밖까지 이어진 선(테두리·괘선)은 따로 그려지므로 그대로 둔다"""
+    h, w = im.shape[:2]
+    a, b = before[y:y + h, x:x + w], after[y:y + h, x:x + w]
+    d = (a != b).any(2).astype(np.uint8)
+    if a.shape != im.shape or not d.any():
+        return im
+    n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(d, np.ones((3, 3), np.uint8)), connectivity=8)
+    ok = np.array([False] + [q[0] > 0 and q[1] > 0 and q[0] + q[2] < w and q[1] + q[3] < h for q in st[1:]])
+    return np.where((ok[cc] & (d > 0))[..., None], a, im)
+
+
 def extract_rules(flat, u):
     """곧은 가로·세로 선(상자 테두리, 표 괘선, 밑줄, 단 나눔 선, 모눈)을 먼저 찾아 도형으로 만들고 그림에서 지운다.
     - 옅은 선은 사진에서 흐려져 종이색과 섞이므로 색 면 분할로는 점선 조각·작은 점이 되어 버린다.
@@ -10292,6 +10305,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     flat, _ = straighten_lines(flat, u)
     if flat is not before:   # 옮긴 선이 없으면 한 번 더 볼 것도 없다
         flat, _ = straighten_lines(flat, u)
+    scanned = lambda im, x, y, a=before, b=flat: as_scanned(im, x, y, a, b)
     # QR 코드는 칸을 읽어 새로 그린다. 다른 단계가 글자·도형으로 다시 보지 않게 자리를 비워 두고, 저장할 때는 원래 스캔을 쓴다
     flat_qr, qrs = None, []
     try:
@@ -11693,7 +11707,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 괄호·마침표 마무리 실패({type(e).__name__}: {str(e)[:80]})")
     images = []
     for i, (x, y, w, h) in enumerate(photos, 1):
-        images.append(dict(type="image", id=f"photo-{i}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(),
+        images.append(dict(type="image", id=f"photo-{i}", x=x, y=y, bgr=scanned(flat[y:y + h, x:x + w].copy(), x, y),
                            alpha=(photo_mask[y:y + h, x:x + w] * 255).astype(np.uint8)))
     for q_, to_ in zip(pics, pictures.sizes(pics, u) if pics else []):
         x, y, im_ = pictures.flat(pic_src, q_, u, to_)
@@ -11714,7 +11728,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         if n_:
             log(f"    까맣게 눌린 넓은 칠 {n_}개를 제 색으로")
         for x, y, w, h in fills.give_up(shapes, illus, unread, texts, flat, u, sys.modules[__name__], raw):
-            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(), alpha=np.full((h, w), 255, np.uint8)))
+            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=scanned(flat[y:y + h, x:x + w].copy(), x, y), alpha=np.full((h, w), 255, np.uint8)))
             log(f"    도형으로 되살리지 못한 그림 {w}×{h}을 사진으로")
         hold_ = [e for e in unread if any(b["fill"] is not None and badge.inside(b, e["box"]) for b in pills)]    # 칠한 이름표 속 글은 스캔 조각을 얹지 않는다
         unread[:] = [e for e in unread if not any(e is q for q in hold_)]
@@ -11839,9 +11853,18 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         el.pop("first", None)
     try:
         import onebox
+        n_ = onebox.dots(texts, gray_late)
+        if n_:
+            log(f"    낱말 끝에 남은 마침표·쌍점을 채움: {', '.join(n_)[:120]}")
+        n_ = onebox.spaces(texts, gray_late)
+        if n_:
+            log(f"    붙여 읽은 띄어쓰기: {', '.join(n_)[:120]}")
         n_ = onebox.sizes(texts, gray_late, None, [edit.bbox(m_, W, H) for m_ in maths])
         if n_:
             log(f"    글상자 안의 글 {n_}개를 본문 크기로")
+        n_ = onebox.numbers(texts)
+        if n_:
+            log(f"    문항 번호 {n_}개를 그 문항의 글 크기로")
         n_ = onebox.points(texts, gray_late)
         if n_:
             log(f"    배점 {n_}개의 크기를 하나로")
@@ -11930,7 +11953,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 점과 선 다듬기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import lastlook
-        for x_, y_, w_, h_, k_ in lastlook.run(texts, maths, images, shapes, illus, unread, rules, flat, u, sys.modules[__name__]):
+        for x_, y_, w_, h_, k_ in lastlook.run(texts, maths, images, shapes, illus, unread, rules, flat, u, sys.modules[__name__], scanned):
             log(f"    스캔과 다르게 그려진 그림 {w_}×{h_}({100 * k_:.0f}%)을 사진으로")
     except Exception as e:
         log(f"    ! 그림 마지막 검사 실패({type(e).__name__}: {str(e)[:120]})")

@@ -664,3 +664,17 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   - **글 속의 변수는 수식 글꼴로** `variables.slant`(사용자: "a는 latex 글씨체로"): '상수 a의', 'f(x)의'의 변수만 떼어 STIX Italic(가는 수식이면 LM Roman Italic)으로.
     글자마다 스캔과 두 글꼴을 견주고 소문자·대문자를 따로 모아 정한다. 'X와 Y', 'm/s'는 그대로다. 기운 a를 α로 읽은 것도 여기서 바로잡는다.
   - 시험: `headline_rows.py`, `pill_badges.py`, `faded_lines.py`, `low_resolution.py`, `line_tails.py`, `variable_fonts.py`.
+  - **우리 프린트를 원본과 맞대기** `dev/tests/print_truth.py`(예시 HTML을 Chrome으로 찍어 글자마다의 자리·글꼴·색을 정답으로)·`against_print.py`(변환 결과와 정답의 차이 목록).
+    사용자: "최소한 네가 만든 프린트에 대한 스캔은 완벽히 성공시킬 수 있어야" → 배포 전에 이 목록부터 줄인다. 스캔에서 잘려 나간 글자는 목록에 남아도 어쩔 수 없다.
+  - **마지막 단계의 차례**(`scan2svg.py`에서 "마지막 읽기·글꼴·굵기는" 아래. 스캔을 또렷하게 고치기 전의 진하기 `gray_late`를 쓴다): 조각난 줄 `rejoin` → 빠진 글 `sweep` → 끝 대조 `proof` →
+    강조 나누기 `emphasis` → 글꼴 판정 `facefix` → 크기 `onebox` → 옅은 글 `emphasis.pale` → 표의 선 `ruling` → 점선 `dashes` → 점과 선 `joints` → 그림 검사 `lastlook`. 뒤 단계가 앞 단계를 되돌리지 않게 할 것
+    (화학식을 `rejoin`이 도로 'Hz0'으로 바꿨고, 기울임꼴을 `facefix`가 곧게 폈다).
+  - **초점이 나간 줄** `ppocr.blend`: `sharpness`가 .30 아래면 흐린 줄로 더 배운 `ko_rec_blur.onnx`를 함께 읽어 한글 자리만 순위 점수를 7:3으로 섞는다(또렷한 줄에는 원래 모델이 낫다).
+    낱말 살리기(`salvage._soft_best`)도 그 자리의 흐림만큼 흐리게 그려 견준다. 끝내 못 읽은 낱말은 얼룩으로 그리지 않고 스캔 조각을 둔다(`sweep.patches`).
+  - **글꼴의 굵기** `facefix`: 획의 진하기(깊이)로 흐림을 덜어 낸 값으로 견준다(BLUR .5, LIM .3). 한 줄의 굵기는 그 쪽의 같은 구실이 함께 정한다.
+  - **회색 글** `emphasis.pale`: 둘레 본문과 견준다. 그림 속 이름표는 끝말이 같은 부류(백조자리·독수리자리)가 이미 회색일 때만 따라간다. 교과서 그림의 흐린 이름표는 검정이라, 진하기만으로 정하면 틀린다.
+  - **표** `ruling`: 긴 선 옆의 짧고 옅은 가짜 선을 빼고, 흐려서 놓친 바깥 테두리를 스캔에서 찾아 넣고, 가는 검은 선의 번진 색을 바로잡는다.
+  - **점과 선** `joints`: 획으로 딴 곧은 토막은 선으로, 둥근 덩어리는 점으로 바꾸고, 같은 그림의 닮은 선은 한 색·한 굵기로, 끝은 점에 닿게. 점선은 `dashes`가 그 그림의 주기로 잇는다.
+  - **그림 마지막 검사** `lastlook`: 놓친 옅은 눈금선은 되살리고(`mend`), 선이 빠지거나(`_pale`) 칠이 딴판인(`_fill`) 그림은 사진으로 둔다.
+  - `straighten_lines`는 짧은데 뚜렷이 기운 선(별자리 선)을 곧추세우지 않는다. `ranked.corners`는 살짝 둥근 모서리(대각선으로 2.3u 넘게 들어간 것)를 되살린다.
+  - 시험: `figure_details.py`, `late_checks.py`, `leftover_pieces.py`. 에뮬레이터는 `-cores 4`를 줘야 변환이 앱의 제한 시간 안에 끝난다.

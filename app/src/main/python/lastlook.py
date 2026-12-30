@@ -165,7 +165,7 @@ def find(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
     return out
 
 
-def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
+def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=None):
     """사진으로 바꾼 그림들 [(x, y, w, h, 틀린 몫)]"""
     H, W = flat.shape[:2]
     out = []
@@ -191,6 +191,7 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
                         pool[:] = [q for q in pool if q is not e]
         a, b, c, d = x0 - 3, y0 - 3, min(W, x1 + 3), min(H, y1 + 3)
         im = flat[b:d, a:c].copy()
+        im = scanned(im, a, b).copy() if scanned else im   # 곧게 옮긴 선은 원래 자리로
         im[im.min(2) > 236] = 255                          # 종이의 옅은 얼룩은 흰색으로
         for e in list(texts) + list(maths):                # 글로 읽은 것은 사진에서 지운다
             q, g = box(e), int(0.12 * e.get("size", 20 * u)) + 1

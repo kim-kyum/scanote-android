@@ -71,7 +71,8 @@ def run(texts, faces, gray, S):
     # 잉크는 그 줄의 가장 진한 점을 1로 놓고 잰다. 초점이 흐려 옅어진 줄은 잉크가 많아 보여 굵은 글이 되었다(시험지 오른쪽 단) → 옅어진 만큼을 절반 돌려준다
     mid = float(np.median([t["dep"] for t in T]))
     for t in T:
-        t["dim"] = BLUR * math.log(t["dep"] / mid)
+        # 회색으로 인쇄된 글은 흐려서 옅은 것이 아니다
+        t["dim"] = 0.0 if 70 < np.mean(t["e"]["bgr"]) < 165 else BLUR * math.log(t["dep"] / mid)
 
     def val(t, fc):
         """(맞춘 결과, 잉크 차이) 또는 None"""
@@ -192,6 +193,33 @@ def run(texts, faces, gray, S):
         v = sorted((t["z"][k], min(6, t["n"])) for t in T if t["z"][k] is not None and not t["white"] and S.is_serif(t["e"]["face"]) == S.is_serif(pair[k][0]))
         c = np.cumsum([w for _, w in v]) if v else [0]
         usual[k] = float(np.clip(v[int(np.searchsorted(c, c[-1] / 2))][0], 0, 0.2)) if len(v) >= 8 and k == lead else 0.0
+    # 같은 부류의 이름표('백조자리·독수리자리', 'M11·M27')는 굵기도 같다: 잉크를 함께 잰다
+    B = {}
+    for t in T:
+        s_ = t["e"]["text"].strip()
+        key = "M" if re.fullmatch(r"[A-Z]\d{1,3}", s_) else s_[-2:] if re.fullmatch("[가-힣]{3,6}", s_) else None
+        if key and t["tag"] and not t["white"]:
+            B.setdefault(key, []).append(t)
+    for g in B.values():
+        size = float(np.median([t["e"]["size"] for t in g]))
+        g = [t for t in g if abs(t["e"]["size"] / size - 1) < 0.16]
+        for k in fam:
+            v = [(math.sqrt(t["n"]), t["z"][k]) for t in g if t["z"][k] is not None]
+            if len(v) >= 3:
+                m = sum(a * b for a, b in v) / sum(a for a, _ in v)
+                for t in g:
+                    t["z"][k] = m if t["z"][k] is not None else None
+                    t["kin"] = True
+    # 이름표의 굵기 문턱: 이 쪽의 이름표가 두 무리로 갈리면 그 가운데
+    cut = {}
+    for k in fam:
+        v = np.array(sorted(t["z"][k] for t in T if t["tag"] and not t["white"] and t["z"][k] is not None))
+        if len(v) < 12:
+            continue
+        j = max(range(4, len(v) - 3), key=lambda i: i * (len(v) - i) * (v[i:].mean() - v[:i].mean()) ** 2)
+        a, b = float(v[:j].mean()), float(v[j:].mean())
+        if b - a > 0.38 and b > 0.3:
+            cut[k] = float(np.clip((a + b) / 2, 0.17, LIM))
     out = []
     for g in G.values():
         for k in fam:                                      # 굵기부터
@@ -199,12 +227,16 @@ def run(texts, faces, gray, S):
             m = sum(a * b for a, b in v) / sum(a for a, _ in v) if v else 0.0
             for t in g:
                 z = t["z"][k]
-                if z is not None and (t["head"] or t["num"] or not t["tag"] and abs(z - m) < 0.16):
+                if t.get("kin"):
+                    pass
+                elif z is not None and (t["head"] or t["num"] or not t["tag"] and abs(z - m) < 0.16):
                     z = m
                 elif z is not None and t["tag"] and len(v) >= 3 and max(abs(q - m) for _, q in v) < 0.35:
                     z = 0.5 * (z + m)                      # 같은 구실의 이름표들은 서로 도와 정한다
                 # 여러 줄로 된 본문의 한 줄만 굵은 일은 드물다. 흰 글은 인쇄가 번져 굵기를 잴 수 없어 앞의 판정대로
-                lim = 0.12 if t["head"] else 0.32 if t["n"] >= 8 and not t["tag"] and kin.get(t["e"].get("blk"), 0) >= 3 else LIM
+                lim = 0.12 if t["head"] else 0.32 if t["n"] >= 8 and not t["tag"] and kin.get(t["e"].get("blk"), 0) >= 3 else cut.get(k, LIM) if t["tag"] else LIM
+                if t["tag"]:                               # 초점이 많이 나간 자리의 짧은 이름표는 번져서 굵어 보인다
+                    lim += 0.7 * max(0.0, -t["dim"] - 0.1)
                 lim += usual[k] - 0.05 * (t["e"]["face"].weight >= 600 and not t["head"]) + (0.1 if len(re.findall(r"[^\w\s.]", t["e"]["text"])) >= t["n"] / 2 else 0) + (0.12 if t["n"] <= 3 and re.search(r"[()/]", t["e"]["text"]) else 0)      # 괄호가 반인 글(')번')은 획이 적어 흔들린다
                 t.setdefault("c", {})[k] = None if z is None else pair[k][int(t["e"]["face"].weight >= 600 if t["white"] else z > lim)]
 

@@ -130,6 +130,13 @@ def _sure(f, t):
     return i >= 0 and min(z[1] for z in c[i:i + len(t)]) >= 0.9
 
 
+def _least(f, t):
+    """읽기 모델이 그 낱말에서 가장 자신 없던 글자의 확신"""
+    c = getattr(f, "cand", None)
+    i = "".join(z[0] for z in c).find(t) if c and t else -1
+    return min(z[1] for z in c[i:i + len(t)]) if i >= 0 else 0.0
+
+
 def _more(t):
     """둘 다 못 읽은 작은 °, 모델이 모르는 φ·δ를 넣어 본 글들(37.5)에서 → 37.5°)에서, 90°- → 90°-φ)"""
     out = [t[:m.end()] + "°" + t[m.end():] for m in re.finditer(r"\d+(?:\.\d+)?(?![\d.°])", t)]
@@ -179,8 +186,8 @@ def lines(fits_all, comps, doc, ok, hand, stats):
             need = PASS if t and len(t[2]) >= 2 else PASS1
             if t and _sure(f, t[2]):
                 need = 0.6 if len(t[2]) >= 2 else 0.7
-            if dim and t and sum("가" <= c <= "힣" for c in t[2]) >= 1:      # 흐린 자리에서는 읽기 모델을 더 믿는다
-                need = min(need, 0.52)
+            if dim and t and sum("가" <= c <= "힣" for c in t[2]) >= 1:      # 흐린 자리에서는 읽기 모델을 더 믿는다. 모델도 망설인 낱말은 틀리기 쉬우니 스캔 조각으로 남긴다
+                need = min(need, 0.52) if _least(f, t[2]) >= 0.62 else 9.0
             if g is not None and t:
                 g.tried = t[1]["score"]
             got.append((a, b, cand, g, t if t and t[1]["score"] >= need and t[0] >= need - (0.2 if dim else 0.08) else None))
