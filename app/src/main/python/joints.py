@@ -489,3 +489,75 @@ def grid(pools, texts, gray, u, W, H):
     for z in lists:
         z[:] = [q for q in z if q.get("type") != "group" or q["items"]]
     return len(rows), lost
+
+
+def rim(pools, u, W, H):
+    """쪽의 맨 끝에 걸린 책상·옆 종이의 줄(가장자리에서 16px 안)은 이 쪽의 것이 아니다. 뺀 수"""
+    m, n = 16 * u, 0
+    out = lambda b: b[2] < m or b[3] < m or b[0] > W - m or b[1] > H - m
+    for z in pools:
+        for e in list(z):
+            if "table" in e or e.get("type") == "image":
+                continue
+            if out(edit.bbox(e, W, H)):
+                z[:] = [q for q in z if q is not e]
+                n += 1
+            elif e.get("type") == "group":
+                keep = [q for q in e["items"] if not out(edit.bbox(q, W, H))]
+                n += len(e["items"]) - len(keep)
+                e["items"][:] = keep
+    return n
+
+
+def prolong(pools, texts, gray, u, W, H):
+    """옅은 가로·세로줄이 초점이 나간 쪽에서 끊겼으면(책의 머리말 밑줄) 스캔에 보이는 끝까지 잇는다. 이은 수"""
+    n, L = 0, []
+
+    def look(z):
+        for e in z:
+            if e.get("type") == "group":
+                look(e["items"])
+            elif e.get("type") == "line" and not e.get("dash") and "table" not in e:
+                L.append(e)
+    for z in pools:
+        look(z)
+    T = [edit.bbox(t, W, H) for t in texts if not t.get("rot")]
+    for e in L:
+        flat = abs(e["y1"] - e["y2"]) < 0.02 * abs(e["x1"] - e["x2"])
+        if not flat and not abs(e["x1"] - e["x2"]) < 0.02 * abs(e["y1"] - e["y2"]):
+            continue
+        g = gray if flat else gray.T
+        A, B = ("x", "y") if flat else ("y", "x")
+        i, j = ("1", "2") if e[A + "1"] < e[A + "2"] else ("2", "1")
+        a, b, wide = e[A + i], e[A + j], max(1.5, float(e.get("sw") or 1.5))
+        if b - a < 220 * u:
+            continue
+        r, step = int(round(3 + wide)), max(6, int(8 * u))
+
+        def depth(p, y):
+            """그 토막에서 줄의 깊이와 자리"""
+            y = int(round(y))
+            if y - r - 3 < 0 or y + r + 4 > g.shape[0] or p < 0 or p + step > g.shape[1]:
+                return 0.0, y
+            v = g[y - r - 3:y + r + 4, int(p):int(p) + step].astype(np.float32).mean(1)
+            d = float(min(np.median(v[:3]), np.median(v[-3:]))) - v
+            k = int(d[2:-2].argmax()) + 2
+            return (float(d[k]) if (d > 0.5 * d[k]).sum() <= wide + 3.5 else 0.0), y - r - 3 + k
+        for end, p0, way, y0 in ((j, b, 1, e[B + j]), (i, a, -1, e[B + i])):
+            mine = [depth(p0 - way * (q + 2) * step - (step if way < 0 else 0) * 0, y0)[0] for q in range(12)]
+            base = float(np.median(mine))
+            if base < 6:
+                continue
+            p, y, last, miss = p0, y0, p0, 0
+            while miss < 2:
+                d, k = depth(p if way > 0 else p - step, y)
+                if d > max(4.0, 0.45 * base) and abs(k - y) <= 2.5:
+                    y, last, miss = 0.6 * y + 0.4 * k, p + way * step, 0
+                else:
+                    miss += 1
+                p += way * step
+            box = (min(p0, last), y - 2, max(p0, last), y + 2)
+            hit = any((t[0] < box[2] and t[2] > box[0] and t[1] < box[3] and t[3] > box[1]) if flat else (t[1] < box[2] and t[3] > box[0] and t[0] < box[3] and t[2] > box[1]) for t in T)
+            if abs(last - p0) > 40 * u and not hit:
+                e[A + end], n = float(last), n + 1
+    return n

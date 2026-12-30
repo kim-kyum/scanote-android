@@ -522,7 +522,7 @@ def alike(texts, gray):
     B, n = {}, 0
     for e in texts:
         t = e["text"].strip()
-        key = "M" if re.fullmatch(r"[A-Z]\d{1,3}", t) else t[-2:] if re.fullmatch("[가-힣]{3,6}", t) else None
+        key = "M" if re.fullmatch(r"[A-Z]\d{1,3}", t) else "()" if re.fullmatch(r"\(\d\)", t) else t[-2:] if re.fullmatch("[가-힣]{3,6}", t) else None
         r = e.get("role")
         if key and not e.get("rot") and np.mean(e["bgr"]) <= 170 and not (isinstance(r, tuple) and r[0] == "본문"):
             B.setdefault(key, []).append(e)

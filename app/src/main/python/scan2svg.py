@@ -11982,6 +11982,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = nodes.run(texts, [shapes, illus, unread, rules], g_, u, W, H, sys.modules[__name__])
         if n_:
             log(f"    점을 이은 그림을 스캔에서 다시 세움: 점 {n_[0]}개, 선 {n_[1]}개, 고리 {n_[2]}개")
+        n_ = joints.rim([rules, shapes, illus, unread], u, W, H)
+        if n_:
+            log(f"    쪽 끝에 걸린 책상·옆 종이의 줄 {n_}개를 지움")
+        n_ = joints.prolong([rules, shapes], texts, g_, u, W, H)
+        if n_:
+            log(f"    끊긴 줄 {n_}개를 스캔에 보이는 끝까지 이음")
         n_ = joints.grid((rules, shapes, illus, unread), texts, g_, u, W, H)
         if n_[0]:
             log(f"    엇갈린 격자선 {n_[0]}줄을 한 색으로 잇고 토막 {n_[1]}개를 합침")
