@@ -11,6 +11,7 @@ import numpy as np
 
 import linetone
 import onebox
+import variables
 
 HAN = re.compile("[가-힣]")
 
@@ -34,13 +35,13 @@ def _tint(e, lab, W, H):
 
 
 def hues(texts, flat):
-    """검정이 아닌 색으로 찍힌 글(어두운 붉은 제목)과 검은 글을 스캔의 색기로 다시 가른다. 이미 그 색인 글이 셋은 있어야 한다. 고친 수"""
+    """검정이 아닌 색으로 찍힌 글(어두운 붉은 제목)과 검은 글을 스캔의 색기로 다시 가른다. 그 색인 글이 없으면 스캔에서 색을 찾는다. 고친 수"""
     H, W = flat.shape[:2]
     lab = cv2.cvtColor(flat.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
     ok = [e for e in texts if _flat(e) and _n(e) >= 2 and np.max(e["bgr"]) < 190]
     black = [e for e in ok if np.max(e["bgr"]) < 40]
     color = [e for e in ok if np.ptp(np.asarray(e["bgr"], int)) >= 30]
-    if len(color) < 3 or len(black) < 5:
+    if len(black) < 5:
         return 0
     T = {id(e): _tint(e, lab, W, H) for e in black + color}
     col = {}
@@ -51,6 +52,18 @@ def hues(texts, flat):
     zero = np.array(zero)[np.argsort(np.hypot(*np.array(zero).T))[: max(3, len(zero) // 2)]].mean(0)       # 검은 글의 색기(카메라의 색 쏠림)
     C = [(c, np.median(v, 0) - zero) for c, v in col.items() if len(v) >= 3]
     C = [(c, v) for c, v in C if np.hypot(*v) > 7]
+    if not C:
+        # 앱에서는 신문의 붉은 제목 40줄이 모두 검정으로 잡혀 기준이 없었다. 붉은 잉크는 10~20, 검은 잉크는 카메라가 푸르게 찍어도 7 아래
+        far = [T[id(e)] for e in black if T[id(e)] is not None and _n(e) >= 4 and np.hypot(*(T[id(e)][1:] - zero)) > 9]
+        if len(far) >= 4:
+            m = np.median(far, 0)
+            near = [t for t in far if float((t[1:] - zero) @ (m[1:] - zero)) > 0.9 * np.hypot(*(t[1:] - zero)) * np.hypot(*(m[1:] - zero))]
+            if len(near) >= max(4, 0.7 * len(far)):
+                near.sort(key=lambda t: -np.hypot(*(t[1:] - zero)))
+                m = np.median(near[: max(4, len(near) // 2)], 0)                        # 또렷하게 찍힌 쪽의 색
+                m = np.array([m[0], *(m[1:] - zero)], np.float32)
+                rgb = cv2.cvtColor(m.reshape(1, 1, 3), cv2.COLOR_LAB2BGR).ravel()
+                C = [(tuple(int(v) for v in np.clip(rgb * 255, 0, 255)), m[1:])]
     n = 0
     if not C:
         return 0
@@ -69,6 +82,48 @@ def hues(texts, flat):
             e["bgr"] = np.zeros(3, np.uint8)
             n += 1
     return n
+
+
+def circled(texts, gray):
+    """줄 앞의 ①②③인데 스캔의 그 자리에 동그라미가 없는 것: 뺀다. 신문의 '연구 활동과'가 '① 연 구활동과'로 읽혔다. 뺀 글"""
+    H, W = gray.shape[:2]
+    out = []
+    for e in texts:
+        m = re.match(r"[①-⑳]\s*(?=[가-힣A-Za-z])", e["text"])
+        if not m or not _flat(e) or _n(e) < 2:
+            continue
+        s = e["size"]
+        x0, x1 = int(max(0, e["x"] - 0.7 * s)), int(min(W, e["x"] + 1.9 * s))
+        y0, y1 = int(max(0, e["y"] - 1.15 * s)), int(min(H, e["y"] + 0.4 * s))
+        c = gray[y0:y1, x0:x1].astype(np.float32)
+        if min(c.shape) < 8:
+            continue
+        c = cv2.resize(c, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        lo, hi, ring = float(np.percentile(c, 2)), float(np.percentile(c, 92)), False
+        for th in (0.3, 0.45, 0.6, 0.75, 0.87):
+            cn, hi_ = cv2.findContours((c < lo + (hi - lo) * th).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+            for q, h in zip(cn, hi_[0] if hi_ is not None else []):
+                _, _, w_, h_ = cv2.boundingRect(q)
+                if h[3] < 0 <= h[2] and 0.6 * s < w_ / 3 < 1.25 * s and 0.6 * s < h_ / 3 < 1.25 * s and 0.75 < w_ / h_ < 1.33:
+                    k, a = h[2], 0.0
+                    while k >= 0:
+                        a, k = a + cv2.contourArea(cn[k]), hi_[0][k][0]
+                    ring = max(ring, a / (w_ * h_))
+        if DBG is not None:
+            DBG.append((e["text"][:8], round(float(ring), 2)))
+        if ring > 0.45:                             # 진짜 ①은 0.57~0.66, '연'·'교'를 잘못 읽은 것은 0.31 아래
+            continue
+        t, r = e["text"][m.end():], edit._right(e)
+        q = dict(e, text=t, fit=None)
+        x = e["x"] + edit.char_layout(e)[0][m.end()][0] - edit.char_layout(e)[0][0][0]
+        c = np.nonzero((gray[max(0, int(e["y"] - 0.6 * s)):int(e["y"]), max(0, int(e["x"] - 0.3 * s)):int(x) + 2] < lo + 0.55 * (hi - lo)).sum(0) >= 2)[0]
+        x = min(x, max(0, int(e["x"] - 0.3 * s)) + int(c[0])) if len(c) else x       # 번호가 덮고 있던 첫 글자의 자리부터
+        k = t.count(" ")
+        q["x"] = x
+        q["wsp"] = float(np.clip((r - edit._right(dict(q, wsp=0.0))) / k, -0.12 * s, 0.5 * s)) if k else 0.0
+        out.append(e["text"][:12])
+        e.update(text=t, x=q["x"], wsp=q["wsp"], fit=None)
+    return out
 
 
 def bars(texts, gray):
@@ -201,4 +256,84 @@ def faces(texts, flat, S):
                 e.update(face=m[top], fit=None)
                 onebox.resize(e, to, gray)
                 n += 1
+    return n
+
+
+def _ends(e, B, gray, W, H):
+    """줄의 (왼쪽, 오른쪽) 끝이 스캔의 잉크에서 벗어난 폭(글자 크기의 몇 배). 옆 글과 가를 수 없으면 None"""
+    t, s = e["text"], e["size"]
+    w = t.split(" ")
+    a, z = variables.tight(e["face"], w[0]), variables.tight(e["face"], w[-1])
+    if not a or not z:
+        return None
+    xs = edit.char_layout(e)[0]
+    x0, x1 = xs[0][0] + a[0] / 200 * s, xs[len(t) - len(w[-1])][0] + z[2] / 200 * s
+    p0, p1, q0, q1 = max(0, int(x0 - 1.6 * s)), min(W, int(x1 + 1.6 * s) + 1), max(0, int(e["y"] - 0.62 * s)), min(H, int(e["y"] - 0.05 * s))
+    for k, b in B:
+        if k is e or b[1] >= q1 or b[3] <= q0:
+            continue
+        if b[0] < x1 - 0.5 * s and b[2] > x0 + 0.5 * s:
+            if min(b[3], q1) - max(b[1], q0) > 0.25 * (q1 - q0):
+                return None
+        elif b[2] <= x0 + 0.5 * s:
+            p0 = max(p0, int(b[2]) + 1)
+        elif b[0] >= x1 - 0.5 * s:
+            p1 = min(p1, int(b[0]) - 1)
+    g = gray[q0:q1, p0:p1].astype(np.float32)
+    if min(g.shape) < 6 or np.percentile(g, 90) < 190:
+        return None
+    c = np.nonzero((g < (float(np.percentile(g, 92)) + float(np.percentile(g, 3))) / 2).sum(0) >= 2)[0] + p0
+    mid = c[(c > x0) & (c < x1)]
+    if not len(mid):
+        return None
+    l, r = int(mid[0]), int(mid[-1])
+    for v in c[c < l][::-1]:                    # 글자 하나보다 넓게 떨어진 잉크는 남의 것이다
+        if l - v >= 0.6 * s:
+            break
+        l = int(v)
+    for v in c[c > r]:
+        if v - r >= 0.6 * s:
+            break
+        r = int(v)
+    if l <= p0 and p0 or r >= p1 - 1 and p1 < W:       # 잉크가 자른 자리까지 이어져 끝을 모른다
+        return None
+    return (l - x0) / s, (r + 1 - x1) / s
+
+
+def ends(texts, maths, pools, gray, W, H):
+    """스캔보다 눈에 띄게 좁게(또는 밀려) 놓인 제목·줄을 스캔의 두 끝에 맞춘다. 신문 제목 스무 줄이 글자 한 칸씩 좁고 오른쪽으로 밀려 있었다.
+    띄어쓰기를 제 폭으로 두고 크기로 맞추고, 크기가 8% 넘게 달라져야 하면 나머지는 띄어쓰기가 받는다. 고친 수"""
+    B = [(e, edit.bbox(e, W, H)) for e in list(texts) + list(maths)]
+    for e in (e for p in pools for e in p if "table" not in e):
+        b = edit.bbox(e, W, H)
+        if b[2] - b[0] < 0.04 * W or e.get("type") == "image":      # 제목 앞의 색 막대는 옆 요소, 글을 두른 상자는 아니다
+            B.append((e, b))
+    n = 0
+    for e in texts:
+        t = e["text"]
+        if not _flat(e) or _n(e) < 8 or t != t.strip() or "  " in t or not HAN.search(t) or np.max(e["bgr"]) > 190:
+            continue
+        d = _ends(e, B, gray, W, H)
+        # 줄이 스캔보다 넓은 것은 글자를 덜 읽었거나 흐린 끝이다. 좁은 것만 고친다
+        if d is None or max(abs(d[0]), abs(d[1])) < 0.3 or d[1] - d[0] < 0.25 or d[1] - d[0] > 0.12 * _n(e) or d[0] > 0.9:
+            continue
+        s = e["size"]
+        left, right = e["x"] + d[0] * s, edit._right(e) + d[1] * s
+        q = dict(e, wsp=0.0, fit=None)
+        k = (right - left) / max(1.0, edit._right(q) - e["x"])
+        q["size"] = s * min(1.08, max(0.95, k))
+        q["x"] = left
+        sp = t.count(" ")
+        over = right - edit._right(q)
+        if sp:
+            q["wsp"] = min(0.35 * s, max(over / sp, -0.12 * s))
+        elif abs(over) > 0.3 * s:
+            continue
+        old = dict(e)
+        e.update(size=q["size"], x=q["x"], wsp=q["wsp"], fit=None)
+        z = _ends(e, B, gray, W, H)
+        if z is None or max(abs(z[0]), abs(z[1])) > 0.6 * max(abs(d[0]), abs(d[1])):
+            e.update(old)
+            continue
+        n += 1
     return n

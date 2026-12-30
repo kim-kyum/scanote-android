@@ -52,6 +52,33 @@ ok("세로 막대", all("|" in e["text"] and not set("ⅠI/l") & set(e["text"]) 
 E = [T("Ⅰ 물질의 상태", 100, 100), T("1 과학의 역사", 100, 200), T("문제 1 번", 100, 300)]
 ok("막대가 아닌 것", evenly.bars(E, im) == 0)
 
+# 붉은 글이 하나도 안 잡힌 쪽: 스캔에서 색을 찾는다
+got = [dict(e, bgr=np.zeros(3, np.uint8)) for e in red + blk]
+n = evenly.hues(got, im)
+ok("색을 스캔에서 찾기", n == 6 and all(int(e["bgr"][2]) - int(e["bgr"][0]) > 30 for e in got[:6]) and not any(e["bgr"].any() for e in got[6:]))
+blue = np.clip(page(blk).astype(int) + (9, 2, 0), 0, 255).astype(np.uint8)
+ok("푸르게 찍힌 검은 글", evenly.hues([dict(e) for e in blk], blue) == 0)
+
+# 스캔에 없는 동그라미 번호
+E = [T("① 물의 상태가 변한다", 100, 100), T("연구 활동과 진로를 찾는다", 100, 200), T("② 얼음이 녹는다", 100, 300)]
+g = cv2.cvtColor(page(E), cv2.COLOR_BGR2GRAY)
+E[1].update(text="① 연구 활동과 진로를 찾는다", x=100.0, wsp=-4.0)
+ok("없는 번호만 뺌", evenly.circled(E, g) == ["① 연구 활동과 진로를"[:12]] and [e["text"][0] for e in E] == ["①", "연", "②"] and abs(E[1]["x"] - 100) < 4)
+
+# 좁게 놓인 제목의 두 끝
+t = "제7회 전국 청소년 AI 창의 경진대회"
+A, C = T(t, 200, 300, 26, SERIF), T("똑같이 놓인 줄은 그대로 둔다", 200, 500, 26)
+g = cv2.cvtColor(page([A, C]), cv2.COLOR_BGR2GRAY)
+E = [dict(A, x=212.0, size=25.0, wsp=-2.0), dict(C)]
+n = evenly.ends(E, [], [], g, W, H)
+ok("두 끝 맞추기", n == 1 and abs(E[0]["x"] - 200) < 4 and abs(edit._right(E[0]) - edit._right(A)) < 5 and E[1]["x"] == 200)
+g[270:310, 180:192] = 60
+E = [dict(C, y=300.0)]
+g2 = cv2.cvtColor(page([dict(C, y=300.0)]), cv2.COLOR_BGR2GRAY)
+g2[278:306, 184:192] = 60
+bar = dict(type="path", _bb=[184, 278, 192, 306])
+ok("제목 앞의 막대", evenly.ends(E, [], [[bar]], g2, W, H) == 0)
+
 # 글꼴·굵기: 많은 쪽을 따른다
 L = [T(f"가나다 라마바사 아자차 {i % 10}번", 100 + 480 * (i % 3), 100 + 40 * (i // 3)) for i in range(90)]
 L += [T("우수상", 1540, 100 + 40 * i, 22, BOLD) for i in range(16)]
