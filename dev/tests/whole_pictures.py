@@ -48,4 +48,30 @@ fills.ovals(S, [], 1.0)
 check("그린 원", S[0]["rx"] == S[0]["ry"] == S[1]["rx"], [(q["rx"], q["ry"]) for q in S])
 check("그린 타원", (S[2]["rx"], S[2]["ry"]) == (S[3]["rx"], S[3]["ry"]) and S[5]["ry"] == S[2]["rx"] and S[4]["rx"] == 120)
 check("작은 점은 그대로", S[6]["ry"] == 3.8)
+# 학교 상징: 하늘의 새(둥글지만 사진 같지 않다) 하나만 또렷하고, 나머지는 흰 데가 많다. 고른 간격이면 모두 사진이다
+def sign(xs, bird=True):
+    q = np.full((900, W, 3), 255, np.uint8)
+    for n, cx in enumerate(xs):
+        s = q[300:480, cx - 90:cx + 90]
+        m = pictures.oval(180, 180)
+        if n == len(xs) - 1:
+            im = np.clip(np.full((180, 180, 3), (215, 150, 120), np.float32) + rng.normal(0, 2.5, (180, 180, 3)), 0, 255).astype(np.uint8)
+            cv2.ellipse(im, (90, 90), (45, 14), -60, 0, 360, (50, 50, 60), -1, cv2.LINE_AA)
+        elif n:
+            im = photo(180, 180)
+            cv2.ellipse(im, (90, 0), (55, 45), 0, 0, 360, (253, 253, 253), -1)            # 둘레에 걸친 흰 구름
+            cv2.ellipse(im, (90, 90), (89, 89), 0, 0, 360, (190, 170, 150), 2, cv2.LINE_AA)
+        else:                                               # 테두리 없는 돌
+            im = np.full((180, 180, 3), 255, np.uint8)
+            cv2.ellipse(im, (90, 95), (55, 48), 0, 0, 360, (205, 200, 215), -1, cv2.LINE_AA)
+        s[m] = im[m]
+    return q
+
+
+got = pictures.find(sign([300, 620, 940, 1260]), 1.0)
+check("고르게 놓인 상징 넷", len(got) == 4 and sum(p[4] for p in got) == 3, got)
+q = np.full((900, W, 3), 255, np.uint8)
+for cx in (300, 620, 940):                                  # 칠한 동그라미만 셋이면 그림이다
+    cv2.circle(q, (cx, 390), 90, (215, 150, 120), -1, cv2.LINE_AA)
+check("칠한 동그라미는 도형", pictures.find(q, 1.0) == [])
 sys.exit(bad)

@@ -77,8 +77,16 @@ def hues(texts, flat):
             near = [t for t in far if float((t[1:] - zero) @ (m[1:] - zero)) > 0.9 * np.hypot(*(t[1:] - zero)) * np.hypot(*(m[1:] - zero))]
             if len(near) >= max(4, 0.7 * len(far)):
                 near.sort(key=lambda t: -np.hypot(*(t[1:] - zero)))
-                m = np.median(near[: max(4, len(near) // 2)], 0)                        # 또렷하게 찍힌 쪽의 색
-                m = np.array([m[0], *(m[1:] - zero)], np.float32)
+                near = near[: max(4, len(near) // 2)]                                   # 또렷하게 찍힌 쪽의 색
+                m = np.median(near, 0)
+                core = []                                                               # 가는 획은 가장자리가 섞여 옅게 재진다: 밝기는 획 속의 것으로
+                for e in black:
+                    if any(T[id(e)] is t for t in near):
+                        x0, y0, x1, y1 = (int(max(0, q)) for q in edit.bbox(e, W, H))
+                        q = lab[y0:y1, x0:x1, 0]
+                        if q.size:
+                            core.append(float(np.percentile(q, 5)))
+                m = np.array([min(m[0], np.median(core)) if core else m[0], *(m[1:] - zero)], np.float32)
                 rgb = cv2.cvtColor(m.reshape(1, 1, 3), cv2.COLOR_LAB2BGR).ravel()
                 C = [(tuple(int(v) for v in np.clip(rgb * 255, 0, 255)), m[1:])]
     n = 0
@@ -189,6 +197,75 @@ def initials(texts, gray, S):
             if k:
                 e["wsp"] = float(np.clip(float(e.get("wsp") or 0) + (r - edit._right(e)) / k, -0.15 * s, 1.5 * s))
             out.append(t[max(0, m.start() - 4):end + 3])
+    return out
+
+
+def _upright(gray, y, s, a=0.21):
+    """기준선 y를 축으로 a만큼 기운 글을 바로 세운 둘레 그림과 그 첫 줄의 y"""
+    H, W = gray.shape[:2]
+    y0, y1 = max(0, int(y - 1.3 * s)), min(H, int(y + 0.5 * s))
+    return cv2.warpAffine(gray[y0:y1], np.float32([[1, a, -a * (y - y0)], [0, 1, 0]]), (W, y1 - y0), flags=cv2.INTER_LINEAR, borderValue=255), y0
+
+
+def slanted(texts, gray, S):
+    """한글까지 비스듬히 찍힌 줄(신문의 작은 제목)을 기울임으로. 여러 각도로 세워 보아 세로획이 가장 또렷이 모이는 각도를 본다:
+    신문 다섯 장과 프린트의 860줄에서 곧은 줄은 0~0.09, 기운 줄은 모두 0.18이고 또렷함이 2.5배였다. 고친 글"""
+    H, W = gray.shape[:2]
+    A = np.arange(-0.06, 0.34, 0.03)
+    out = []
+    for e in texts:
+        if not _flat(e) or _n(e) < 3 or e["face"].italic or e.get("sk") or not re.search("[가-힣]", e["text"]) or np.max(e["bgr"]) > 190:
+            continue
+        x0, y0, x1, y1 = (int(v) for v in edit.bbox(e, W, H))
+        q = gray[max(0, y0):y1, max(0, x0):x1]
+        if min(q.shape) < 8:
+            continue
+        k = 48 / q.shape[0]
+        q = 255 - cv2.resize(q, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC).astype(np.float32)
+        q = np.clip(q - np.percentile(q, 50), 0, None)
+        v = [float((np.diff(cv2.warpAffine(q, np.float32([[1, a, 0], [0, 1, 0]]), (q.shape[1] + 20, 48)).sum(0)) ** 2).sum()) for a in A]
+        i = int(np.argmax(v))
+        if not 0.13 < A[i] < 0.27 or v[i] < 1.7 * v[2]:
+            continue
+        e["sk"] = True
+        s = e["size"]
+        g, top = _upright(gray, e["y"], s)
+        near = _ends(dict(e, y=e["y"] - top), [], g, W, g.shape[0])
+        if near and max(map(abs, near)) < 1.2:              # 세워 놓고 두 끝을 맞춘다
+            n = e["text"].count(" ")
+            e["x"] += near[0] * s
+            d = (near[1] - near[0]) * s
+            if n and abs(d) < 0.3 * s * n:
+                e["wsp"] = float(e.get("wsp") or 0) + d / n
+        out.append(e["text"])
+        for q in texts:                                     # 같은 줄에 떨어져 잡힌 앞뒤 낱말('외부')
+            if q is not e and _flat(q) and not q.get("sk") and abs(q["y"] - e["y"]) < 0.2 * s and abs(q["size"] / s - 1) < 0.2 and re.search("[가-힣]", q["text"]):
+                if -0.3 * s < e["x"] - edit._right(q) < 0.8 * s or -0.3 * s < q["x"] - edit._right(e) < 0.8 * s:
+                    q["sk"] = True
+    return out
+
+
+def ands(texts, gray, S):
+    """한글 낱말 사이의 S·8은 '&'일 때가 많다('학생자치회장S학년회장'): 둘 다 그려 스캔과 더 닮은 쪽으로. 고친 글"""
+    H, W = gray.shape[:2]
+    out = []
+    for e in texts:
+        for m in list(re.finditer(r"(?<=[가-힣])(?:[Ss]|(?<!제)8)(?=[가-힣])", e["text"])) if _flat(e) else []:
+            t, s, i = e["text"], e["size"], m.start()
+            x = edit.char_layout(e)[0][i][0]
+            g, top = _upright(gray, e["y"], s) if e.get("sk") else (gray, 0)
+            f = dict(e, y=e["y"] - top, sk=False)
+            span = max(edit._right(dict(f, text=k, x=0.0, wsp=0.0, fit=None)) for k in (t[i], "&"))
+            a, b = (max(_like(f, k, x + d * s, s, g, S, W, g.shape[0], span) for d in (-0.2, 0.0, 0.2)) for k in (t[i], "&"))
+            if DBG is not None:
+                DBG.append((t, round(a, 2), round(b, 2)))
+            if b > a + (0.12 if t[i] == "8" else 0.05) and b > 0.5 and e["face"].supports("&"):
+                r = edit._right(e)
+                e.update(text=t[:i] + "&" + t[i + 1:], fit=None)
+                k = e["text"].count(" ")
+                if k:
+                    e["wsp"] = float(np.clip(float(e.get("wsp") or 0) + (r - edit._right(e)) / k, -0.15 * s, 1.5 * s))
+                out.append(e["text"][max(0, i - 4):i + 5])
     return out
 
 

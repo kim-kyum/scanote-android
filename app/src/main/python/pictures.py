@@ -66,6 +66,13 @@ def oval(w, h):
     return ((x + 0.5 - w / 2) / (w / 2)) ** 2 + ((y + 0.5 - h / 2) / (h / 2)) ** 2 <= 1
 
 
+def _inner(shape):
+    """꽉 찬 타원보다 6% 안쪽"""
+    h, w = shape
+    y, x = np.ogrid[:h, :w]
+    return ((x + 0.5 - w / 2) / (0.47 * w)) ** 2 + ((y + 0.5 - h / 2) / (0.47 * h)) ** 2 <= 1
+
+
 def _photo(lab, g, at=None):
     """칠한 상자·표·선 그림이 아니라 사진인가 → (판정, 잰 값들). lab: 자리의 그림(L 0..100), g: 밝기"""
     if at is None:
@@ -145,6 +152,8 @@ def find(flat, u, why=None):
     for q in maybe:                                            # 같은 줄에 같은 크기의 둥근 사진이 둘 넘으면 하늘뿐인 것도 그 형제다
         if sum(p[4] and abs(p[1] - q[1]) < 0.12 * q[3] and abs(p[2] - q[2]) < 0.15 * q[2] for p in out) >= 2:
             out.append(q)
+    if not any(p[4] for p in out):
+        out += _line(lab, maybe, k, W, H)
     out += _pair(lab, on, [p for p in out if not p[4]], k, v, W, H, why)
     return out + _row(lab, [p for p in out if p[4]], k, W, H)
 
@@ -187,6 +196,63 @@ def _pair(lab, on, rects, k, v, W, H, why=None):
                 if not any(min(X1, r[0] + r[2]) - max(X0, r[0]) > 0 and min(y + h, r[1] + r[3]) - max(y, r[1]) > 0 for r in rects + out):
                     out.append((X0, y, X1 - X0, h, False))
     return out
+
+
+def _line(lab, maybe, k, W, H):
+    """둥근 것 하나와 같은 크기의 둥근 테두리가 고른 간격으로 셋 넘게 늘어섰고 그 가운데 사진이 있으면 모두 사진이다(학교 상징: 푸른 하늘의 새만
+    원으로 잡혀 파란 동그라미에 검은 새로 따라 그렸다). 테두리가 흰 바탕에 묻힌 것(돌)도 그 간격의 자리에 있으면 네모로 남긴다"""
+    g = cv2.GaussianBlur(lab, (0, 0), 0.8)
+    t = np.linspace(0, 2 * np.pi, 180, endpoint=False)
+    white = np.float32([100, 0, 0])
+
+    def ring(x, y, q):
+        s = lambda e: cv2.remap(g, np.float32((x + (q + e) * np.cos(t)) * k)[None], np.float32((y + (q + e) * np.sin(t)) * k)[None], cv2.INTER_LINEAR)[0]
+        i, m, o = s(-0.05 * q), s(0), s(0.05 * q)
+        d = np.maximum(np.linalg.norm(i - o, axis=1), np.linalg.norm(m - (i + o) / 2, axis=1))
+        return float((d > 2.5).mean()) * (float((np.linalg.norm(o - white, axis=1) < 7).mean()) >= 0.6)
+    for a in maybe:
+        r, cy = (a[2] + a[3]) / 4, a[1] + a[3] / 2
+        if r < 0.03 * W:
+            continue
+        X = np.arange(r, W - r, 0.04 * r)
+        q = np.array([max(ring(x, cy + j * 0.06 * r, r) for j in (-1, 0, 1)) for x in X[::2]])
+        near = np.repeat(np.maximum(q, np.maximum(np.r_[q[1:], 0], np.r_[0, q[:-1]])) > 0.45, 2)[:len(X)]      # 가망 있는 자리만 자세히
+        S = [max((ring(x, cy + j * 0.04 * r, r * z), j, z) for j in (-2, -1, 0, 1, 2) for z in (0.97, 1.0, 1.03)) if ok else (0.0, 0, 1.0) for x, ok in zip(X, near)]
+        v, C = np.array([q[0] for q in S]), []
+        while v.max() > 0.65:
+            i = int(v.argmax())
+            C.append((float(X[i]), cy + S[i][1] * 0.04 * r, r * S[i][2]))
+            v[np.abs(X - X[i]) < 1.2 * r] = 0
+        C.sort()
+        if len(C) < 3:
+            continue
+        gap = np.diff([c[0] for c in C])
+        d = float(np.median(gap))
+        if d < 2.2 * r or np.abs(gap / d - np.round(gap / d)).max() > 0.08:
+            continue
+
+        def cell(x, y, q):
+            return lab[max(0, int((y - q) * k)):int((y + q) * k), max(0, int((x - q) * k)):int((x + q) * k)]
+        if not any(_photo(p, p[..., 0] * 2.55, oval(p.shape[1], p.shape[0]))[0] for p in (cell(*c) for c in C)):
+            continue
+        out = [(int(round(x - q)), int(round(y - q)), int(round(2 * q)), int(round(2 * q)), True) for x, y, q in C]
+        at = [c[0] for c in C]
+        for x in [at[0] + n * d for n in range(-6, 12)]:
+            if x - r < 0 or x + r > W or min(abs(x - c) for c in at) < 0.5 * d:
+                continue
+            q = (np.linalg.norm(cell(x, cy, r) - white, axis=2) > 4).astype(np.uint8)
+            q[~oval(q.shape[1], q.shape[0])] = 0            # 네모 구석의 이름표는 빼고
+            n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(q, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)), connectivity=8)
+            for i in range(1, n):                           # 테두리에 걸린 이름표 조각도
+                if st[i, 4] < 0.08 * q.size and (cc == i)[~_inner(q.shape)].any():
+                    q[cc == i] = 0
+            ys, xs = np.nonzero(q)
+            if q.mean() < 0.1 or np.ptp(ys) < 0.45 * q.shape[0] or np.ptp(xs) < 0.3 * q.shape[1]:      # 글 한 줄은 아니다
+                continue
+            x0, y0 = max(0, int((x - r) * k)), max(0, int((cy - r) * k))
+            out.append((int((x0 + xs.min()) / k), int((y0 + ys.min()) / k), int((np.ptp(xs) + 1) / k), int((np.ptp(ys) + 1) / k), False))
+        return out
+    return []
 
 
 def _row(lab, rounds, k, W, H):

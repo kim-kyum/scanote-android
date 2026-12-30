@@ -8586,8 +8586,16 @@ def render(elements, W, H):
         im = Image.fromarray(out[:, :, ::-1].copy())
         d = ImageDraw.Draw(im)
         for el in texts:
-            draw_text(d, el, fill=(int(el["bgr"][2]), int(el["bgr"][1]), int(el["bgr"][0])))
+            if not el.get("sk"):
+                draw_text(d, el, fill=(int(el["bgr"][2]), int(el["bgr"][1]), int(el["bgr"][0])))
         out = np.array(im)[:, :, ::-1].copy()
+        for el in texts:
+            if el.get("sk"):                               # 비스듬히: 줄 둘레만 따로 그려 기준선을 축으로 민다
+                y0, y1 = max(0, int(el["y"] - 1.2 * el["size"])), min(H, int(el["y"] + 0.5 * el["size"]))
+                if y1 - y0 > 2:
+                    a = text_alpha(el, 0, y0, W, y1)
+                    a = cv2.warpAffine(a, np.float32([[1, -0.21, 0.21 * (el["y"] - y0)], [0, 1, 0]]), (W, y1 - y0), flags=cv2.INTER_LINEAR)[..., None]
+                    out[y0:y1] = np.clip(out[y0:y1] * (1 - a) + np.asarray(el["bgr"], np.float32) * a, 0, 255).astype(np.uint8)
     return out
 
 
@@ -12138,6 +12146,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    AI로 바로잡음: {', '.join(n_)[:160]}")
         n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_), \
             evenly.ends(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
+        k_ = evenly.slanted(texts, gray_late, S_)
+        if k_:
+            log(f"    기울임꼴로 찍힌 줄: {', '.join(k_)[:160]}")
+        k_ = evenly.ands(texts, gray_late, S_)
+        if k_:
+            log(f"    &로 바로잡음: {', '.join(k_)[:160]}")
         if any(n_):
             log(f"    쪽 전체를 고르게: 글자색 {n_[0]}줄, 세로 막대 {n_[1]}줄, 글자의 획을 줄로 본 것 {n_[2]}개, 글꼴·굵기 {n_[3]}줄, 두 끝 {n_[4]}줄")
     except Exception as e:

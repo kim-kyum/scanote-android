@@ -227,5 +227,17 @@ for i in (91, 95, 98, 99, 104):
     G[i]["face"] = SANS
 evenly.faces(G, im9, S)
 ok("이름표 굵기", all(e["face"] is BOLD for e in G[90:106]) and all(e["face"] is SERIF for e in G[106:]) and all(e["face"] is SANS for e in G[:90]))
+# 기울임: 비스듬히 찍힌 작은 제목만. &를 S로 읽은 것도 세워서 견준다
+L = [T("학생회장&학년회장 인터뷰", 100, 200, 30), T("다른 그림 찾기", 100, 300, 30), T("곧게 찍힌 작은 제목", 100, 400, 30), T("제8회 과학 탐구 대회", 100, 500, 26)]
+L[0]["sk"] = L[1]["sk"] = True
+im10 = cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY)
+G = [dict(e) for e in L]
+for e in G:
+    e.pop("sk", None)
+G[0]["text"] = "학생회장S학년회장 인터뷰"
+evenly.slanted(G, im10, S)
+evenly.ands(G, im10, S)
+ok("기울임꼴", [bool(e.get("sk")) for e in G] == [True, True, False, False] and abs(G[1]["x"] - 100) < 4)
+ok("&", [e["text"] for e in G] == [e["text"] for e in L])
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))
