@@ -318,8 +318,10 @@ gothic, myeong = SANS, F[("Noto Serif KR", 400)]
 for real, name in ((gothic, "고딕을 명조로 잡은 단"), (myeong, "정말 명조인 단")):
     L = [T(words[i % 4], 100 + 760 * (i // 24), 300 + 44 * (i % 24), 26, gothic if i >= 14 else real) for i in range(48)]
     G = [dict(e, face=myeong if i < 14 else gothic) for i, e in enumerate(L)]
+    for a, b in zip(G, L):                                 # 변환 중에는 줄의 너비가 스캔에 맞춰져 있다
+        a["wsp"] = (edit._right(b) - edit._right(a)) / a["text"].count(" ")
     n = evenly.serifs(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY), S, FS)
-    ok(name, n == (14 if real is gothic else 0))
+    ok(name, n == (14 if real is gothic else 0) and all(a["text"] == b["text"] and abs(edit._right(a) - edit._right(b)) < 8 for a, b in zip(G, L)))
 L = [T(words[i % 4], 100, 300 + 44 * i, 26, gothic) for i in range(14)]
 G = [dict(e) for e in L]
 for e in (G[3], G[7]):

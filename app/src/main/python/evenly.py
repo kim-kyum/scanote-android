@@ -524,6 +524,18 @@ def _worn(e, face):
     return q
 
 
+def _put(e, face, size):
+    """글꼴·크기를 바꾸되 양 끝과 띄어쓰기는 그대로. (onebox.resize는 스캔의 빈틈과 안 맞는 띄어쓰기를 지우는데, 글꼴을 막 바꾼 글은
+    낱말의 자리가 어긋나 있어 맞는 띄어쓰기까지 지웠다: '중인한국인유학생들의안내를')"""
+    x, right, k = e["x"], edit._right(e), e["text"].strip().count(" ")
+    e.update(face=face, size=float(size), wsp=0.0, fit=None)
+    over = right - edit._right(e)
+    if k:
+        e["wsp"] = max(over / k, (0.16 - face.adv(" ")) * size)
+    over = right - edit._right(e)
+    e["x"] = x + (over / 2 if not k or over < 0 else 0.0)
+
+
 def sizes(texts, gray):
     """한 단의 본문에서 몇 줄만 글자가 큰 것('강의동 등 다양한 건물을 둘러보며예일대학교의'): 띄어쓰기를 빠뜨려 글자로 너비를 채운 줄이다.
     같은 자리에서 시작하고 글꼴이 같은 줄이 여덟 넘게 있고 열에 여섯이 한 크기면 나머지도 그 크기로. 남는 폭은 띄어쓰기가 받는다. 고친 수"""
@@ -544,7 +556,7 @@ def sizes(texts, gray):
                 continue
         for e in z:
             if 0.04 < e["size"] / m - 1 < 0.17:
-                onebox.resize(e, m, gray)
+                _put(e, e["face"], m)
                 n += 1
     return n
 
@@ -589,8 +601,7 @@ def serifs(texts, gray, S, all_=()):
             if not all(to.supports(k) for k in q["text"] if not k.isspace()):
                 continue
             w = _worn(q, to)
-            q.update(face=to, fit=None)
-            onebox.resize(q, size if abs(w["size"] / size - 1) < 0.1 else w["size"], gray)
+            _put(q, to, size if abs(w["size"] / size - 1) < 0.17 else w["size"])
             n += 1
     return n
 
@@ -653,8 +664,7 @@ def faces(texts, flat, S):
                     size = float(np.median([q["size"] for q in z if q["face"].label == top]))
                     for q in [e] if e["face"].weight < 600 and ink[id(e)] > 1.43 and hv[top] >= 0.6 * sum(hv.values()) else []:
                         w = _worn(q, m[top])
-                        q.update(face=m[top], fit=None)
-                        onebox.resize(q, size if abs(w["size"] / size - 1) < 0.07 else w["size"], gray)
+                        _put(q, m[top], size if abs(w["size"] / size - 1) < 0.07 else w["size"])
                         n += 1
                         done.add(id(q))
                     if e["face"].weight < 600 or id(e) in done:
@@ -667,8 +677,7 @@ def faces(texts, flat, S):
             if e["face"].label != top:
                 q = _worn(e, m[top])
                 to = size if abs(q["size"] / size - 1) < 0.07 else q["size"]
-                e.update(face=m[top], fit=None)
-                onebox.resize(e, to, gray)
+                _put(e, m[top], to)
                 n += 1
     # 같은 이름표('우수상'·'동상')나 한 세로줄에 선 짧은 이름표는 굵기가 같다
     tag = [e for e, _ in X if _n(e) <= 5 and id(e) in ink]
@@ -686,8 +695,7 @@ def faces(texts, flat, S):
             top = max(c.values(), key=len)
             w = _worn(e, top[0]["face"])
             size = float(np.median([q["size"] for q in top]))
-            e.update(face=top[0]["face"], fit=None)
-            onebox.resize(e, size if abs(w["size"] / size - 1) < 0.07 else w["size"], gray)
+            _put(e, top[0]["face"], size if abs(w["size"] / size - 1) < 0.07 else w["size"])
             was[id(e)] = True
             n += 1
     # 쪽 곳곳에 흩어진 같은 꼴의 소제목('첫째 날'…'여섯째 날'): 다 함께 잉크가 많고 둘 넘게 굵으면 모두 굵다
@@ -696,12 +704,16 @@ def faces(texts, flat, S):
         row.setdefault((e["text"].strip()[-2:], round(np.log(e["size"]) / 0.15)), []).append(e)
     for z in row.values():
         up = [e for e in z if e["face"].weight >= 600]
-        if len(z) < 4 or not 2 <= len(up) < len(z) or np.median([ink[id(e)] for e in z]) < 1.33:
+        if len(z) < 4 or len(up) < 2 or np.median([ink[id(e)] for e in z]) < 1.33:
             continue
+        c = {}
+        for e in up:
+            c.setdefault(e["face"].label, []).append(e)
+        lead = max(c.values(), key=len)[0]["face"]            # 굵은 것들끼리도 한 글꼴로('첫째 날'만 명조였다)
         for e in z:
-            if e["face"].weight < 600 and ink[id(e)] > 1.1:
+            if e["face"].label != lead.label and (e["face"].weight >= 600 or ink[id(e)] > 1.1):
                 r, k = edit._right(e), e["text"].count(" ")
-                e.update(face=up[0]["face"], fit=None, wsp=0.0)
+                e.update(face=lead, fit=None, wsp=0.0)
                 e["x"] += (r - edit._right(e)) / 2                # 가운데에 놓인 소제목은 가운데 그대로
                 n += 1
     return n
