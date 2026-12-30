@@ -220,31 +220,65 @@ def regain(b, texts, gray, soft, s, W, H, read):
     return left if got else [b], got
 
 
+def _odd(w, L):
+    """사전에 없는 말이거나 한글에 엉뚱한 글자가 섞인 말('θ하차는', 'A근')인가"""
+    c = w.strip(" ,.?!'\"‘’“”()[]·:;")
+    if not c or not re.search("[가-힣]", c):
+        return bool(re.fullmatch("[θφΦσλ※←→↑↓◎◇◆]+", c))
+    if re.fullmatch("[가-힣]+", c):
+        return len(c) > 1 and not (L.known(c) or L.backed(c))
+    if re.search("[θφΦσλ←→↑↓]", c):
+        return True
+    k = "".join(re.findall("[가-힣]", c))
+    return bool(re.fullmatch("[A-Za-z][가-힣]", c)) or len(k) > 1 and not re.search(r"[\d()·/~-]", c) and not (L.known(k) or L.backed(k))
+
+
 def unsure(texts, gray, W, H):
-    """줄 속의 흐린 낱말이 사전에 없는 말로 읽혔으면('길은'이 '결온') 그 낱말만 줄에서 빼어 스캔으로 남긴다. 뺀 자리들"""
+    """줄 속의 흐린 낱말이 사전에 없는 말로 읽혔으면('길은'이 '결온') 그 낱말만 줄에서 빼어 스캔으로 남긴다. 뺀 자리들.
+    한 줄에 여럿이면 모두, 그 사이에 낀 짧은 말('9리')도 함께 뺀다(신문의 흐린 단에서 '파크게 θ하차는 시대에 9리 아가'가 남았다)"""
     L, out = korean_lm.lexicon(), []
     for e in list(texts):
         t = e["text"]
-        if e.get("rot") or len(t) < 10:
+        if e.get("rot") or len(t) < 8 or not re.search("[가-힣]", t):
             continue
-        for m in re.finditer(r"(?<= )[가-힣]{2,7}(?= |$)", t):
-            if L.known(m[0]) or L.backed(m[0]):
-                continue
-            b = edit.bbox(e, W, H)
-            end = edit._right(e)
-            wide = lambda s_: edit._right(dict(e, text=s_, fit=None)) - e["x"]
-            x0, x1 = e["x"] + wide(t[:m.start()].rstrip()) + 0.12 * e["size"], e["x"] + wide(t[:m.end()]) + 0.08 * e["size"]
-            q = (int(x0), int(b[1]), int(x1) + 1, int(b[3]) + 1)
-            if q[0] < 4 or q[2] > W - 4 or ppocr.sharpness(_soft(gray, q)) >= 0.33:
-                continue
-            rest = t[m.end():].strip()
-            e.update(text=t[:m.start()].rstrip(), fit=None)
-            if rest:
-                k = {a: v for a, v in e.items() if a not in ("id", "ul", "st", "hl", "alts", "ctx")}
-                k.update(text=rest, x=end - (edit._right(dict(e, text=rest, fit=None)) - e["x"]), fit=None)
-                texts.insert(next(i for i, z in enumerate(texts) if z is e) + 1, k)
-            out.append(list(q))
-            break
+        T = [[m.start(), m.end(), False] for m in re.finditer(r"\S+", t)]
+        odd = [_odd(t[a:b], L) for a, b, _ in T]
+        if not any(odd):
+            continue
+        b = edit.bbox(e, W, H)
+        wide = lambda s_: edit._right(dict(e, text=s_, fit=None)) - e["x"]
+        box = lambda a, c: (int(e["x"] + (wide(t[:a].rstrip()) + 0.12 * e["size"] if a else 0)), int(b[1]), int(e["x"] + wide(t[:c]) + 0.08 * e["size"]) + 1, int(b[3]) + 1)
+
+        def soft_(q, any_=False):
+            """초점이 나갔나: 획이 퍼져 가장 진한 곳도 옅다. 글자가 작은 신문은 또렷해도 선명도 값이 낮아(사람 이름이 다 빠졌다) 진하기까지 본다"""
+            if q[0] < 4 or q[2] > W - 4 or q[2] - q[0] <= 6 or ppocr.sharpness(_soft(gray, q)) >= 0.33:
+                return False
+            return any_ or float(np.percentile(gray[max(0, q[1]):q[3], q[0]:q[2]], 3)) >= 125
+        for k, w in enumerate(T):
+            w[2] = odd[k] and soft_(box(w[0], w[1]), bool(re.search("[θφΦσλ←→↑↓]", t[w[0]:w[1]])))
+        bad = [w[2] for w in T]
+        if not any(bad):
+            continue
+        for k, w in enumerate(T):                      # 못 믿을 말 사이에 끼거나 그 뒤에 홀로 남은 짧은 흐린 말
+            if not bad[k] and w[1] - w[0] <= 3 and k and bad[k - 1] and (k == len(T) - 1 or bad[k + 1] or sum(bad) >= 2) and soft_(box(w[0], w[1])):
+                w[2] = True
+        runs = []
+        for w in T:
+            if runs and runs[-1][2] == w[2]:
+                runs[-1][1] = w[1]
+            else:
+                runs.append(list(w))
+        keep = []
+        for a, c, off in runs:
+            if off:
+                out.append(list(box(a, c)))
+            else:
+                k = {q: v for q, v in e.items() if q not in ("id", "ul", "st", "hl", "alts", "ctx")} if keep else e
+                keep.append((k, t[a:c], e["x"] + (wide(t[:c]) - edit._right(dict(e, text=t[a:c], fit=None)) + e["x"] if a else 0)))
+        i = next(i for i, z in enumerate(texts) if z is e)
+        texts[i:i + 1] = [k for k, _, _ in keep]
+        for k, s_, x in keep:
+            k.update(text=s_, x=x, fit=None)
     return out
 
 

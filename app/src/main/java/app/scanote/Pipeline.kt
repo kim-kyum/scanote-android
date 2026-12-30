@@ -271,8 +271,9 @@ object Engine {
     fun progress(docId: String, pageId: String): Pair<Float, String>? = synchronized(progressMap) { progressMap["$docId/$pageId"] }
 
     // ── 멈추기(1057): 한 쪽이 멈춰도 뒤의 쪽이 막히지 않게 한다
-    private const val QUIET_MS = 4 * 60_000L     // 이만큼 아무 소식이 없거나
-    private const val TOTAL_MS = 12 * 60_000L    // 이만큼 걸리면 그 쪽은 그만두고 다음 쪽으로
+    private val SLOW = if (android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) 4 else 1   // 에뮬레이터는 폰보다 열 배쯤 느리다
+    private val QUIET_MS = SLOW * 4 * 60_000L     // 이만큼 아무 소식이 없거나
+    private val TOTAL_MS = SLOW * 12 * 60_000L    // 이만큼 걸리면 그 쪽은 그만두고 다음 쪽으로
     private val stopped = java.util.concurrent.ConcurrentHashMap<String, String>()   // 멈춘 쪽 → 보여 줄 말
     @Volatile private var runKey: String? = null
     @Volatile private var runStart = 0L

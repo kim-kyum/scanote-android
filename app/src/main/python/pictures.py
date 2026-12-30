@@ -268,7 +268,7 @@ def flat(src, q, u, to=None):
         if im.shape[:2] != (th, tw):
             im = cv2.resize(im, (tw, th), interpolation=cv2.INTER_CUBIC)
         return min(max(0, to[0]), W - tw), min(max(0, to[1]), H - th), im.copy()
-    if rd:
+    if rd or max(w, h) < 40 * u:                                # 작은 표시는 변을 따라 펼 것도 없다
         return put(src[y:y + h, x:x + w])
     m = 4                                                       # 둘레를 조금만 넓게(옆에 붙은 사진이 들지 않게)
     x0, y0, x1, y1 = max(0, x - m), max(0, y - m), min(W, x + w + m), min(H, y + h + m)
@@ -295,3 +295,38 @@ def flat(src, q, u, to=None):
         my = (1 - t) * at(E[0], mx) + t * at(E[1], mx)
         mx = (1 - s) * at(E[2], my) + s * at(E[3], my)
     return put(cv2.remap(part, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE))
+
+
+def marks(flat, u):
+    """글 앞에 붙는 작은 네모 표시(신문 인터뷰의 'Q'·'A')들 [(x, y, w, h, False)]. 글로 읽으면 '①'·'Ⅱ'·'φ'가 되고 줄 전체를 밀어 놓았다(1061).
+    한 색으로 칠한 네모 속에 밝은 글자가 있고, 같은 크기가 셋 이상 되풀이되며 왼쪽 끝이 맞는 것만"""
+    H, W = flat.shape[:2]
+    z = flat.astype(np.int16)
+    ink = (z.min(2) < 222).astype(np.uint8)
+    k = max(5, int(round(6 * u))) | 1
+    m = cv2.morphologyEx(cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)), cv2.MORPH_OPEN, np.ones((k + 2, k + 2), np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(m, connectivity=4)
+    sure, maybe = [], []
+    for x, y, w, h, a in st[1:n]:
+        if not (11 * u <= w <= 32 * u and 11 * u <= h <= 32 * u and 0.8 <= w / h <= 1.25 and a > 0.82 * w * h):
+            continue
+        q, t = ink[y:y + h, x:x + w], max(2, int(round(0.14 * h)))
+        sides = [q[1:t + 1, 2:-2], q[-t - 1:-1, 2:-2], q[2:-2, 1:t + 1], q[2:-2, -t - 1:-1]]
+        e = np.zeros((h, w), bool)
+        e[1:t + 1, 1:-1] = e[-t - 1:-1, 1:-1] = e[1:-1, 1:t + 1] = e[1:-1, -t - 1:-1] = True
+        p = z[y:y + h, x:x + w]
+        c = np.median(p[e], 0)
+        flatness, gap = np.abs(p[e] - c).max(1).mean(), np.percentile(p[t:-t, t:-t].min(2), 95) - c.min()
+        core = min(s.mean() for s in sides)
+        if core < 0.45 or flatness > 70 or gap < 12 or q[1:-1, 1:-1].mean() < 0.78:      # 글자는 획 사이가 비어 있다
+            continue
+        s_ = int(round(0.24 * h))
+        if (p[s_:-s_, s_:-s_].min(2) > c.min() + 0.5 * gap).mean() > 0.8 or min(w, h) < 14.8 * u:      # 'ㅁ'·빈 네모 칸은 속이 통째로 비었다
+            continue
+        g = (int(x), int(y), int(w), int(h), c)
+        (sure if core >= 0.8 and flatness <= 32 and gap >= 28 else maybe).append(g)
+    like = lambda a, b: abs(a[2] / b[2] - 1) < 0.17 and abs(a[3] / b[3] - 1) < 0.17
+    kin = [g for g in sure if sum(like(g, b) for b in sure) >= 3 and any(b is not g and abs(b[0] - g[0]) < 5 * u for b in sure)]
+    # 흐려서 덜 또렷한 것은 확실한 것들과 크기·색이 같고, 왼쪽 끝이 다른 표시와 맞을 때만(흐린 글자 뭉치가 섞이지 않게)
+    more = [g for g in sure + maybe if not any(g is q for q in kin) and any(like(g, b) and np.abs(g[4] - b[4]).max() < 40 for b in kin)]
+    return [g[:4] + (False,) for g in kin + [g for g in more if any(b is not g and abs(b[0] - g[0]) < 5 * u for b in kin + more)]]

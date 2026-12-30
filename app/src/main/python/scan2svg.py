@@ -89,7 +89,12 @@ LOG_SINK = None     # 진행 메시지를 받을 함수(문자열 하나). 없�
 CACHE_DIR = None    # 글꼴 색인 캐시를 둘 폴더. 없으면 ~/.cache/scan2svg
 FONT_NET = None     # 글꼴 고르기 모델(fontnet.FontNet). 없으면 글꼴을 하나씩 그려 견준다
 LINE_READER = None  # 둘째 읽기(ppocr.LineReader): read(줄 잉크 0..1) -> dict(words, conf, chars, probs). 없으면 첫 읽기만 쓴다
-SECOND_BUDGET = 10.0  # 둘째 읽기에 쓸 최대 시간(초)
+SECOND_BUDGET = 10.0  # 둘째 읽기에 쓸 최대 시간(초). 60줄까지의 값이고, 줄이 많으면 budget()이 늘린다
+
+
+def budget(sec, n):
+    """줄이 많은 쪽(신문은 250줄)은 시간도 그만큼 준다: 10초로는 신문의 줄 절반이 둘째 읽기를 받지 못했다(1061). 네 배까지"""
+    return sec * min(4.0, max(1.0, n / 60))
 OCR_BACKEND = None  # OCR 엔진. 없으면 Tesseract(pytesseract)를 쓴다.
 #   OCR_BACKEND(회색조 uint8 그림, 한_줄인가, lang) -> (단어들, 글자들)
 #     단어들: [dict(text, x, y, w, h, conf)]  conf는 0~100
@@ -3433,6 +3438,7 @@ class LineFit:
 
     def coarse(self, face, small=True):
         """1차 비교(한 글꼴당 한두 번만 그려 본다). 저해상도 비교는 글자도 작게(REF_S) 그려서 쓴다."""
+        beat()
         unit = REF_S if small else REF
         r = self.ref(face, unit, cuts=False)
         if not r:
@@ -5310,7 +5316,7 @@ def second_read(fits, stats, pre=None):
     doc = [fc for fc, _ in sorted(use.items(), key=lambda kv: -kv[1])[:4]]
     n = n_fix = 0
     for f in todo:
-        if time.time() - t0 > SECOND_BUDGET:
+        if time.time() - t0 > budget(SECOND_BUDGET, len(todo)):
             stats["second_cut"] = True
             break
         try:
@@ -10307,6 +10313,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     try:
         import pictures
         pics = pictures.find(flat, u)
+        marks_ = [q_ for q_ in pictures.marks(flat, u) if not any(p_[0] - 2 <= q_[0] and p_[1] - 2 <= q_[1] and q_[0] + q_[2] <= p_[0] + p_[2] + 2 and q_[1] + q_[3] <= p_[1] + p_[3] + 2 for p_ in pics)]
+        if marks_:
+            log(f"    글 앞의 작은 네모 표시 {len(marks_)}개를 그림으로 떼어 둠")
+            pics = pics + marks_
         if pics:
             pic_at = pictures.mask(flat.shape, pics, int(math.ceil(3 * u)))
             flat = flat.copy()
@@ -10705,9 +10715,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             order_ = sorted(range(len(pre)), key=lambda i: -(pre[i]["box"][2] - pre[i]["box"][0]))
             hs_ = sorted(p_["box"][3] - p_["box"][1] for p_, ws in zip(pre, words) if ws)
             for i in order_:
+                beat()
                 p_, ws = pre[i], words[i]
                 h_, w_ = p_["box"][3] - p_["box"][1], p_["box"][2] - p_["box"][0]
-                if time.time() - t1 > SECOND_BUDGET or h_ < 9 or w_ < 8 or not ws and (len(p_["ids"]) < 2 or hs_ and h_ > (6 if len(p_["ids"]) <= 40 else 2.5) * hs_[len(hs_) // 2]):
+                if time.time() - t1 > budget(SECOND_BUDGET, len(pre)) or h_ < 9 or w_ < 8 or not ws and (len(p_["ids"]) < 2 or hs_ and h_ > (6 if len(p_["ids"]) <= 40 else 2.5) * hs_[len(hs_) // 2]):
                     continue
                 g_, X0 = ranked.gray_line(gray_full, p_["box"]) if p_["bg"] == 0 else ranked.shaded_line(gray_full, p_["box"])
                 v = LINE_READER.read(p_["ocr_img"] if g_ is None else g_)
@@ -12107,6 +12118,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    막대 위의 값 {n_}개를 옆 막대의 값과 같은 모양으로")
     except Exception as e:
         log(f"    ! 막대 값 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import evenly
+        S_ = sys.modules[__name__]
+        n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_)
+        if any(n_):
+            log(f"    쪽 전체를 고르게: 글자색 {n_[0]}줄, 세로 막대 {n_[1]}줄, 글자의 획을 줄로 본 것 {n_[2]}개, 글꼴·굵기 {n_[3]}줄")
+    except Exception as e:
+        log(f"    ! 쪽 전체 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
     for m_ in maths:                                       # 식에 넣은 큰 중괄호가 선·그림으로도 남은 것
         b_ = m_.pop("_brace", None)
         if b_:

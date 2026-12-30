@@ -1,0 +1,105 @@
+"""쪽 전체를 고르게(evenly)·작은 네모 표시(pictures.marks)·흐린 말 되돌리기(1061 신문). 모두 직접 그린 가짜 쪽으로 본다"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "app", "src", "main", "python"))
+import cv2
+import numpy as np
+
+import edit
+import evenly
+import korean_lm
+import pictures
+import scan2svg as S
+import sweep
+
+FD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "app", "src", "main", "assets", "fonts")
+F = {(f.family, f.weight): f for f in S.load_fonts([FD])}
+SANS, BOLD, SERIF = F[("Noto Sans KR", 400)], F[("Noto Sans KR", 700)], F[("MaruBuri", 700)]
+W, H, bad = 1700, 2400, 0
+RED = np.array([59, 56, 110], np.uint8)
+
+
+def ok(name, v):
+    global bad
+    bad += not v
+    print("통과" if v else "실패", name)
+
+
+def T(t, x, y, z=22.0, f=SANS, c=(0, 0, 0)):
+    return dict(type="text", text=t, x=float(x), y=float(y), size=float(z), face=f, bgr=np.array(c, np.uint8), wsp=0.0)
+
+
+def page(L):
+    return cv2.GaussianBlur(S.render([dict(e) for e in L], W, H)[..., :3], (0, 0), 0.9)
+
+
+# 색: 붉은 제목 하나가 검정으로 잡혔다
+red = [T(f"제{i}회 전국 과학 대회", 100, 100 + 40 * i, 22, SERIF, RED) for i in range(1, 7)]
+blk = [T(f"장려상 홍길동 지도교사 {i}번", 700, 100 + 40 * i) for i in range(1, 9)]
+im = page(red + blk)
+got = [dict(e) for e in red + blk]
+got[2]["bgr"] = np.zeros(3, np.uint8)
+got[9]["bgr"] = RED.copy()
+ok("글자색 다시 재기", evenly.hues(got, im) == 2 and got[2]["bgr"].max() == 110 and got[9]["bgr"].max() == 0)
+ok("맞는 색은 그대로", evenly.hues(got, im) == 0)
+ok("색 글이 없는 쪽", evenly.hues([dict(e) for e in blk], im) == 0)
+
+# 세로 막대
+E = [T(f"홍길동(21기) {c} 지도교사", 100, 100 + 40 * i) for i, c in enumerate("ⅠI|1/l")] + [T("Ⅰ 지도교사", 100, 500)]
+evenly.bars(E, im)
+ok("세로 막대", all("|" in e["text"] and not set("ⅠI/l") & set(e["text"]) for e in E) and E[3]["text"] == "홍길동(21기) | 지도교사")
+E = [T("Ⅰ 물질의 상태", 100, 100), T("1 과학의 역사", 100, 200), T("문제 1 번", 100, 300)]
+ok("막대가 아닌 것", evenly.bars(E, im) == 0)
+
+# 글꼴·굵기: 많은 쪽을 따른다
+L = [T(f"가나다 라마바사 아자차 {i % 10}번", 100 + 480 * (i % 3), 100 + 40 * (i // 3)) for i in range(90)]
+L += [T("우수상", 1540, 100 + 40 * i, 22, BOLD) for i in range(16)]
+im2 = page(L)
+G = [dict(e) for e in L]
+for i in (4, 33, 61):
+    G[i].update(face=SERIF)
+G[95].update(face=SANS)
+n = evenly.faces(G, im2, S)
+ok("글꼴 고르게", n == 4 and all(G[i]["face"] is SANS for i in (4, 33, 61)) and G[95]["face"] is BOLD)
+ok("짧은 쪽은 그대로", evenly.faces(G[:40], im2, S) == 0)
+
+# 글자의 획을 줄로 본 것
+e = T("지도교사 홍길동", 100, 300)
+line = lambda x0, x1, y: dict(type="line", x1=float(x0), y1=float(y), x2=float(x1), y2=float(y), sw=2.0, stroke=1, bgr=np.zeros(3, np.uint8))
+x0, x1 = 100 + 1.0 * 22 * 0.92, 100 + 3 * 22 * 0.92
+P = [line(x0, x1, 300 - 0.02 * 22)]
+many = [T("지도교사 아무개", 700, 100 + 40 * i) for i in range(6)]
+ok("ㅛ·ㅗ를 밑줄로 본 것", evenly.strikes([e] + many, [P], W, H, S) == 1 and not P)
+P = [line(100, 100 + 2 * 22 * 0.92, 300 + 0.14 * 22)]
+ok("진짜 밑줄", evenly.strikes([T("않은 것은", 100, 300)], [P], W, H, S) == 0 and len(P) == 1)
+
+# 작은 네모 표시
+im3 = page([T("가나다 라마바사 아자차카 타파하", 140, 100 + 40 * i) for i in range(30)] + [T("ㅁ", 300, 1400 + 40 * i) for i in range(5)])
+at = [(100, 100 + 160 * i) for i in range(5)]
+for x, y in at:
+    im3[y:y + 24, x:x + 24] = (59, 56, 110)
+    cv2.putText(im3, "Q", (x + 5, y + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+    im3[y + 24:y + 160, x + 11:x + 13] = 190
+im3 = cv2.GaussianBlur(im3, (0, 0), 0.8)
+M = pictures.marks(im3, W / 1654)
+if os.environ.get("SHOW"):
+    print([m[:4] for m in M], at)
+ok("작은 네모 표시", sorted((round(m[0] / 10), round(m[1] / 10)) for m in M) == sorted((round(x / 10), round(y / 10)) for x, y in at))
+
+# 흐린 말 되돌리기: 옅게 퍼진 엉뚱한 말만 빼고, 또렷한 이름은 둔다
+L_ = korean_lm.lexicon()
+ok("엉뚱한 말", sweep._odd("θ하차는", L_) and sweep._odd("흑성봐", L_) and not sweep._odd("과학의", L_) and not sweep._odd("(21기)", L_))
+E = [T("우리 학교 홍길순 학생은 과학을 좋아한다", 100, 300)]
+g = cv2.cvtColor(page(E), cv2.COLOR_BGR2GRAY)
+ok("또렷한 이름은 그대로", not sweep.unsure(E, g, W, H) and len(E) == 1)
+E = [T("우리 학교는 흑성봐 과학을 좋아한다", 100, 300)]
+a = 100 + edit._right(dict(E[0], text="우리 학교는 ", fit=None)) - 100
+c = edit._right(dict(E[0], text="우리 학교는 흑성봐", fit=None))
+g = cv2.cvtColor(page(E), cv2.COLOR_BGR2GRAY)
+y0, y1, x0, x1 = 270, 320, int(a) - 2, int(c) + 4
+g[y0:y1, x0:x1] = cv2.GaussianBlur(g[y0:y1, x0:x1], (0, 0), 3.2)
+o = sweep.unsure(E, g, W, H)
+ok("흐린 엉뚱한 말은 스캔으로", len(o) == 1 and [e["text"] for e in E] == ["우리 학교는", "과학을 좋아한다"])
+print("모두 통과" if not bad else f"{bad}개 실패")
+sys.exit(bool(bad))
