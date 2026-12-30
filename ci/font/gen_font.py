@@ -16,6 +16,7 @@ class Lines:
         s.path = [P.get(c) for c in s.cls]
         s.ok = [i for i, p in enumerate(s.path) if p and all(ord(c) in s.F.cov[p] for c in "0123456789")]
         s.ko = {i for i in s.ok if ord("가") in s.F.cov[s.path[i]]}
+        s.kol = sorted(s.ko)
 
     def line(s, r, i, hard=None):
         """글꼴 i로 쓴 한 줄 48×w(-1..1) 또는 None"""
@@ -23,7 +24,7 @@ class Lines:
         k = r.choices(("ko", "sym", "choice", "en"), (.66, .16, .04, .14))[0] if i in s.ko else "en" if r.random() < .85 else "sym"
         t = gen.text(r, s.W, k, r.choice((3, 6, 10, 16, 26)))
         t = " ".join("".join(c for c in t if c == " " or ord(c) in s.F.cov[p] and not s.F.blank(p, c)).split())[:40].strip()
-        if len(t.replace(" ", "")) < 2:
+        if sum(c.isalnum() for c in t) < 2:
             return None
         size = r.randint(16, 40)
         S = size * 2
@@ -49,7 +50,7 @@ class Lines:
 
     def sample(s, r, i=None):
         for _ in range(40):
-            j = i if i is not None else r.choice(s.ok)
+            j = i if i is not None else r.choice(s.kol if r.random() < .4 else s.ok)     # 학교 자료는 거의 한글이다
             im = s.line(r, j)
             if im is None or im.shape[1] < 24:
                 continue
