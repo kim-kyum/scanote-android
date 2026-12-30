@@ -64,7 +64,17 @@ PROGRESS = None  # fn(0..1, 단계 이름): 진행 막대용
 FALLBACK_FONT = False  # True: 맞는 글꼴이 없는 줄도 기본 글꼴(Noto Sans/Serif KR)로 글자를 만든다
 
 
+_said = [0.0, "", 0.0]  # 마지막으로 알린 진행도·이름·때
+
+
+def beat():
+    """긴 되풀이 안에서 부른다: 10초마다 같은 진행도를 다시 알린다(소식이 4분 없으면 앱이 멈춘 것으로 보고 끊는다 — 1061 신문)"""
+    if PROGRESS is not None and time.time() - _said[2] > 10:
+        progress(_said[0], _said[1])
+
+
 def progress(frac, label=""):
+    _said[:] = [frac, label, time.time()]
     if PROGRESS is not None:
         try:
             PROGRESS(float(min(1.0, max(0.0, frac))), label)
@@ -2969,7 +2979,35 @@ def _ocr(img, single_line, lang):
                  conf=float(d["conf"][i])) for i, t in enumerate(d["text"]) if t.strip() and float(d["conf"][i]) >= 0], []
 
 
+SHEET_MAX = 10000   # 한 장에 쌓는 높이의 한계(px): 신문의 249줄을 쌓은 22,944px 그림에서는 ML Kit이 한 낱말도 돌려주지 않았다(1061)
+
+
 def ocr_rows(softs, lang, target=48):
+    """줄 그림들을 읽는다. 줄이 많으면 여러 장으로 나누고, 여러 줄을 쌓았는데 한 낱말도 못 받으면 반으로 나눠 다시 읽는다.
+    돌려주는 값: (줄마다 낱말들, 읽힌 그림 — 여러 장이면 첫 장)"""
+    parts, y = [[]], 40
+    for i, sft in enumerate(softs):
+        k = target / sft.shape[0]
+        h = (int(round(sft.shape[0] * k)) if abs(k - 1) > 0.15 else sft.shape[0]) + 44
+        if parts[-1] and y + h > SHEET_MAX:
+            parts.append([])
+            y = 40
+        parts[-1].append(i)
+        y += h
+    out, first = [[] for _ in softs], None
+    while parts:
+        p = parts.pop(0)
+        got, sheet = _ocr_rows([softs[i] for i in p], lang, target)
+        first = sheet if first is None else first
+        if len(p) >= 24 and not any(got):
+            parts[:0] = [p[:len(p) // 2], p[len(p) // 2:]]
+            continue
+        for i, g in zip(p, got):
+            out[i] = g
+    return out, first
+
+
+def _ocr_rows(softs, lang, target=48):
     """줄 그림(잉크 0..1)들을 같은 글자 높이로 맞춰 세로로 쌓고 OCR을 한 번만 부른다.
     줄 찾기를 OCR 엔진에 맡기지 않으므로 줄 앞머리가 잘리는 일이 줄고, 글자 크기가 달라도 인식이 고르다."""
     rows, y, gap, mx = [], 40, 44, 40
@@ -11430,6 +11468,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                     return j
         return 0
     for i in range(1, len(comps)):
+        beat()
         k, x, y, w, h, area = comps[i]
         p = 6
         X0, Y0, X1, Y1 = max(0, x - p), max(0, y - p), min(W, x + w + p), min(H, y + h + p)

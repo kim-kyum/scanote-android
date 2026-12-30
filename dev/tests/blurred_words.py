@@ -231,6 +231,17 @@ ok("사전에 없으면 붙이지 않기", not sweep._tail([e], (r + 3, 575, r +
 E = [T(")번이름(", 300, 600), dict(T(")", 700, 600), size=34.0)]
 ok("이름 칸", onebox.named(E) == 2 and E[0]["text"] == ")번 이름(" and E[1]["size"] == 30)
 ok("큰 그림부터", [q[0] for q in lastlook._large([(1, 0, 5, 5, 0, 0), (2, 0, 90, 90, 0, 0)])] == [2, 1])
+rows_, old_ = [], (S.OCR_BACKEND, S.SHEET_MAX)
+def fake(img, single, lang):   # 길이가 한계를 넘으면 아무것도 못 읽는 엔진 흉내
+    rows_.append(img.shape[0])
+    if img.shape[0] > 5000:
+        return [], []
+    n = (img.shape[0] - 40) // 92
+    return [dict(text=f"줄{i}", x=50, y=40 + 92 * i, w=60, h=48, conf=90.0) for i in range(n)], []
+S.OCR_BACKEND = fake
+got, _ = S.ocr_rows([np.ones((48, 200), np.float32)] * 249, "kor")
+S.OCR_BACKEND, S.SHEET_MAX = old_
+ok("긴 줄 모음 나눠 읽기", all(len(g) == 1 for g in got) and max(rows_) <= 10000 and min(rows_) < 5000)
 import linetone
 E = [dict(T("흐린 그림 설명 한 줄입니다", 300, 800), bgr=c(110)), dict(T("정말 옅게 찍은 글 한 줄", 300, 900), bgr=c(110))]
 R = [T("검은 본문 한 줄입니다", 300, 200 + 100 * i) for i in range(6)]
