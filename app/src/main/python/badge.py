@@ -227,11 +227,37 @@ def inside(b, q):
     return abs((q[0] + q[2]) / 2 - b["cx"]) < b["w2"] / 2 and abs((q[1] + q[3]) / 2 - b["cy"]) < b["h2"] / 2
 
 
-def finish(L, texts, unread, W, H):
+def crumbs(boxes, lists, W, H):
+    """한 줄로 모은 제목의 자리에 도형으로 남은 부스러기를 지운다. 지운 수"""
+    import edit
+    n = 0
+    for x0, y0, x1, y1 in boxes:
+        h = y1 - y0
+        for l in lists:
+            keep = []
+            for e in l:
+                q = edit.bbox(e, W, H)
+                if x0 - 2 <= q[0] and q[2] <= x1 + 2 and y0 - 2 <= q[1] and q[3] <= y1 + 2 and max(q[2] - q[0], q[3] - q[1]) < 0.4 * h:
+                    n += 1
+                else:
+                    keep.append(e)
+            l[:] = keep
+    return n
+
+
+def finish(L, texts, unread, W, H, others=()):
     """속의 글: 칠한 이름표에서는 흰 글자로, 같은 벌은 한 글꼴·한 크기로 한가운데에. 맞춘 글의 수"""
     import edit
     white = np.array([255, 255, 255], np.uint8)
     n = 0
+    for b in L:                                                          # 글로 읽지 못해 도형으로 남은 획도 흰 글자다
+        if b["fill"] is None:
+            continue
+        for e in [e for l in others for e in l]:
+            if inside(b, edit.bbox(e, W, H)):
+                for q in e["items"] if e["type"] == "group" else [e]:
+                    if q.get("bgr") is not None:
+                        q["bgr"] = white.copy()
     for g in sorted({b["group"] for b in L}):
         B = [b for b in L if b["group"] == g]
         own = []

@@ -1509,3 +1509,43 @@ def close(texts, pools, W, H, S):
                 e["text"] += "."
                 m += 1
     return n, m
+
+
+def faded(texts, raw, u, W, H):
+    """나란히 줄지은 같은 크기의 글이 회색과 검정으로 갈렸는데 스캔에서 잰 진하기는 비슷하면 → 한 색으로(신문 목차, 1061).
+    사용자: "색 차이가 규칙적이고 크면 인정해야지" — 스캔에서도 뚜렷이 옅으면 원래 다른 색이다. 바꾼 줄 수"""
+    import edit
+    g = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
+    L = []
+    for e in texts:
+        c = np.asarray(e["bgr"], float)
+        if e.get("rot") or len(e["text"].strip()) < 2 or c.max() - c.min() > 26 or c.mean() > 215:
+            continue
+        b = edit.bbox(e, W, H)
+        z = g[max(0, int(b[1])):int(b[3]) + 1, max(0, int(b[0])):int(b[2]) + 1]
+        if z.size > 40:                                   # 글자 획의 한가운데쯤: 진한 스무 점 중 하나
+            L.append((e, b, float(np.percentile(z, 5)), float(c.mean())))
+    n, seen = 0, set()
+    L.sort(key=lambda t: t[1][1])
+    for i, a in enumerate(L):
+        if i in seen:
+            continue
+        G = [i]
+        for j in range(i + 1, len(L)):
+            p, q = L[G[-1]], L[j]
+            if j not in seen and abs(q[1][0] - a[1][0]) < 0.6 * a[0]["size"] and abs(q[0]["size"] / a[0]["size"] - 1) < 0.15 and 0 < q[0]["y"] - p[0]["y"] < 4.2 * a[0]["size"]:
+                G.append(j)
+        seen |= set(G)
+        if len(G) < 2:
+            continue
+        lo = min(L[k][3] for k in G)
+        dark, pale = [k for k in G if L[k][3] < lo + 30], [k for k in G if L[k][3] >= lo + 45]
+        if not pale or not dark:
+            continue
+        ref = float(np.median([L[k][2] for k in dark]))
+        col = np.median([L[k][0]["bgr"] for k in dark], 0).astype(np.uint8)
+        for k in pale:
+            if L[k][2] - ref < 0.3 * (L[k][3] - lo):
+                L[k][0]["bgr"] = col.copy()
+                n += 1
+    return n

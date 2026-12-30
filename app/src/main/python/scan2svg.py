@@ -10303,11 +10303,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         c_ = max(cv2.findContours(q_, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
         return cv2.contourArea(c_) > 0.92 * cv2.contourArea(cv2.convexHull(c_))
 
-    found_ = find_text_lines(cmap, comps, cand, H, W, u, paper_ink or 0)
+    found_, heads_ = find_text_lines(cmap, comps, cand, H, W, u, paper_ink or 0), []
     if LINE_READER is not None:
         try:
             import headline
+            old_ = {id(l) for l in found_}
             found_, said_ = headline.rows(found_, comps, cand, gray_full, u, LINE_READER, paper_ink or 0)
+            heads_ = [l["box"] for l in found_ if id(l) not in old_]
             for t_ in said_:
                 log(f"    토막 난 제목을 한 줄로: {t_}")
         except Exception as e:
@@ -11587,9 +11589,22 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    옅게 인쇄된 선 {n_}개의 진하기를 스캔대로")
     except Exception as e:
         log(f"    ! 선 진하기 재기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        n_ = ranked.faded(texts, raw, u, W, H)
+        if n_:
+            log(f"    흐려서 옅게 잡힌 글 {n_}줄을 나란한 줄과 같은 색으로")
+    except Exception as e:
+        log(f"    ! 글 색 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+    if heads_:
+        try:
+            n_ = badge.crumbs(heads_, (unread, shapes, illus), W, H)
+            if n_:
+                log(f"    제목 자리에 남은 부스러기 {n_}개를 지움")
+        except Exception as e:
+            log(f"    ! 제목 부스러기 지우기 실패({type(e).__name__}: {str(e)[:80]})")
     if pills:
         try:
-            n_ = badge.finish(pills, texts, unread, W, H)
+            n_ = badge.finish(pills, texts, unread, W, H, (shapes, illus))
             log(f"    이름표 속의 글 {n_}개를 한 글꼴·한 크기로")
         except Exception as e:
             log(f"    ! 이름표 글 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
