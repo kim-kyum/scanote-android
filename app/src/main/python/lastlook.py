@@ -565,6 +565,22 @@ def logos(texts, maths, images, pools, flat, u, W, H, S):
                 z = cv2.dilate(np.roll(np.roll(p, dy, 0), dx, 1).astype(np.uint8), fat) > 0
                 best = max(best, float((k & z).sum()) / float(k.sum()))
         if best > 0.68:
+            if s < 6 * mid:
+                continue
+            import facefix                                  # 본문의 여섯 배가 넘는 제호는 닮은 둥근 글꼴로도 얼추 덮인다 → 획까지 맞는지 본다(로고 0.64, 제목 0.84~)
+            f = facefix._fit(e, gray, S)
+            a = f.fine(e["face"]) if f is not None else None
+            if a is None or a["score"] > 0.78:
+                continue
+        py, px = np.nonzero(p)                              # 로고가 앉은 자리 밖의 획(윗줄의 글, 이름표의 테두리)은 로고가 아니다
+        zone = (px.min() - 0.12 * s, py.min() - 0.12 * s, px.max() + 0.12 * s, py.max() + 0.12 * s)
+        for i in np.nonzero(keep)[0]:
+            x, y, w, h = (int(v) for v in st[i][:4])
+            mx, my = x + w / 2, y + h / 2
+            big = max(w, h) > 0.2 * s and b[0] <= x0 + mx <= b[2] and b[1] <= y0 + my <= b[3]      # 읽기에서 빠진 받침('소려소시')
+            keep[i] = big or zone[0] <= mx <= zone[2] and zone[1] <= my <= zone[3] and max(w, h) > 0.12 * s
+        k = keep[cc]
+        if not k.any():
             continue
         ys, xs = np.nonzero(k)
         c = (x0 + int(xs.min()) - 3, y0 + int(ys.min()) - 3, x0 + int(xs.max()) + 4, y0 + int(ys.max()) + 4)
@@ -577,6 +593,19 @@ def logos(texts, maths, images, pools, flat, u, W, H, S):
         im[~near[: im.shape[0], : im.shape[1]]] = 255
         images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=c[0], y=c[1], bgr=im, alpha=np.full(im.shape[:2], 255, np.uint8)))
         out.append(e["text"])
+        # 로고의 글상자가 덮고 있어서 '이미 있는 자리'로 여겨 빠진 옆 글('경기북과학고등학교')은 스캔 그대로
+        every = [edit.bbox(o, W, H) for z in [texts, maths, images] + list(pools) for o in z if "table" not in o]
+        a, d = np.maximum([x0, y0], [int(b[0]), int(b[1])]), np.minimum([x1, y1], [int(b[2]) + 1, int(b[3]) + 1])
+        n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.dilate((g < hi - 0.22 * (hi - lo)).astype(np.uint8), np.ones((3, max(3, int(9 * u))), np.uint8)), connectivity=8)
+        for i in range(1, n):
+            x, y, w, h = (int(v) for v in st[i][:4])
+            q = (x0 + x, y0 + y, x0 + x + w, y0 + y + h)
+            if min(w, h) < 8 * u or h > 0.4 * s or x <= 0 or y <= 0 or q[2] >= x1 or q[3] >= y1 or q[2] < a[0] or q[0] > d[0] or q[3] < a[1] or q[1] > d[1] or \
+                    any(min(o[2], q[2]) - max(o[0], q[0]) > 0.3 * w and min(o[3], q[3]) - max(o[1], q[1]) > 0.3 * h for o in every):
+                continue
+            im = flat[q[1]:q[3], q[0]:q[2]].copy()
+            im[cv2.dilate((cc[y:y + h, x:x + w] == i).astype(np.uint8), np.ones((5, 5), np.uint8)) == 0] = 255
+            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=q[0], y=q[1], bgr=im, alpha=np.full(im.shape[:2], 255, np.uint8)))
     return out
 
 

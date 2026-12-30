@@ -12129,9 +12129,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    막대 위의 값 {n_}개를 옆 막대의 값과 같은 모양으로")
     except Exception as e:
         log(f"    ! 막대 값 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
+    inkmap_, LineFit.inkmap = LineFit.inkmap, None         # 굵기를 잴 때는 찍힌 그대로(켜 두면 잉크가 옅게 재져 800이 하나도 안 뽑혔다)
     try:
         import evenly
         S_ = sys.modules[__name__]
+        if os.environ.get("SCAN2SVG_DUMP"):                 # 시험용: 마지막 단계만 되풀이해 볼 수 있게 들어온 값을 남긴다
+            import pickle
+            with open(os.environ["SCAN2SVG_DUMP"] + "_%d.pkl" % os.getpid(), "wb") as f_:
+                pickle.dump(dict(texts=texts, maths=maths, images=images, shapes=shapes, unread=unread, illus=illus, rules=rules, hand=hand, gray=gray_late, flat=flat, u=u), f_)
         n_ = evenly.unseen(texts, gray_late, u)
         if n_:
             log(f"    흰 종이 위의 흰 글을 검정으로: {', '.join(n_)[:120]}")
@@ -12164,6 +12169,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         k_ = evenly.narrow(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
         if k_:
             log(f"    폭이 눌린 단 {k_}줄의 너비를 맞춤")
+        k_ = evenly.loose(texts, gray_late, S_)            # 두 끝을 스캔에 맞추고 나서야 벌어진 것이 드러난 줄
+        if k_:
+            log(f"    너비를 맞춘 뒤 붙은 낱말을 띄움: {', '.join(k_)[:160]}")
         if any(n_):
             log(f"    쪽 전체를 고르게: 글자색 {n_[0]}줄, 세로 막대 {n_[1]}줄, 글자의 획을 줄로 본 것 {n_[2]}개, 글꼴·굵기 {n_[3]}줄, 두 끝 {n_[4]}줄")
     except Exception as e:
@@ -12182,6 +12190,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    종이 끝의 그늘 {n_[0]}개를 빼고, 쪽 번호 그림 {n_[1]}개는 스캔대로, 붉은 테두리·줄 {n_[2]}개의 색과 띠 {n_[3]}개의 모서리를 바로잡음")
     except Exception as e:
         log(f"    ! 로고 검사 실패({type(e).__name__}: {str(e)[:120]})")
+    LineFit.inkmap = inkmap_
     for m_ in maths:                                       # 식에 넣은 큰 중괄호가 선·그림으로도 남은 것
         b_ = m_.pop("_brace", None)
         if b_:

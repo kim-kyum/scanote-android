@@ -154,6 +154,16 @@ pics = []
 got = lastlook.logos(E, [], pics, [[]], im5, W / 1654, W, H, S)
 ok("로고는 그림으로", got == ["소리소시"] and len(pics) == 1 and len(E) == 13)
 
+# 로고의 글상자에 덮여 빠진 윗줄은 스캔 그대로 되살리고, 로고 그림에는 섞지 않는다
+E = [T(f"본문 줄이 이어진다 {i}번", 100, 900 + 40 * i) for i in range(12)] + [T("소리소시", 100, 300, 120, BOLD)]
+im7 = page(E + [T("과학고등학교", 110, 178, 22)])
+for x in (130, 260, 370, 480):
+    cv2.circle(im7, (x, 352), 24, (20, 20, 20), 12, cv2.LINE_AA)
+pics = []
+got = lastlook.logos(E, [], pics, [[]], im7, W / 1654, W, H, S)
+ok("로고에 덮인 윗줄", got == ["소리소시"] and len(pics) >= 2 and pics[0]["y"] > 185 and all(p["y"] < 185 for p in pics[1:]) and
+   min(p["x"] for p in pics[1:]) < 118 and max(p["x"] + p["bgr"].shape[1] for p in pics[1:]) > 225)
+
 # 어두운 띠 속의 못 읽은 흰 글자: 밑에 사진이 깔려 있어도 스캔 그대로
 im6 = np.full((H, W, 3), 255, np.uint8)
 im6[500:560, 300:420] = (92, 87, 138)
