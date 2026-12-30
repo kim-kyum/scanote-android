@@ -33,11 +33,18 @@ def _shape(c):
     y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
     x, y, w, h = x + int(x0) - 2, y + int(y0) - 2, int(x1 - x0), int(y1 - y0)
     q = cv2.copyMakeBorder(full[y0:y1, x0:x1], 2, 2, 2, 2, cv2.BORDER_CONSTANT)
+    box, k = (x, y, w, h), w - int(2.4 * h)
+    if k > 0:                                               # 긴 것은 가운데를 빼고 두 끝만 견준다: 이름이 든 긴 네모 칸이 알약이 되었다
+        q = np.hstack([q[:, :(w + 4 - k) // 2], q[:, (w + 4 - k) // 2 + k:]])
+        w -= k
     fit = [(_iou(q, _pill(w, h, r * h)), r) for r in (0.5, 0.42, 0.34, 0.27)]
     s, r = max(fit)
     e = np.zeros_like(q)
     cv2.ellipse(e, (2 + w // 2, 2 + h // 2), (w // 2, h // 2), 0, 0, 360, 1, -1)
-    return (x, y, w, h), r, s, s > _iou(q, _pill(w, h, 0)) + 0.02 and s > _iou(q, e) + 0.01
+    sharp = _iou(q, _pill(w, h, 0))
+    if k > 0 and sharp > s - 0.005:                         # 모서리가 뾰족한 칸
+        return None
+    return box, r, s, s > sharp + 0.02 and s > _iou(q, e) + 0.01
 
 
 def find(flat, u, raw=None):

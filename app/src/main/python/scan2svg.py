@@ -12161,6 +12161,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = lastlook.logos(texts, maths, images, [shapes, illus, unread], flat, u, W, H, sys.modules[__name__])
         if n_:
             log(f"    글꼴로 못 그리는 로고를 그림으로: {', '.join(n_)[:80]}")
+        P_ = [shapes, illus, unread, rules]
+        n_ = lastlook.margins(texts, P_, W, H), lastlook.folio(texts, images, [shapes, illus, unread], flat, u, W, H, sys.modules[__name__]), lastlook.inks(texts, P_, flat, W, H, sys.modules[__name__]), lastlook.corners(P_, flat, W, H, u)
+        if any(n_):
+            log(f"    종이 끝의 그늘 {n_[0]}개를 빼고, 쪽 번호 그림 {n_[1]}개는 스캔대로, 붉은 테두리·줄 {n_[2]}개의 색과 띠 {n_[3]}개의 모서리를 바로잡음")
     except Exception as e:
         log(f"    ! 로고 검사 실패({type(e).__name__}: {str(e)[:120]})")
     for m_ in maths:                                       # 식에 넣은 큰 중괄호가 선·그림으로도 남은 것

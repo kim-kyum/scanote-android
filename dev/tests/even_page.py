@@ -239,5 +239,25 @@ evenly.slanted(G, im10, S)
 evenly.ands(G, im10, S)
 ok("기울임꼴", [bool(e.get("sk")) for e in G] == [True, True, False, False] and abs(G[1]["x"] - 100) < 4)
 ok("&", [e["text"] for e in G] == [e["text"] for e in L])
+# 띠 제목의 둥근 모서리, 검정으로 잡힌 붉은 테두리, 종이 끝의 회색 토막, 따라 그리다 망가진 쪽 번호
+import lastlook
+
+box = lambda x, y, w, h, c, **k: dict(type="rect", x=float(x), y=float(y), w=float(w), h=float(h), bgr=np.array(c, np.uint8), **k)
+bars_ = [box(100, 300 + 300 * i, 420, 52, RED, rx=10.0) for i in range(3)] + [box(900, 300 + 300 * i, 300, 44, (150, 90, 40), rx=0.0) for i in range(2)]
+edge = box(900, 1000, 430, 54, RED, rx=0.0, stroke=1, sw=4.0)
+dark = box(900, 1200, 430, 54, (40, 40, 40), rx=0.0, stroke=1, sw=4.0)
+body = [T(f"본문 글이 이렇게 이어지는 줄 {i}번", 100 + 800 * (i % 2), 1400 + 40 * i) for i in range(16)]
+num = T("3", 1500, 90, 44, SERIF, RED)
+im11 = page(bars_ + [edge, dark, num] + body)
+P1 = [dict(e) for e in bars_ + [edge, dark]]
+P1[0]["rx"] = P1[1]["rx"] = 0.0
+P1[5]["bgr"] = np.zeros(3, np.uint8)
+P1.append(dict(type="line", x1=30.0, y1=300.0, x2=31.0, y2=380.0, sw=2.0, stroke=True, bgr=np.array([190, 190, 190], np.uint8)))
+P2 = [dict(type="group", items=[dict(type="ellipse", cx=1512.0, cy=66.0, rx=9.0, ry=9.0, sw=3.0, stroke=1, bgr=RED.copy()), box(1502, 76, 22, 12, RED)])]
+I2, B2 = [], [dict(e) for e in body]
+ok("띠의 모서리", lastlook.corners([P1], im11, W, H, 1.0) == 2 and all(0.12 < e["rx"] / e["h"] < 0.27 for e in P1[:3]) and P1[3]["rx"] == P1[4]["rx"] == 0)
+ok("붉은 테두리", lastlook.inks(B2, [P1], im11, W, H, S) == 1 and P1[5]["bgr"].tolist() == RED.tolist() and P1[6]["bgr"].max() < 60)
+ok("종이 끝의 토막", lastlook.margins(B2, [P1, P2], W, H) == 1 and len(P1) == 7)
+ok("쪽 번호는 스캔대로", lastlook.folio(B2, I2, [P1, P2], im11, 1.0, W, H, S) == 1 and len(I2) == 1 and not P2)
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))

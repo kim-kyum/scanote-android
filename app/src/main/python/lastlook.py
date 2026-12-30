@@ -376,6 +376,134 @@ def _clear(im, keep=None):
     return out
 
 
+def _leaves(es):
+    """묶음을 푼 낱낱의 도형"""
+    for e in es:
+        if e.get("type") == "group":
+            yield from _leaves(e["items"])
+        else:
+            yield e
+
+
+def margins(texts, pools, W, H):
+    """글이 놓인 폭보다 바깥에 떨어진 옅은 선·점: 종이 끝의 그늘이다(신문 왼쪽 끝의 회색 토막들). 뺀 수"""
+    X = [edit.bbox(e, W, H) for e in texts if len(e["text"].strip()) > 3]
+    if len(X) < 10:
+        return 0
+    l, r, u, n = min(b[0] for b in X), max(b[2] for b in X), W / 1654, 0
+    for pool in pools:
+        for e in list(pool):
+            if "table" in e or e.get("type") == "image":
+                continue
+            b = edit.bbox(e, W, H)
+            if not (b[2] < l - 0.018 * W or b[0] > r + 0.018 * W) or b[2] - b[0] > 0.02 * W:
+                continue
+            c = [np.asarray(q["bgr"], int) for q in _leaves([e]) if "bgr" in q]
+            if max(b[2] - b[0], b[3] - b[1]) < 9 * u or c and np.mean([v.min() > 150 for v in c]) > 0.5:
+                pool[:] = [q for q in pool if q is not e]
+                n += 1
+    return n
+
+
+def folio(texts, images, pools, flat, u, W, H, S):
+    """쪽 머리·꼬리의 큰 쪽 번호가 글로 못 읽혀 동그라미와 획으로 따라 그려진 것(기운 3이 이상한 모양이 됐다): 스캔 그대로. 바꾼 수"""
+    n = 0
+    for pool in pools:
+        for e in list(pool):
+            if e.get("type") != "group" or "table" in e:
+                continue
+            b = edit.bbox(e, W, H)
+            w, h = b[2] - b[0], b[3] - b[1]
+            if not (b[3] < 0.06 * H or b[1] > 0.94 * H) or not 18 * u < h < 70 * u or w > 1.6 * h or w < 0.2 * h:
+                continue
+            x0, y0, x1, y1 = max(0, int(b[0]) - 4), max(0, int(b[1]) - 4), min(W, int(b[2]) + 5), min(H, int(b[3]) + 5)
+            if any(q[0] < x1 and q[2] > x0 and q[1] < y1 and q[3] > y0 for q in (edit.bbox(t, W, H) for t in texts)):
+                continue
+            move = S.render([e], W, H)[y0:y1, x0:x1].astype(np.float32).min(2)
+            g = flat[y0:y1, x0:x1]
+            if np.corrcoef(cv2.GaussianBlur(move, (0, 0), 1).ravel(), g.astype(np.float32).min(2).ravel())[0, 1] > 0.9:
+                continue
+            for q in pools:
+                q[:] = [t for t in q if "table" in t or not (lambda z: z[0] >= x0 and z[1] >= y0 and z[2] <= x1 and z[3] <= y1)(edit.bbox(t, W, H))]
+            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x0, y=y0, bgr=g.copy(), alpha=np.full(g.shape[:2], 255, np.uint8)))
+            n += 1
+    return n
+
+
+def inks(texts, pools, flat, W, H, S):
+    """붉은 잉크를 쓰는 쪽에서 검정·회색으로 잡힌 긴 줄과 상자 테두리를, 스캔에 그 색기가 있으면 그 색으로. 바꾼 수"""
+    C = {}
+    for e in list(texts) + list(_leaves([e for p in pools for e in p])):
+        if "bgr" in e and e.get("type") != "image" and np.ndim(e["bgr"]) == 1 and np.ptp(np.asarray(e["bgr"], int)) >= 30 and np.max(e["bgr"]) < 190:
+            C.setdefault(tuple(int(v) for v in e["bgr"]), []).append(1)
+    if not C or sum(map(len, C.values())) < 3:
+        return 0
+    lab = cv2.cvtColor(flat.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    ink = [(np.array(c, np.uint8), cv2.cvtColor(np.float32([[c]]) / 255, cv2.COLOR_BGR2LAB)[0, 0], len(v)) for c, v in C.items()]
+    n = 0
+    for e in _leaves([e for p in pools for e in p]):
+        if e.get("type") not in ("rect", "line") or np.ptp(np.asarray(e["bgr"], int)) > 12 or np.max(e["bgr"]) > 130:
+            continue
+        b = edit.bbox(e, W, H)
+        if max(b[2] - b[0], b[3] - b[1]) < 0.06 * W:
+            continue
+        x0, y0, x1, y1 = max(0, int(b[0]) - 3), max(0, int(b[1]) - 3), min(W, int(b[2]) + 4), min(H, int(b[3]) + 4)
+        m = S.render([dict(e, bgr=np.zeros(3, np.uint8))], W, H)[y0:y1, x0:x1, 0] < 100
+        q = lab[y0:y1, x0:x1][m]
+        if len(q) < 60:
+            continue
+        c = np.median(q[q[:, 0] <= np.percentile(q[:, 0], 40)], 0)
+        v = c[1:] - np.float32([0, -3])                     # 카메라가 검은 잉크를 살짝 푸르게 찍는다
+        near = [(k, col) for col, t, k in ink if float(v @ t[1:]) > 0.85 * np.hypot(*v) * np.hypot(*t[1:])]
+        if c[0] < 60 and np.hypot(*v) > 8 and near:
+            e["bgr"] = max(near, key=lambda t: t[0])[1].copy()
+            n += 1
+    return n
+
+
+DBG = None
+
+
+def corners(pools, flat, W, H, u):
+    """칠한 띠 제목의 모서리 둥글기를 스캔에서 다시 잰다. 같은 크기의 띠는 함께 재어 한 둥글기로(셋 가운데 둘이 뾰족해졌다). 바꾼 수"""
+    G, n = [], 0
+    for e in _leaves([e for p in pools for e in p if "table" not in e]):
+        if e.get("type") != "rect" or e.get("stroke") or e.get("rot") or e.get("angle") or not 26 * u < e["h"] < 95 * u or e["w"] < 2.2 * e["h"] or np.max(e["bgr"]) > 200 and np.ptp(np.asarray(e["bgr"], int)) < 60:
+            continue
+        x, y, w, h = (float(e[k]) for k in "xywh")
+        k = int(0.42 * h)
+        P = []
+        for cx, cy, sx, sy in ((x, y, 1, 1), (x + w, y, -1, 1), (x, y + h, 1, -1), (x + w, y + h, -1, -1)):
+            xs, ys = cx + sx * (np.arange(k) + 0.5), cy + sy * (np.arange(k) + 0.5)
+            if min(xs.min(), ys.min()) < 0 or xs.max() > W - 1 or ys.max() > H - 1:
+                break
+            c = np.float32(e["bgr"])
+            q = cv2.remap(flat, np.float32(np.tile(xs, (k, 1))) - 0.5, np.float32(np.tile(ys[:, None], (1, k))) - 0.5, cv2.INTER_LINEAR).astype(np.float32)
+            P.append(np.clip(np.linalg.norm(255 - q, axis=2) / (np.linalg.norm(255 - c) + 1e-3), 0, 1))
+        if len(P) == 4:
+            m = np.median(P, 0)                             # 네 귀의 가운데값: 한 귀의 그늘에 흔들리지 않는다
+            if m[k // 2:, k // 2:].mean() > 0.7:
+                g = next((g for g in G if abs(g[0][0]["w"] / w - 1) < 0.08 and abs(g[0][0]["h"] / h - 1) < 0.15), None)
+                (G.append([(e, m)]) if g is None else g.append((e, m)))
+    for g in G:
+        k = min(len(m) for _, m in g)
+        m = np.mean([cv2.resize(m, (k, k), interpolation=cv2.INTER_AREA) for _, m in g], 0)
+        s, t = np.arange(k * 4) / 4 + 0.125, []
+        for r in np.arange(0, 0.43, 0.03) / 0.42 * k:
+            d = np.hypot(np.minimum(s[None] - r, 0), np.minimum(s[:, None] - r, 0)) <= r + 1e-6
+            t.append(float(np.abs(cv2.resize(d.astype(np.float32), (k, k), interpolation=cv2.INTER_AREA) - m).mean()))
+        i = int(np.argmin(t))
+        r = 0.03 * i
+        if DBG is not None:
+            DBG.append(([(round(e["x"]), round(e["y"]), round(e.get("rx") or 0, 1)) for e, _ in g], round(r, 2), round(t[0], 3), round(t[i], 3)))
+        for e, _ in g:
+            now = float(e.get("rx") or 0) / e["h"]
+            if now < 0.45 and abs(r - now) > 0.05 and (r > 0.07 and t[0] > t[i] + 0.015 or r <= 0.07 and now > 0.12):
+                e["rx"] = r * e["h"]
+                n += 1
+    return n
+
+
 def logos(texts, maths, images, pools, flat, u, W, H, S):
     """손으로 그린 제호·로고(신문의 '송련소식')를 글꼴로 바꾼 것: 아주 큰 글을 그려 봤을 때 스캔의 잉크가 셋에 하나 가까이 남으면 글자가 아니라 그림이다.
     진짜 제목은 잉크의 0.8 이상이 덮이고 로고는 0.6이었다. 사진으로 바꾼 글"""
