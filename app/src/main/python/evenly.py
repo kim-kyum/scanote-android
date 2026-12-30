@@ -561,6 +561,44 @@ def sizes(texts, gray):
     return n
 
 
+def labels(texts, gray, S):
+    """짝들('우수상'·'은상' 쉰 개)은 모두 굵고 작은데 몇 개만 본문의 굵기·크기로 놓인 이름표: 짝의 글꼴로 스캔에 다시 맞춰 보고,
+    크기가 짝과 같게 나오면 그 자리·그 크기로. 고친 글"""
+    import facefix
+    L = [e for e in texts if _flat(e) and 2 <= _n(e) <= 5 and np.max(e["bgr"]) < 190 and HAN.search(e["text"])]
+    out = []
+    for e in L:
+        mate = [q for q in L if q is not e and abs(np.log(q["size"] / e["size"])) < 0.35 and (q["text"] == e["text"] or abs(q["x"] - e["x"]) < 0.8 * e["size"])]
+        c = {}
+        for q in mate:
+            c.setdefault(q["face"].label, []).append(q)
+        if len(mate) < 6 or e["face"].label in c and len(c[e["face"].label]) > 0.25 * len(mate):
+            continue
+        z = max(c.values(), key=len)
+        to, m = z[0]["face"], float(np.median([q["size"] for q in z]))
+        if len(z) < 0.6 * len(mate) or to.weight < 600 or not all(to.supports(k) for k in e["text"] if not k.isspace()):
+            continue
+        f = facefix._fit(e, gray, S)
+        a, b = (f.fine(e["face"]), f.fine(to)) if f is not None else (None, None)
+        if not a or not b or b["score"] < max(0.5, a["score"] - 0.01) or abs(b["size"] / m - 1) > 0.1 or facefix._mass(f, a) > facefix._mass(f, b) - 0.02:
+            continue
+        # 굵은 짝들에 제 글꼴을 입혔을 때와 견준다. 흐린 스캔은 잉크가 늘어 보여, 정해 둔 값으로는 정말 보통 글('특상')까지 굵어졌다
+        ref = []
+        for q in sorted(z, key=lambda q: abs(q["y"] - e["y"]))[:5]:
+            fq = facefix._fit(q, gray, S)
+            bq = fq.fine(to) if fq is not None else None
+            if bq:
+                ref.append(facefix._mass(fq, bq))
+        ma, mb = facefix._mass(f, a), facefix._mass(f, b)
+        if DBG is not None:
+            DBG.append((e["text"], round(a["score"], 2), round(b["score"], 2), round(b["size"], 1), round(m, 1), round(ma, 2), round(mb, 2), [round(v, 2) for v in ref]))
+        if len(ref) < 3 or mb - float(np.median(ref)) > 0.4 * (mb - ma):
+            continue
+        e.update(face=to, size=m, x=float(b["x"]), y=float(b["y"]), wsp=float(b["wsp"]), fit=None)
+        out.append(e["text"])
+    return out
+
+
 def serifs(texts, gray, S, all_=()):
     """한 단이 통째로 명조로 잡힌 고딕 본문(신문 2면): 크기가 같은 글의 다수가 고딕이면, 명조로 잡힌 줄들을 그 고딕으로도 맞춰 본다.
     잘못 잡힌 단은 고딕이 0.045 더 맞고, 정말 명조인 글은 명조가 0.08 넘게 더 맞는다. 고친 수"""

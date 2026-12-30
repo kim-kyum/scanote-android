@@ -330,5 +330,12 @@ for e in (G[3], G[7]):
     e["wsp"] = (r - edit._right(e)) / e["text"].count(" ")
 n = evenly.sizes(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY))
 ok("혼자 큰 줄", n == 2 and all(abs(a["size"] - 26) < 0.4 and abs(edit._right(a) - edit._right(b)) < 5 for a, b in zip(G, L)))
+# 짝은 모두 굵고 작은데 몇 개만 본문의 굵기·크기로 놓인 이름표. 정말 보통 굵기로 인쇄된 것은 그대로
+names = ["우수상", "은상", "동상", "금상", "장려상", "우수상", "대상", "특상", "최우수상", "장려상"]
+L = [T(t, 150, 300 + 60 * i, 26, BOLD if i != 7 else SANS) for i, t in enumerate(names)]
+G = [dict(e) for e in L]
+G[1].update(face=SANS, size=32.0, x=145.0)
+got = evenly.labels(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY), S)
+ok("짝과 다른 이름표", got == ["은상"] and G[1]["face"].weight == 700 and abs(G[1]["size"] - 26) < 1 and abs(G[1]["x"] - 150) < 3 and G[7]["face"].weight == 400)
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))

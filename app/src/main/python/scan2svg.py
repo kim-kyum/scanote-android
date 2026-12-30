@@ -12160,6 +12160,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    명조로 잘못 잡힌 고딕 본문 {n_}줄을 고딕으로")
         n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_), \
             evenly.ends(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
+        k_ = evenly.labels(texts, gray_late, S_)
+        if k_:
+            log(f"    짝과 같은 굵기·크기로 바로잡은 이름표: {', '.join(k_)[:160]}")
         k_ = evenly.sizes(texts, gray_late)
         if k_:
             log(f"    한 단에서 혼자 큰 {k_}줄을 본문 크기로")
