@@ -34,6 +34,23 @@ def _tint(e, lab, W, H):
     return np.median(k, 0)
 
 
+def unseen(texts, gray, u):
+    """흰 종이 위에 흰 글로 놓여 안 보이는 글을 검정으로: 되찾은 줄이 옆의 띠 제목을 본떠 흰색이 되어, 질문 네 개가 사라진 것처럼 보였다. 고친 글"""
+    H, W = gray.shape[:2]
+    out = []
+    for e in texts:
+        if min(e["bgr"]) < 200:
+            continue
+        x0, y0, x1, y1 = (int(v) for v in edit.bbox(e, W, H))
+        m = int(3 * u)
+        g = gray[max(0, y0 - m):y1 + m, max(0, x0 - m):x1 + m]
+        if g.size > 60 and np.percentile(g, 65) > 225 and np.percentile(g, 4) < 170:
+            e["bgr"] = np.zeros(3, np.uint8)
+            e.pop("_rev", None)
+            out.append(e["text"][:14])
+    return out
+
+
 def hues(texts, flat):
     """검정이 아닌 색으로 찍힌 글(어두운 붉은 제목)과 검은 글을 스캔의 색기로 다시 가른다. 그 색인 글이 없으면 스캔에서 색을 찾는다. 고친 수"""
     H, W = flat.shape[:2]

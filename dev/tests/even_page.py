@@ -181,5 +181,41 @@ ok("사진 옆의 사진", len(pictures.find(im7, W / 1654, why)) == 2)
 if os.environ.get("SHOW"):
     print(why)
 ok("사진 옆의 글 단은 아니다", len(pictures.find(only, W / 1654)) == 1)
+# 옆의 세로줄에 묶인 두 줄
+import headline
+
+comps, found = [(0, 0, 0, W, H, 0)], []
+
+
+def row(x, y, n, z=22):
+    k = [len(comps) + i for i in range(n)]
+    comps.extend((1, x + i * (z + 2), y, z, z, 200) for i in range(n))
+    return k
+
+
+def line_of(k):
+    c = np.array([comps[i] for i in k])
+    return dict(ids=np.array(k), box=(int(c[:, 1].min()), int(c[:, 2].min()), int((c[:, 1] + c[:, 3]).max()), int((c[:, 2] + c[:, 4]).max())))
+
+
+for i in range(8):
+    found.append(line_of(row(200, 100 + 40 * i, 12)))
+two = row(200, 500, 14) + row(200, 538, 6)
+comps.append((2, 180, 500, 3, 62, 180))
+found.append(line_of(two + [len(comps) - 1]))
+frac = row(700, 500, 8) + row(700, 538, 8)                      # 세로줄이 없는 두 줄(분수 따위)은 건드리지 않는다
+found.append(line_of(frac))
+got, n = headline.unpole(found, np.array(comps), 1.3)
+ok("세로줄에 묶인 두 줄", n == 1 and len(got) == 11 and sorted(len(l["ids"]) for l in got[8:]) == [6, 14, 16])
+# 흰 종이 위의 흰 글, 띠 위의 흰 글
+E = [T("흰 종이 위의 질문이다", 100, 300), T("띠 위의 흰 제목이다", 100, 500, c=(255, 255, 255))]
+im8 = np.full((H, W, 3), 255, np.uint8)
+im8[465:520, 80:420] = (92, 87, 138)
+g = cv2.cvtColor(im8, cv2.COLOR_BGR2GRAY)
+for e in E:
+    m = S.render([dict(e, bgr=np.zeros(3, np.uint8))], W, H)[..., 0] < 128
+    g[m] = 20 if e is E[0] else 255
+E[0].update(bgr=np.full(3, 255, np.uint8), _rev=True)
+ok("안 보이는 글", evenly.unseen(E, g, 1.3) == ["흰 종이 위의 질문이다"] and not E[0]["bgr"].any() and "_rev" not in E[0] and E[1]["bgr"].min() == 255)
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))

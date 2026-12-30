@@ -10540,6 +10540,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if LINE_READER is not None:
         try:
             import headline
+            found_, n_ = headline.unpole(found_, comps, u)
+            if n_:
+                log(f"    옆의 세로줄에 묶인 덩어리 {n_}개를 줄마다 나눔")
             old_ = {id(l) for l in found_}
             found_, said_ = headline.rows(found_, comps, cand, gray_full, u, LINE_READER, paper_ink or 0)
             heads_ = [l["box"] for l in found_ if id(l) not in old_]
@@ -12121,6 +12124,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     try:
         import evenly
         S_ = sys.modules[__name__]
+        n_ = evenly.unseen(texts, gray_late, u)
+        if n_:
+            log(f"    흰 종이 위의 흰 글을 검정으로: {', '.join(n_)[:120]}")
         n_ = evenly.circled(texts, gray_late)
         if n_:
             log(f"    스캔에 동그라미가 없는 번호를 뺌: {', '.join(n_)[:120]}")

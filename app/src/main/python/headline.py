@@ -68,3 +68,45 @@ def rows(lines, comps, cand, gray, u, reader, white=0, limit=12):
     if got:
         lines = sorted(lines + got, key=lambda l: ((l["box"][1] + l["box"][3]) / 2, l["box"][0]))
     return lines, said
+
+
+def unpole(found, comps, u):
+    """글 옆의 가는 세로줄(신문 인터뷰의 Q와 A를 잇는 선)에 묶여 두 줄이 한 덩어리가 된 것: 세로줄을 떼고 줄마다 나눈다.
+    두 줄짜리 덩어리는 아무도 읽지 못해 질문 네 개가 통째로 사라졌다. (새 줄 목록, 나눈 수). 뗀 세로줄은 도형으로 남는다"""
+    hs = [l["box"][3] - l["box"][1] for l in found if len(l["ids"]) >= 6]
+    if len(hs) < 5:
+        return found, 0
+    hm, out, n = float(np.median(hs)), [], 0
+    for l in found:
+        x0, y0, x1, y1 = l["box"]
+        ids = np.asarray(l["ids"])
+        if y1 - y0 < 1.6 * hm or len(ids) < 6 or x1 - x0 < 3 * hm:
+            out.append(l)
+            continue
+        w, h = comps[ids, 3], comps[ids, 4]
+        pole = (w < 0.32 * hm) & (h > 1.25 * hm) & (h > 5 * w)
+        rest = ids[~pole]
+        if not pole.any() or pole.sum() > 3 or len(rest) < 4:
+            out.append(l)
+            continue
+        a, b = comps[rest, 2], comps[rest, 2] + comps[rest, 4]
+        rows = []
+        for i in np.argsort(a):                           # 위아래로 겹치는 조각끼리 한 줄
+            if rows and a[i] < rows[-1][1] - 0.1 * hm:
+                rows[-1][1] = max(rows[-1][1], int(b[i]))
+                rows[-1][2].append(int(rest[i]))
+            else:
+                rows.append([int(a[i]), int(b[i]), [int(rest[i])]])
+        for r in list(rows):                              # 마침표·받침 조각만 떨어진 것은 가까운 줄로
+            if len(rows) > 1 and r[1] - r[0] < 0.4 * hm:
+                q = min((k for k in rows if k is not r), key=lambda k: max(k[0] - r[1], r[0] - k[1]))
+                q[0], q[1], q[2] = min(q[0], r[0]), max(q[1], r[1]), q[2] + r[2]
+                rows = [k for k in rows if k is not r]
+        if any(r[1] - r[0] > 1.6 * hm for r in rows):
+            out.append(l)
+            continue
+        for r in rows:
+            k = np.array(sorted(r[2]), ids.dtype)
+            out.append(dict(l, ids=k, box=(int(comps[k, 1].min()), int(comps[k, 2].min()), int((comps[k, 1] + comps[k, 3]).max()), int((comps[k, 2] + comps[k, 4]).max()))))
+        n += 1
+    return out, n

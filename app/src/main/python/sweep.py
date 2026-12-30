@@ -774,7 +774,7 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
         m, f, size, q, ws = r
         if len(c) <= 2 and size < 0.8 * small[0]:            # 이 쪽의 가장 작은 글보다도 훨씬 작은 한두 글자는 칠한 무늬의 얼룩이다(막대 속의 'B')
             continue
-        near = min((e for e in texts if e["face"] is f), key=lambda e: abs(np.log(e["size"] / size)) + 0.0006 * (abs(e["y"] - b[3]) + 0.3 * abs(e["x"] - b[0])), default=e0)
+        near = min((e for e in texts if e["face"] is f and "_rev" not in e and np.mean(e["bgr"]) < 170), key=lambda e: abs(np.log(e["size"] / size)) + 0.0006 * (abs(e["y"] - b[3]) + 0.3 * abs(e["x"] - b[0])), default=e0)
         if abs(near["size"] / size - 1) < 0.07:
             size = near["size"]
         e = dict(near, text=t, size=float(size), face=f, fit=None, score=float(m), wsp=float(ws), x=float(b[0] - q[0] / 200 * size), y=float(b[3] - q[3] / 200 * size))
@@ -857,7 +857,7 @@ def blurs(texts, maths, images, gray, W, H, read, S):
         if r is None or r[0] < 0.42:
             continue
         m, f, size, q, ws = r
-        near = min((e for e in texts if e["face"] is f and not any(e is j for j in J)), key=lambda e: abs(np.log(e["size"] / size)), default=e0)
+        near = min((e for e in texts if e["face"] is f and "_rev" not in e and np.mean(e["bgr"]) < 170 and not any(e is j for j in J)), key=lambda e: abs(np.log(e["size"] / size)), default=e0)
         if abs(near["size"] / size - 1) < 0.08:
             size = near["size"]
         e = dict(near, text=t, size=float(size), face=f, fit=None, score=float(m), wsp=float(ws), bgr=(J[0] if J else e0)["bgr"], x=float(k[0] - q[0] / 200 * size), y=float(k[3] - q[3] / 200 * size))
