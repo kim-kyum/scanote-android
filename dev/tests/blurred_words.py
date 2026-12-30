@@ -188,7 +188,7 @@ hand = [seg(306, 356, 316, 350)]
 R = [(300, 290, 401, 311, 0.0, 0.0), (300, 350, 401, 371, 0.3, 40.0)]
 n = lastlook.twins(R, P + [hand], f, 1.0, W, H, scan2svg)
 b = edit.bbox(P[1][0], W, H) if P[1] else (0,) * 4
-ok("부서진 화살표를 옆 화살표처럼", n == 1 and not hand and len(P[1]) == 1 and len(P[1][0]["items"]) == 3 and abs(b[1] - 349) < 3 and abs(b[3] - 371) < 3)
+ok("부서진 화살표를 옆 화살표처럼", n == 1 and all("bgr" in q for q in P[1][0]["items"]) and not hand and len(P[1]) == 1 and len(P[1][0]["items"]) == 3 and abs(b[1] - 349) < 3 and abs(b[3] - 371) < 3)
 im = [dict(type="image", x=300, y=300, bgr=np.zeros((400, 400, 3), np.uint8), alpha=np.full((400, 400), 255, np.uint8))]
 ok("사진에 붙은 조각", lastlook.beside((450, 230, 520, 295), im, 1.0, W, H) and not lastlook.beside((450, 100, 520, 170), im, 1.0, W, H))
 import joints
@@ -199,6 +199,20 @@ cv2.line(g, (60, 20), (52, 380), 90, 3)
 cv2.line(g, (200, 100), (200, 124), 60, 4)
 z = sweep._unruled(g, 28)
 ok("글줄 옆의 긴 테두리 지우기", z[:, 40:75].min() > 225 and z[112, 200] < 100)
+g = draw([T("그림자는 달보다", 300, 600)])
+e = T("그림자는 달보다.", 300, 600)
+im = dict(type="image", x=int(edit._right(e)) + 4, y=575, bgr=np.full((34, 60, 3), 200, np.uint8), alpha=np.full((34, 60), 255, np.uint8))
+E = [e]
+n = sweep.undot(E, [im], g, 28, W, H)
+q = T("그림자는 달보다.", 300, 600)
+ok("없는 마침표 떼기", n == 1 and e["text"] == "그림자는 달보다" and sweep.undot([q], [im], draw([q]), 28, W, H) == 0)
+g = np.full((H, W), 250, np.uint8)
+cv2.putText(g, "43", (800, 1150), 0, 0.9, 120, 2, cv2.LINE_AA)
+g = cv2.GaussianBlur(g, (0, 0), 3.5)
+P, I = [[dict(type="group", items=[rect((806, 1138, 814, 1144))])]], []
+ok("흐린 쪽 번호는 스캔 그대로", sweep.faint([], [], I, P, g, 28, W, H) == 1 and not P[0] and I[0]["x"] < 803 and I[0]["x"] + I[0]["bgr"].shape[1] > 830)
+G = dict(type="group", items=[dict(type="group", items=[rect((1, 1, 2, 2)), dict(type="group", items=[rect((3, 3, 4, 4))])]), rect((5, 5, 6, 6))])
+ok("묶음은 한 겹", scan2svg.single_groups([[G, T("가", 9, 9)]]) == 1 and [q["x"] for q in G["items"]] == [1, 3, 5])
 import linetone
 E = [dict(T("흐린 그림 설명 한 줄입니다", 300, 800), bgr=c(110)), dict(T("정말 옅게 찍은 글 한 줄", 300, 900), bgr=c(110))]
 R = [T("검은 본문 한 줄입니다", 300, 200 + 100 * i) for i in range(6)]

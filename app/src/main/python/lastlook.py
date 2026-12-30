@@ -544,8 +544,9 @@ def twins(R, pools, flat, u, W, H, S):
                     e["items"] = [k for k in e["items"] if not any(k is o for o in old)]
                     if not e["items"]:
                         z[:] = [k for k in z if k is not e]
-        new = [copy(e, best[2], best[3]) for e in src]
-        pools[1].append(new[0] if len(new) == 1 and new[0].get("type") == "group" else dict(type="group", items=new))
+        flat_ = lambda z: [k for e in z for k in (flat_(e["items"]) if e.get("type") == "group" else [e])]
+        # 묶음 속의 묶음은 쓰는 쪽(write_svg·편집)이 모른다 → 한 겹으로 푼다
+        pools[1].append(dict(type="group", items=[copy(e, best[2], best[3]) for e in flat_(src)]))
         n += 1
     return n
 

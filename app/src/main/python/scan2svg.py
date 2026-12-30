@@ -7907,6 +7907,24 @@ def flatten_subpath(sp, n=10):
     return np.array(pts)
 
 
+def single_groups(lists):
+    """묶음 속의 묶음을 한 겹으로 푼다. 쓰는 쪽(write_svg·편집·문서 저장)은 한 겹만 안다: 두 겹이면 쪽 전체가 저장되지 않았다(1061)"""
+    n = 0
+    for z in lists:
+        for e in z:
+            if e.get("type") == "group" and any(q.get("type") == "group" for q in e["items"]):
+                todo, out = list(e["items"]), []
+                while todo:
+                    q = todo.pop(0)
+                    if q.get("type") == "group":
+                        todo[:0] = q["items"]
+                    else:
+                        out.append(q)
+                e["items"] = out
+                n += 1
+    return n
+
+
 def shift_el(el, dx, dy):
     """ROI 기준 좌표의 요소를 페이지 좌표로."""
     e = dict(el)
@@ -12117,6 +12135,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     stats["blocks"] = len(blocks_out)
     if pic_at is not None:
         flat = np.where(pic_at[..., None], pic_src, flat)
+    single_groups([z_ for *_, z_ in layers])
     write_svg(out_svg, W, H, page_mm, layers, flat if embed_reference else None, review)
     try:
         _edit.save_elements(os.path.dirname(os.path.abspath(out_svg)), W, H, page_mm, layers, review, blocks_out)

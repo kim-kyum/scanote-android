@@ -261,6 +261,61 @@ def _unruled(soft, s):
     return out
 
 
+def undot(texts, images, gray, s, W, H):
+    """사진으로 남긴 흐린 낱말 바로 앞의 글 끝에 붙은 마침표('달보다. 훨씬'): 그 자리에 점의 잉크가 없으면 뗀다. 뗀 수"""
+    n, soft = 0, cv2.GaussianBlur(gray, (0, 0), 0.04 * s)
+    I = [edit.bbox(im, W, H) for im in images]
+    for e in texts:
+        t, z = e["text"].rstrip(), e["size"]
+        if e.get("rot") or len(t) < 3 or t[-1] not in ".," or t[-2] in ".,)" or not any(-0.4 * z < b[0] - edit._right(e) < 1.3 * z and b[1] < e["y"] - 0.3 * z < b[3] for b in I):
+            continue
+        x0, x1 = edit.char_layout(e)[0][len(t) - 1]
+        y0, y1 = int(e["y"] - 0.22 * z), int(e["y"] + 0.12 * z)
+        a = soft[y0:y1, max(0, int(x0 - 0.05 * z)):int(x1 + 0.15 * z)]
+        L = soft[int(e["y"] - 0.8 * z):y1, int(max(e["x"], x0 - 4 * z)):int(x0 - 0.1 * z)]
+        if a.size < 6 or L.size < 50:
+            continue
+        paper, ink = float(np.percentile(L, 92)), float(np.percentile(L, 8))
+        if paper - float(a.min()) < 0.4 * (paper - ink):
+            e.update(text=t[:-1], fit=None)
+            n += 1
+    return n
+
+
+def faint(texts, maths, images, pools, gray, s, W, H):
+    """쪽 끝에 홀로 선 흐린 글자(쪽 번호 '43')가 옅은 획 토막 하나로만 남은 것: 토막을 걷고 그 자리의 스캔을 둔다. 넣은 수"""
+    soft, n = cv2.GaussianBlur(gray, (0, 0), 0.05 * s), 0
+    T = [edit.bbox(e, W, H) for e in list(texts) + list(maths) + list(images)]
+    for e in [e for z in pools for e in z if e.get("type") in ("group", "path") and "table" not in e]:
+        b = edit.bbox(e, W, H)
+        w, h = b[2] - b[0], b[3] - b[1]
+        a = [int(max(0, b[0] - 1.6 * s)), int(max(0, b[1] - 0.9 * s)), int(min(W, b[2] + 1.6 * s)), int(min(H, b[3] + 0.9 * s))]
+        if max(w, h) > 1.4 * s or min(w, h) < 2 or not (b[1] > 0.88 * H or b[3] < 0.1 * H) or a[0] < 4 or a[2] > W - 4 or a[3] > H - 4 or a[1] < 4 \
+                or any(min(q[2], a[2]) > max(q[0], a[0]) and min(q[3], a[3]) > max(q[1], a[1]) for q in T):
+            continue
+        z = soft[a[1]:a[3], a[0]:a[2]].astype(np.float32)
+        p = float(np.percentile(z, 90))
+        if p - z.min() < 25 or p - z.min() > 110:          # 또렷한 획은 그대로
+            continue
+        on = cv2.morphologyEx((z < p - 10).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((max(3, int(0.3 * s)),) * 2, np.uint8))
+        k, cc, st, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
+        ids = np.unique(cc[max(0, int(b[1]) - a[1]):int(b[3]) - a[1] + 1, max(0, int(b[0]) - a[0]):int(b[2]) - a[0] + 1])
+        ids = [i for i in ids if i]
+        if not ids:
+            continue
+        x0, y0 = min(st[i][0] for i in ids), min(st[i][1] for i in ids)
+        x1, y1 = max(st[i][0] + st[i][2] for i in ids), max(st[i][1] + st[i][3] for i in ids)
+        if not 0.5 * s < y1 - y0 < 1.4 * s or not 0.3 * s < x1 - x0 < 3 * s or ppocr.sharpness(_soft(gray, (a[0] + x0, a[1] + y0, a[0] + x1, a[1] + y1))) >= 0.3:
+            continue
+        x0, y0, x1, y1 = a[0] + x0 - 4, a[1] + y0 - 4, a[0] + x1 + 4, a[1] + y1 + 4
+        q = np.clip(gray[y0:y1, x0:x1].astype(np.float32) * 255.0 / max(60.0, p - 6), 0, 255).astype(np.uint8)
+        images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=int(x0), y=int(y0), bgr=cv2.merge([q] * 3), alpha=np.full(q.shape, 255, np.uint8)))
+        T.append((x0, y0, x1, y1))
+        _drop(pools, (x0 - 2, y0 - 2, x1 + 2, y1 + 2), W, H)
+        n += 1
+    return n
+
+
 def patches(texts, maths, images, pools, gray, u, W, H, read, S):
     """초점이 나가 끝내 못 읽은 낱말: 뭉개진 얼룩으로 따라 그리지 않고 그 자리의 스캔을 그대로 둔다(사용자: "안 될 것 같으면 그냥 그 사진을"). 넣은 수"""
     e0 = leftovers._body(texts)
@@ -372,11 +427,13 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
             x0, y0, x1, y1 = c[0] - 3, c[1] - 3, c[2] + 3, c[3] + 3
             z = gray[y0:y1, x0:x1].astype(np.float32)
             z = np.clip(z * 255.0 / max(60.0, float(np.percentile(z, 90)) - 8), 0, 255).astype(np.uint8)
-            if (z < 190).mean() < 0.012:                   # 글씨가 없는 빈 종이다(밑줄 위의 빈칸)
+            if (z < 222).mean() < 0.012:                   # 글씨가 없는 빈 종이다(밑줄 위의 빈칸)
                 continue
             images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=int(x0), y=int(y0), bgr=cv2.merge([z] * 3), alpha=np.full(z.shape, 255, np.uint8)))
         _drop(pools, (b[0] - 0.12 * s, b[1] - 0.2 * s, b[2] + 0.12 * s, b[3] + 0.2 * s), W, H)
         n += 1
+    n += faint(texts, maths, images, pools, gray, s, W, H)
+    undot(texts, images, gray, s, W, H)
     for im in held:                                        # 다시 오리지 못한 것은 처음 것 그대로
         b = edit.bbox(im, W, H)
         if any(q[0] - 3 <= (b[0] + b[2]) / 2 <= q[2] + 3 and q[1] <= (b[1] + b[3]) / 2 <= q[3] for q in T):
