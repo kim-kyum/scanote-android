@@ -6988,6 +6988,42 @@ def _one_size(els):
     return n
 
 
+def not_light(texts, faces, gray):
+    """옅게 찍힌 쪽은 색 면으로 가른 획이 가늘어져 본문이 통째로 '아주 가는' 굵기로 골라졌다(마루 부리 ExtraLight, 1061).
+    스캔의 명암 그대로 본 획과 견줘 보통 굵기가 더 맞으면 그 글꼴의 줄을 모두 보통으로. 바꾼 줄의 수"""
+    import ranked
+    by, n = defaultdict(list), 0
+    for el in texts:
+        if el["face"].weight < 350 and el.get("fit") is not None and el["fit"].result is not None and not getattr(el["fit"], "lock_face", False):
+            by[id(el["face"])].append(el)
+    for els in by.values():
+        own = els[0]["face"]
+        reg = next((q for q in faces if q.family == own.family and q.weight == 400 and q.italic == own.italic), None)
+        ev = sorted((e for e in els if len(e["text"].replace(" ", "")) >= 6), key=lambda e: -len(e["text"]))[:6]
+        if reg is None or not ev:
+            continue
+        d = []
+        for el in ev:
+            f = el["fit"]
+            s, x0 = ranked.gray_line(gray, (f.x0, f.y0, f.x0 + f.W, f.y0 + f.H))
+            if s is None or not (s > 0.4).any() or not face_ok(reg, set(scripts_of(el["text"])), el["text"]):
+                continue
+            ys, xs = np.nonzero(s > 0.4)
+            g = LineFit(el["text"], el["text"].split(" "), s[ys.min():ys.max() + 1, xs.min():xs.max() + 1], x0 + int(xs.min()), f.y0 + int(ys.min()))
+            v = [None if r is None else r["score"] - g.mass_off(r) for r in (g.fine(reg), g.fine(own))]
+            if None not in v:
+                d.append(v[0] - v[1])
+        if not d or float(np.median(d)) <= 0.0:
+            continue
+        for el in els:
+            rr = el["fit"].fine(reg) if face_ok(reg, set(scripts_of(el["text"])), el["text"]) else None
+            if rr is not None:
+                el.update(face=reg, size=rr["size"], x=rr["x"], y=rr["y"], wsp=rr["wsp"], score=rr["score"])
+                el["fit"].result = rr
+                n += 1
+    return n
+
+
 def unify_blocks(blocks, fits, texts, stats):
     """한 글상자 안의 글자 줄은 글꼴·크기·색이 분명히 다르지 않으면 하나로 맞춘다.
     - 글꼴: 글상자에서 가장 많이(글자 수×일치도) 쓰인 글꼴로 다른 줄도 그려 보고, 겹침이 거의 줄지 않으면(글자 수에 따른 여유 안) 바꾼다.
@@ -10331,7 +10367,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if LINE_READER is not None:
         try:
             import ranked
-            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.numerals(fits) + ranked.cases(fits) + ranked.latin(fits) + ranked.circled(fits) + ranked.heads(fits, nums) + ranked.sequence(fits) + ranked.gaps(fits) + ranked.exam(fits) + ranked.choices(fits)
+            a_, b_ = ranked.hold(fits, None), ranked.symbols(fits) + ranked.romans(fits) + ranked.numerals(fits) + ranked.cases(fits) + ranked.latin(fits) + ranked.circled(fits) + ranked.heads(fits, nums) + ranked.sequence(fits) + ranked.bogi(fits) + ranked.gaps(fits) + ranked.exam(fits) + ranked.choices(fits)
             if a_ or b_:
                 log(f"    또렷이 읽은 글자 {a_}개 되돌림, 기호 {b_}개를 그려 보고 바꿈")
         except Exception as e:
@@ -10781,6 +10817,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    (쪽 종류 나누기 실패: {type(e).__name__}: {e})")
     if BLOCK_UNIFY and texts:
         neighbor_fonts(texts, faces, stats, tie=tie_)
+        try:
+            n_ = not_light(texts, faces, cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY))
+            if n_:
+                log(f"    옅게 찍혀 가는 글꼴로 본 {n_}줄을 보통 굵기로")
+        except Exception as e:
+            log(f"    ! 굵기 다시 보기 실패({type(e).__name__}: {str(e)[:80]})")
         unify_blocks(blocks, fits_all, texts, stats)
         try:
             unify_roles(texts, faces, stats)

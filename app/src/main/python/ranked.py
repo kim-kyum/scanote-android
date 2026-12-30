@@ -411,6 +411,11 @@ def latin(fits):
         r = getattr(f, "result", None)
         if r is None or r["score"] < 0.6 or len(re.findall("[a-z]", f.text)) < 8:
             continue
+        t = re.sub(r"(?<=[a-z])[′'’] ?s ?(?=[a-z]{3})", "’s ", f.text)      # insect′shead → insect’s head
+        t = t if t == f.text or r["face"].supports("’") else t.replace("’", "'")
+        if t != f.text and _try(f, [(t, r["face"], r["s"], d) for d in {r["d"], 0.0}], r, 0.06, free=True):
+            r = f.result
+            n += 1
         for m in list(re.finditer(r"(?<![\w.])[A-Za-z0-9]+(?![\w])", f.text)):
             w = m.group()
             q = re.fullmatch(r"([0-9])([a-z]{2,})|([A-Za-z]?[a-z]+)([0-9])([a-z]+)", w)
@@ -760,6 +765,31 @@ def sequence(fits):
             continue
         r = f.result
         n += _try(f, [(CIRC[k - 1] + q + t[m.end():].strip(), r["face"], r["s"], d) for q in (" ", "") for d in {r["d"], 0.0}], r, 0.2, free=True)
+    return n
+
+
+_BOGI = re.compile(r"(그|[ㄱㄴㄷㄹ7LCcEeTt]|\[|=)(\s?[.,]\s?|\s+)(?=\S)")
+
+
+def bogi(fits):
+    """<보기>의 ㄱ. ㄴ. ㄷ.도 차례대로 온다: ㄴ. 바로 위의 '그 '나 '7.'은 ㄱ., ㄴ. 아래에 또 나온 'ㄴ.'은 ㄷ.이다(1061)"""
+    ok = sorted((f for f in fits if getattr(f, "result", None)), key=lambda f: f.y0)
+    H = [(f, m) for f, m in ((f, _BOGI.match(f.text)) for f in ok) if m and len(f.text) > m.end() + 2 and re.search("[가-힣]", f.text)]
+    real = lambda q: q is not None and q[1].group(1) in "ㄱㄴㄷㄹ" and "." in q[1].group(2)
+    n = 0
+    for k, (f, m) in enumerate(H):
+        col = [q for q in H if q[0] is not f and abs(q[0].x0 - f.x0) < 0.7 * max(q[0].H, f.H)]
+        up = next((q for q in reversed(col) if 0 < f.y0 - q[0].y0 < 5.5 * f.H), None)
+        dn = next((q for q in col if 0 < q[0].y0 - f.y0 < 5.5 * f.H), None)
+        a, b, c = up[1].group(1) if real(up) else "", dn[1].group(1) if real(dn) else "", m.group(1)
+        want = "ㄱ" if b == "ㄴ" and not a and c in "그7TtㄴL" else "ㄴ" if a == "ㄱ" and c in "LlCㄷㄱ" and b in ("ㄷ", "") and c != "ㄷ" else \
+            "ㄷ" if a == "ㄴ" and c in "ㄴLCcEe[=" and b in ("ㄹ", "") else ""
+        if not want or want == c and "." in m.group(2):
+            continue
+        r = f.result
+        if _try(f, [(want + s + f.text[m.end():], r["face"], r["s"], d) for s in (". ", ".") for d in {r["d"], 0.0}], r, 0.12, free=True):
+            H[k] = (f, _BOGI.match(f.text) or m)
+            n += 1
     return n
 
 
@@ -1156,13 +1186,15 @@ def ghosts(texts, pools, W, H):
     for pool in pools:
         for g in list(pool):
             it = g["items"] if g["type"] == "group" else [g]
-            if not it or len(it) > 4 or any(q["type"] not in ("path", "line") or not _tone(q)[0] or int(np.asarray(q["bgr"]).max()) > 165 for q in it):
+            if not it or len(it) > 4 or any(q["type"] not in ("path", "line") or not _tone(q)[0] or int(np.asarray(q["bgr"]).max()) > 200 for q in it):
                 continue
             b = edit.bbox(g, W, H)
             w, h, cx, cy = b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            pale = max(int(np.asarray(q["bgr"]).max()) for q in it) > 165
             for e, t in L:
                 s = e["size"]
-                if not (t[0] < cx < t[2] and e["y"] - 0.9 * s < cy < e["y"] + 0.12 * s and w < 1.15 * s and 0.2 * s < h < 1.1 * s):
+                sure = e["score"] >= 0.8                       # 잘 맞는 줄이면 두 글자에 걸친 조각(낱말의 '낱말')과 옅은 조각까지(1061)
+                if not (t[0] < cx < t[2] and e["y"] - 0.9 * s < cy < e["y"] + 0.12 * s and w < (2.4 if sure else 1.15) * s and 0.2 * s < h < 1.1 * s) or pale and not sure:
                     continue
                 c = next((ch for ch, x in zip(e["text"], edit.char_layout(e)[0]) if x[0] <= cx < x[1]), " ")
                 A = edit._el_alpha(e, W, H) if c.strip() else None

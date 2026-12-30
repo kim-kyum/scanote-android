@@ -43,6 +43,7 @@ CASES = [                      # (인쇄된 글, 읽은 글, 글꼴, 굵기, 바
     ("여기서 x는 시간을 뜻한다.", "여기서 x는 시간을 뜻한다.", "HCR Batang", 400, "여기서 x는 시간을 뜻한다."),
     ("여기서 x는 시간을 뜻한다.", "여기서 X는 시간을 뜻한다.", "HCR Batang", 400, "여기서 x는 시간을 뜻한다."),
     ("② -1", "② -1", "HCR Batang", 400, "② -1"),
+    ("a thin part on an insect's head", "a thin part on an insect′shead", "Pretendard", 400, "a thin part on an insect's head"),
     ("ㄱ. ㉠과 ㉡의 합은 3이다.", "ㄱ. ㉠과 ㄴ의 합은 3이다.", "HCR Batang", 400, "ㄱ. ㉠과 ㉡의 합은 3이다."),
 ]
 
@@ -51,9 +52,9 @@ def main():
     bad = 0
     for real, read, fam, w, want in CASES:
         f = line(real, read, fam, w)
-        for rule in (ranked.romans, ranked.numerals, ranked.cases, ranked.circled, lambda q: ranked.heads(q, []), ranked.exam):
+        for rule in (ranked.romans, ranked.numerals, ranked.cases, ranked.circled, ranked.latin, lambda q: ranked.heads(q, []), ranked.exam):
             rule([f])
-        ok = f.text == want
+        ok = f.text.replace("’", "'") == want
         bad += not ok
         print("OK  " if ok else "틀림", read, "→", f.text, "" if ok else f"(바람: {want})")
     # (가)의 짝 (4) → (나)
@@ -61,6 +62,15 @@ def main():
     ranked.circled(L)
     bad += L[1].text != "(나)"
     print("(4) →", L[1].text)
+    # 보기 ㄱ. ㄴ. ㄷ.의 차례
+    real = ["ㄱ. ㉠과 ㉡의 합은 3이다.", "ㄴ. 성질이 비슷하다.", "ㄷ. 이온 결합 물질이다."]
+    L = [line(t, q, "HCR Batang", y0=60 * i) for i, (t, q) in enumerate(zip(real, ["그 ㉠과 ㉡의 합은 3이다.", "ㄴ. 성질이 비슷하다.", "ㄴ. 이온 결합 물질이다."]))]
+    ranked.bogi(L)
+    bad += [f.text for f in L] != real
+    print("보기 차례", [f.text for f in L])
+    L = [line(t, t, "HCR Batang", y0=60 * i) for i, t in enumerate(["그 사람은 갔다.", "나는 남았다.", "ㄴ. 성질이 비슷하다.", "ㄷ. 결합이다."])]
+    ranked.bogi(L[:2])
+    bad += L[0].text != "그 사람은 갔다."
     # 그 기호가 없는 글꼴로는 문단을 맞추지 않는다
     mb, need = face("MaruBuri"), {"hangul"} & set(face("MaruBuri").scripts)
     for t in ("위도가 φ인 지점", "적위 δ를 이용하여", "그림 Ⅲ-7"):
