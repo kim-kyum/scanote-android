@@ -1,0 +1,19 @@
+name: unwarp-model
+# 종이 찾기·펴기 모델을 만든 사진으로 이어 배운다(ci/uw). uw-train 가지에 올릴 때만 돈다. 결과는 ci-uw 가지에
+on:
+  push:
+    branches: [uw-train]
+permissions:
+  contents: write
+concurrency:
+  group: uw
+  cancel-in-progress: true
+jobs:
+  r1:
+    uses: ./.github/workflows/uw_round.yml
+    with: { n: 1, span: "0 0.5" }
+  r2:
+    needs: r1
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/uw_round.yml
+    with: { n: 2, span: "0.5 1" }

@@ -1,0 +1,98 @@
+name: uw-round
+# uw.yml이 부르는 한 회: 여덟 대가 서로 다른 사진으로 배우고 값을 평균 낸다
+on:
+  workflow_call:
+    inputs:
+      n: { type: number, required: true }
+      span: { type: string, required: true }
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        w: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<3" pillow opencv-python-headless onnx onnxruntime
+      - uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
+      - name: Fonts and model
+        run: |
+          mkdir -p ci-out base
+          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > /dev/null 2>&1 || true
+          curl -fsSL --retry 3 -o base/uvdoc.onnx https://huggingface.co/PaddlePaddle/UVDoc_onnx/resolve/main/inference.onnx
+          python ci/uvdoc_cut.py base/uvdoc.onnx base/unwarp.onnx
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.n > 1 }}
+        with:
+          pattern: uwavg-*
+          path: prev
+      - name: Learn
+        run: |
+          cd ci/uw
+          set -o pipefail
+          I=$(ls ../../prev/uwavg-$(( ${{ inputs.n }} - 1 ))/last.npz ../../prev/last.npz 2>/dev/null | head -1) || true
+          A="--model ../../base/unwarp.onnx --fonts ../../app/src/main/assets/fonts"
+          python train_uw.py $A --out ../../ci-out --seed ${{ inputs.n }}${{ matrix.w }} --span ${{ inputs.span }} --minutes 85 ${I:+--init $I} 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uw${{ inputs.n }}-${{ matrix.w }}
+          path: |
+            ci-out/last.npz
+            ci-out/train.txt
+          retention-days: 3
+  average:
+    needs: learn
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<3" pillow opencv-python-headless onnx onnxruntime
+      - uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
+      - name: Fonts and model
+        run: |
+          mkdir -p ci-out base
+          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > /dev/null 2>&1 || true
+          curl -fsSL --retry 3 -o base/uvdoc.onnx https://huggingface.co/PaddlePaddle/UVDoc_onnx/resolve/main/inference.onnx
+          python ci/uvdoc_cut.py base/uvdoc.onnx base/unwarp.onnx
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: uw${{ inputs.n }}-*
+          path: got
+      - name: Average and score
+        run: |
+          cd ci/uw
+          set -o pipefail
+          python train_uw.py --model ../../base/unwarp.onnx --fonts ../../app/src/main/assets/fonts --out ../../ci-out --n 150 --avg ../../got/*/last.npz 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt
+          for f in ../../got/*/train.txt; do echo "== $f"; grep '분 \|배운 뒤\|걸음' $f | tail -4; done >> ../../ci-out/train.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uwavg-${{ inputs.n }}
+          path: ci-out/last.npz
+          retention-days: 3
+      - name: Push results
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/push_results.sh ci-uw ci-out
