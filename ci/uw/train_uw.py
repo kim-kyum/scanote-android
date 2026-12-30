@@ -50,7 +50,11 @@ class Net(torch.nn.Module):
                 p = [int(q) for q in v[1]]; n = len(p) // 2
                 q = [z for d in range(n - 1, -1, -1) for z in (p[d], p[d + n])]
                 md = a.get("mode", b"constant").decode()
-                r = TF.pad(v[0], q) if md == "constant" else TF.pad(v[0], q[:4], mode={"edge": "replicate", "reflect": "reflect"}[md])
+                if md == "constant": r = TF.pad(v[0], q)
+                else:                                                # 5차원 그림(paddle의 pad3d)은 4차원으로 펴서 채운다. 앞쪽 차원은 채울 것이 없어야 한다
+                    assert not any(q[4:]), q
+                    h = v[0].shape; r = TF.pad(v[0].flatten(0, -4) if len(h) > 4 else v[0], q[:4], mode={"edge": "replicate", "reflect": "reflect"}[md])
+                    r = r.reshape(*h[:-2], *r.shape[-2:])
             elif t == "Shape": r = torch.tensor(v[0].shape)
             elif t == "Slice":
                 r = v[0]
@@ -112,17 +116,26 @@ def main():
     for a in ("model", "fonts", "out", "init"): ap.add_argument("--" + a, default="")
     ap.add_argument("--minutes", type=float, default=5); ap.add_argument("--lr", type=float, default=2e-4); ap.add_argument("--bs", type=int, default=4)
     ap.add_argument("--n", type=int, default=60); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--span", type=float, nargs=2, default=(0, 1))
-    ap.add_argument("--avg", nargs="*", default=[])
+    ap.add_argument("--avg", nargs="*", default=[]); ap.add_argument("--check", type=int, default=0)
     o = ap.parse_args()
-    os.makedirs(o.out, exist_ok=True); cv2.setNumThreads(1); torch.manual_seed(o.seed)
+    if o.out: os.makedirs(o.out, exist_ok=True)
+    cv2.setNumThreads(1); torch.manual_seed(o.seed)
     m = onnx.load(o.model); net = Net(m)
     import onnxruntime as ort
-    T = tests(gen_uw.Pages(o.fonts, 4242, 24), o.n)
-    x = np.stack([(b[0].astype(np.float32) / 255).transpose(2, 0, 1) for b in T["spread"][:2]])
+    if o.check:                                                    # 글꼴을 받기 전에: 옮긴 모델이 원래와 같고 기울기가 흐르는가
+        q = np.random.default_rng(1)
+        x = np.stack([cv2.GaussianBlur(q.random((712, 488, 3), np.float32), (0, 0), 9) for _ in range(2)]).transpose(0, 3, 1, 2)
+        x = (x - x.min()) / (x.max() - x.min())
+    else:
+        T = tests(gen_uw.Pages(o.fonts, 4242, 24), o.n)
+        x = np.stack([(b[0].astype(np.float32) / 255).transpose(2, 0, 1) for b in T["spread"][:2]])
     with torch.no_grad(): a = np.stack([net(torch.from_numpy(z[None])).numpy().reshape(2, 45, 31) for z in x])
     b = np.stack([ort.InferenceSession(o.model).run([OUT], {"image": z[None]})[0].reshape(2, 45, 31) for z in x])
     print("옮긴 모델과 원래 모델의 가장 큰 차이", float(np.abs(a - b).max()), "배우는 값", sum(p.numel() for p in net.p if p.requires_grad), flush=True)
     assert np.abs(a - b).max() < 2e-3
+    if o.check:
+        g = net(torch.from_numpy(x)); g.square().mean().backward()
+        print("두 장 한꺼번에", tuple(g.shape), "차이", float(np.abs(g.detach().numpy().reshape(2, 2, 45, 31) - a).max()), "기울기 없는 값", sum(p.requires_grad and p.grad is None for p in net.p)); return
     ev(o.model, T, "배우기 전")
     if o.avg:
         Z = [np.load(p) for p in o.avg]

@@ -22,16 +22,25 @@ jobs:
         run: |
           pip install -q torch --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<3" pillow opencv-python-headless onnx onnxruntime
-      - uses: actions/cache@v4
+      - name: Model
+        run: |
+          mkdir -p ci-out base
+          curl -fsSL --retry 3 -o base/uvdoc.onnx https://huggingface.co/PaddlePaddle/UVDoc_onnx/resolve/main/inference.onnx
+          python ci/uvdoc_cut.py base/uvdoc.onnx base/unwarp.onnx
+          cd ci/uw && python train_uw.py --model ../../base/unwarp.onnx --check 1 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt; exit ${PIPESTATUS[0]}
+      - id: fc
+        uses: actions/cache/restore@v4
         with:
           path: app/src/main/assets/fonts
           key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
-      - name: Fonts and model
-        run: |
-          mkdir -p ci-out base
-          [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > /dev/null 2>&1 || true
-          curl -fsSL --retry 3 -o base/uvdoc.onnx https://huggingface.co/PaddlePaddle/UVDoc_onnx/resolve/main/inference.onnx
-          python ci/uvdoc_cut.py base/uvdoc.onnx base/unwarp.onnx
+      - name: Fonts
+        run: '[ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > /dev/null 2>&1 || true'
+      - if: steps.fc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: app/src/main/assets/fonts
+          key: fonts-${{ hashFiles('ci/fetch_fonts.sh', 'ci/fonts.txt') }}
       - uses: actions/download-artifact@v4
         if: ${{ inputs.n > 1 }}
         with:
