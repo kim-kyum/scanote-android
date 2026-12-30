@@ -220,6 +220,23 @@ def render(r, F, t, size):
     return a[:, :int(x + S)] if k == 1 else cv2.resize(a[:, :int(x + S)], None, fx=k, fy=1, interpolation=cv2.INTER_AREA)
 
 
+def bokeh(r, u):
+    """렌즈 초점이 어긋난 번짐: 속이 옅은 타원 고리이거나, 조금 떨어진 두 점(한쪽이 더 진하기도 하다)"""
+    a = r.uniform(3, 7.5) * u
+    e, t = a * r.uniform(.3, 1), r.gauss(0, .35) if r.random() < .8 else r.uniform(0, math.pi)
+    n = 2 * int(math.ceil(a / 2)) + 3
+    y, x = np.mgrid[:n * 6, :n * 6].astype(np.float32)
+    x, y = (x + .5) / 6 - n / 2, (y + .5) / 6 - n / 2
+    x, y = x * math.cos(t) + y * math.sin(t), y * math.cos(t) - x * math.sin(t)
+    if r.random() < .6:
+        d = (x / (a / 2)) ** 2 + (y / (e / 2)) ** 2
+        k = (d <= 1) * (np.where(d > r.uniform(.2, .6), 1, r.uniform(0, .6)))
+    else:
+        k = (np.hypot(x - a / 2 + .5, y) < .8) * 1.0 + (np.hypot(x + a / 2 - .5, y) < .8) * r.uniform(.4, 1)
+    k = cv2.resize(k.astype(np.float32), (n, n), interpolation=cv2.INTER_AREA)
+    return k / max(1e-6, k.sum())
+
+
 def spoil(r, a, size, hard):
     """인쇄 → 찍기 → 펴기에서 생기는 흠. a: 두 배 크기 잉크. 돌려주는 것: 회색 그림(0..255)과 글자 상자"""
     rs = np.random.RandomState(r.randint(0, 2 ** 31 - 1))
@@ -265,6 +282,8 @@ def spoil(r, a, size, hard):
         b = cv2.GaussianBlur(b, (0, 0), max(.3, sg * .6)) * (1 - g) + z * g
     else:
         b = cv2.GaussianBlur(b, (0, 0), max(.3, sg))
+    if r.random() < .12:        # 초점이 안 맞은 귀퉁이: 획이 두 겹(고리·쌍)으로 번진다(신문 목차, 사용자: "흐린 부분만 보정하는 방법이 없나?")
+        b = cv2.filter2D(b, -1, bokeh(r, u))
     if r.random() < .15:        # 손떨림
         n = r.randint(2, max(2, int(3 * u)) + 1)
         k = np.zeros((n, n), np.float32); cv2.line(k, (0, r.randint(0, n - 1)), (n - 1, r.randint(0, n - 1)), 1, 1)
