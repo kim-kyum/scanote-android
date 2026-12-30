@@ -615,3 +615,78 @@ def glue(texts, gray):
                 e["x"] += (left + right - e["x"] - edit._right(e)) / 2
                 out.append(t)
     return out
+
+
+def tops(texts, pools, W, H):
+    """막대그래프의 막대 위에 적힌 값들은 한 모양이다: 폭이 같고 바닥이 같은 막대 셋 이상 바로 위의 숫자들을 많은 쪽 글꼴·크기로. 고친 수"""
+    R = []
+
+    def look(z):
+        for e in z:
+            if e.get("type") == "group":
+                look(e["items"])
+            elif e.get("type") == "rect" and "table" not in e and not e.get("stroke") and e["h"] > 4:
+                R.append(e)
+    for z in pools:
+        look(z)
+    n, seen = 0, set()
+    for a in R:
+        if id(a) in seen:
+            continue
+        g = [b for b in R if abs(b["w"] - a["w"]) < 0.06 * a["w"] + 2 and abs(b["y"] + b["h"] - a["y"] - a["h"]) < 5]
+        seen |= {id(b) for b in g}
+        xs = sorted(b["x"] for b in g)
+        if len(g) < 3 or min((q - p for p, q in zip(xs, xs[1:])), default=0) < 0.8 * a["w"]:
+            continue
+        L = []
+        for b in g:
+            c = b["x"] + b["w"] / 2
+            k = [e for e in texts if re.fullmatch(r"[\d.,%]+", e["text"].strip()) and not e.get("rot") and abs((e["x"] + edit._right(e)) / 2 - c) < 0.2 * b["w"] and 0 <= b["y"] - e["y"] < 1.0 * e["size"]]
+            if len(k) == 1:
+                L.append(k[0])
+        if len(L) < 3:
+            continue
+        lab = max({e["face"].label for e in L}, key=lambda v: sum(e["face"].label == v for e in L))
+        same = [e for e in L if e["face"].label == lab]
+        if len(same) * 2 <= len(L):
+            continue
+        size, face, col = float(np.median([e["size"] for e in same])), same[0]["face"], same[0]["bgr"]
+        for e in L:
+            if e["face"].label != lab or abs(e["size"] / size - 1) > 0.01:
+                c = (e["x"] + edit._right(e)) / 2
+                e.update(face=face, size=size, bgr=col, fit=None, wsp=0.0)
+                e["x"] += c - (e["x"] + edit._right(e)) / 2
+                n += 1
+    return n
+
+
+def row(texts, shapes, W, H):
+    """한 줄만 든 상자의 낱말들(보기 상자의 'angle  distance  dark  direction')은 한 글꼴·한 크기·한 높이다. 고친 수"""
+    n = 0
+    for r in shapes:
+        if r.get("type") != "rect" or not r.get("stroke") or "table" in r:
+            continue
+        a, b, c, d = edit.bbox(r, W, H)
+        g = [e for e in texts if not e.get("rot") and not e.get("rise") and a < e["x"] and edit._right(e) < c and b < e["y"] - 0.3 * e["size"] < d]
+        if len(g) < 3 or d - b > 3.2 * float(np.median([e["size"] for e in g])):
+            continue
+        size, base = float(np.median([e["size"] for e in g])), float(np.median([e["y"] for e in g]))
+        kind = {bool(re.search("[가-힣]", e["text"])) for e in g}
+        if len(kind) > 1 or any(abs(e["y"] - base) > 0.2 * size or abs(e["size"] / size - 1) > 0.16 or not re.search(r"\w", e["text"]) for e in g):
+            continue
+        votes = {}
+        for e in g:
+            votes[e["face"].label] = votes.get(e["face"].label, 0) + len(e["text"])
+        lab = max(votes, key=votes.get)
+        if votes[lab] < 0.6 * sum(votes.values()):
+            continue
+        face = next(e["face"] for e in g if e["face"].label == lab)
+        for e in g:
+            if e["face"].label != lab or abs(e["size"] / size - 1) > 0.005 or abs(e["y"] - base) > 0.5:
+                if not all(face.supports(k) for k in e["text"] if not k.isspace()):
+                    continue
+                m = (e["x"] + edit._right(e)) / 2
+                e.update(face=face, size=size, y=base, fit=None, wsp=0.0)
+                e["x"] += m - (e["x"] + edit._right(e)) / 2
+                n += 1
+    return n

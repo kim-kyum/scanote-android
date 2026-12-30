@@ -112,5 +112,27 @@ g = draw(e)
 e[1]["bgr"] = c(0)
 onebox.alike(e, g)
 ok("같은 부류의 이름표", len({tuple(q["bgr"]) for q in e}) == 1 and e[1]["bgr"][0] == 110 and len({q["size"] for q in e}) == 1)
+
+# 7) 한 줄 상자의 낱말, 막대 위의 값
+bold = next(f for f in F if f.family == "Pretendard" and f.weight == 700)
+lora = next(f for f in F if f.family == "Lora" and f.weight == 400 and not f.italic)
+e = [dict(T(s, x, 200, 28), face=lora) for s, x in (("angle", 200), ("distance", 400), ("direction", 700))] + [T("dark", 600, 202, 27)]
+onebox.row(e, [dict(type="rect", x=100, y=165, w=900, h=50, stroke=1, sw=2, bgr=c(90))], W, H)
+ok("한 줄 상자", len({(q["face"].label, q["size"], q["y"]) for q in e}) == 1)
+R = [dict(type="rect", x=x, y=y, w=80.0, h=900.0 - y, rx=0.0, bgr=c(200)) for x, y in ((100, 300), (250, 500), (400, 700))]
+e = [dict(T(s, x, y, 24), face=bold) for s, x, y in (("181", 118, 294), ("122", 268, 494))] + [T("44", 425, 694, 22)]
+onebox.tops(e, [R], W, H)
+ok("막대 위의 값", e[2]["face"] is bold and e[2]["size"] == 24)
+
+# 8) 어두운 칸 속의 흰 글자
+import bands
+im = page()
+cv2.rectangle(im, (100, 100), (155, 138), (110, 110, 110), -1)
+from PIL import Image, ImageDraw
+p = Image.fromarray(im)
+ImageDraw.Draw(p).text((117, 130), "A", fill=(255, 255, 255), font=bold.pil(30), anchor="ls")
+e = [dict(T("본문에서 찾으시오.", 175, 130, 28), face=bold)]
+said = bands.badges(e, [[], []], cv2.cvtColor(np.asarray(p), 6), 1.0, W, H, lambda im: dict(words=["A"], conf=96, chars="A", probs=[0.96]), S)
+ok("칸 속의 흰 글자", said == ["A"] and e[-1]["text"] == "A" and abs(e[-1]["size"] - 30) < 4 and e[-1]["bgr"][0] == 255)
 print("모두 통과" if not bad else f"실패 {len(bad)}: {bad}")
 sys.exit(bool(bad))

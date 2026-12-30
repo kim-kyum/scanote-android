@@ -41,6 +41,10 @@ def _residue(texts, maths, images, gray, u, W, H, S):
     k = max(3, int(round(5 * u))) | 1
     ours = cv2.dilate(ours.astype(np.uint8), np.ones((k, k), np.uint8))
     ink = (gray < 178).astype(np.uint8)
+    # 밑줄 위에 얹힌 번호('___(1)___')는 밑줄과 한 덩어리가 된다: 길고 가는 가로선은 빼고 본다
+    far = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, int(75 * u)), np.uint8))
+    thick = cv2.morphologyEx(far, cv2.MORPH_OPEN, np.ones((max(4, int(7 * u)), 1), np.uint8))
+    ink[cv2.dilate(far & (1 - thick), np.ones((3, 1), np.uint8)) > 0] = 0
     for e in images:
         b = [int(v) for v in edit.bbox(e, W, H)]
         ink[max(0, b[1]):b[3] + 1, max(0, b[0]):b[2] + 1] = 0
@@ -371,6 +375,13 @@ def _lone(ink, b, t, F, sizes, texts):
     return (c, r) if m > 0.93 and m - other > 0.05 else None
 
 
+def _dark25(gray, b):
+    """상자 안 잉크의 진한 쪽 4분위"""
+    v = gray[max(0, int(b[1])):int(b[3]) + 1, max(0, int(b[0])):int(b[2]) + 1]
+    v = v[v < 190]
+    return float(np.percentile(v, 25)) if v.size > 15 else None
+
+
 def words(texts, maths, images, pools, gray, u, W, H, read, S):
     """놓은 글 목록"""
     e0 = leftovers._body(texts)
@@ -403,6 +414,10 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
             g = g[:-1] if t.startswith(m[1]) else g[1:]
             t, b = m[1], (min(q[0] for q in g), min(q[1] for q in g), max(q[2] for q in g), max(q[3] for q in g))
             ink = _soft(gray, b)
+        if len(t) == 1 and t in "①②③④⑤⑥⑦⑧⑨" and len(g) >= 3:       # 괄호와 숫자가 따로 떨어져 있으면 동그라미가 아니라 '(1)'이다
+            k = sorted(g)
+            if all(p[2] <= q[0] + 1 for p, q in zip(k, k[1:])):
+                t = "(%d)" % ("①②③④⑤⑥⑦⑧⑨".index(t) + 1)
         c = t.replace(" ", "")
         if not c:
             continue
@@ -436,6 +451,10 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
         e = dict(near, text=t, size=float(size), face=f, fit=None, score=float(m), wsp=float(ws), x=float(b[0] - q[0] / 200 * size), y=float(b[3] - q[3] / 200 * size))
         for k in ("id", "blk", "role", "ul", "st", "hl", "alts", "ctx"):
             e.pop(k, None)
+        d = _dark25(gray, b)                               # 회색으로 찍힌 빈칸 번호 '(1)': 둘레의 검은 글보다 뚜렷이 옅으면 회색으로
+        d0 = [v for v in (_dark25(gray, edit.bbox(k, W, H)) for k in sorted((k for k in texts if len(k["text"]) > 4 and max(k["bgr"]) < 40), key=lambda k: abs(k["y"] - e["y"]) + 0.3 * abs(k["x"] - e["x"]))[:3]) if v]
+        if d and len(d0) == 3 and d - float(np.median(d0)) > 38 and max(e["bgr"]) < 40:
+            e["bgr"] = np.array([int(np.clip(d - 58, 60, 130))] * 3, np.uint8)
         # 바로 뒤에 이어지는 줄의 앞토막('ㄷ' + '. B와 C로')이면 그 줄에 붙인다
         n_ = next((q_ for q_ in texts if abs(q_["y"] - e["y"]) < 0.16 * s and -0.12 * s < q_["x"] - edit._right(e) < 0.2 * s and all(q_["face"].supports(k) for k in t if k != " ")), None)
         if n_ is not None and abs(n_["size"] / size - 1) < 0.15:

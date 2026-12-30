@@ -11825,7 +11825,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         import sweep
         if LINE_READER is not None:
             t = time.time()
-            n_ = sweep.run(texts, maths, images, [shapes, unread, illus], gray_late, u, W, H, font_, LINE_READER.read, faces or [], sys.modules[__name__])
+            n_ = sweep.run(texts, maths, images, [shapes, unread, illus, hand], gray_late, u, W, H, font_, LINE_READER.read, faces or [], sys.modules[__name__])
             log(f"    빠진 글 훑기: {', '.join(map(str, n_))[:160] or '없음'} ({time.time() - t:.1f}s)")
             import bands
             n_ = bands.run(texts, (shapes, unread, illus), gray_late, W, H, LINE_READER.read, sys.modules[__name__])
@@ -11858,6 +11858,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     try:
         import onebox
         import bands
+        n_ = bands.badges(texts, [shapes, unread, illus, hand], gray_late, u, W, H, LINE_READER.read, sys.modules[__name__])
+        if n_:
+            log(f"    어두운 칸 속의 흰 글자: {', '.join(n_)[:80]}")
         n_ = bands.even(texts, gray_late)
         if n_:
             log(f"    한 띠에 나란한 글 {n_}개를 한 크기로")
@@ -11983,6 +11986,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 점을 이은 그림 다시 세우기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import onebox
+        n_ = onebox.row(texts, shapes + rules, W, H)
+        if n_:
+            log(f"    한 줄 상자의 낱말 {n_}개를 한 모양으로")
         n_ = onebox.alike(texts, gray_late)
         if n_:
             log(f"    같은 부류의 이름표 {n_}개를 한 모양으로")
@@ -11994,6 +12000,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    스캔과 다르게 그려진 그림 {w_}×{h_}({100 * k_:.0f}%)을 사진으로")
     except Exception as e:
         log(f"    ! 그림 마지막 검사 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import onebox
+        n_ = onebox.tops(texts, [shapes, illus], W, H)
+        if n_:
+            log(f"    막대 위의 값 {n_}개를 옆 막대의 값과 같은 모양으로")
+    except Exception as e:
+        log(f"    ! 막대 값 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
     for m_ in maths:                                       # 식에 넣은 큰 중괄호가 선·그림으로도 남은 것
         b_ = m_.pop("_brace", None)
         if b_:

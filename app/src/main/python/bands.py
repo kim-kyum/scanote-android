@@ -162,3 +162,78 @@ def even(texts, gray):
                 q["x"] = (l + r) / 2 - (edit._right(q) - q["x"]) / 2
             n_ += 1
     return n_
+
+
+def badges(texts, pools, gray, u, W, H, read, S):
+    """제목 앞 작은 어두운 칸 속의 흰 글자('A 본문에서 알맞은…'): 뒤집어 읽어 흰 글로 놓는다. 놓은 글 목록"""
+    import cv2
+    import sweep
+    import variables
+    n, cc, st, _ = cv2.connectedComponentsWithStats((cv2.GaussianBlur(gray, (0, 0), 0.8 * u) < 168).astype(np.uint8), connectivity=8)
+    done, plate, T = [], [], [edit.bbox(e, W, H) for e in texts if not e.get("rot")]
+    for x, y, w, h, a in st[1:]:
+        if not (22 * u < w < 95 * u and 20 * u < h < 52 * u) or a < 0.6 * w * h or x < 4 or y < 4 or x + w > W - 4:
+            continue
+        cy = y + h / 2
+        if any(min(b[2], x + w) - max(b[0], x) > 0.25 * min(w, b[2] - b[0]) and b[1] < cy < b[3] for b in T):
+            continue                                       # 이미 읽었다
+        head = min((e for e in texts if not e.get("rot") and abs(e["y"] - 0.36 * e["size"] - cy) < 0.35 * h and 0 < e["x"] - x - w < 2.2 * e["size"] and len(e["text"]) > 3), key=lambda e: e["x"], default=None)
+        if head is None:
+            continue
+        m = max(2, int(0.1 * h))
+        z = gray[y + m:y + h - m, x + m:x + w - m].astype(np.float32)
+        lo, hi = float(np.percentile(z, 25)), float(np.percentile(z, 99))
+        if hi - lo < 60:
+            continue
+        on = (z > lo + 0.5 * (hi - lo)).astype(np.uint8)
+        k, c2, s2, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
+        keep = [i for i in range(1, k) if s2[i][0] > 0 and s2[i][1] > 0 and s2[i][0] + s2[i][2] < on.shape[1] and s2[i][1] + s2[i][3] < on.shape[0] and s2[i][4] > 5 * u * u]      # 칸 가장자리에 닿은 흰 자리는 글자가 아니다
+        if not keep:
+            continue
+        b0, b1 = min(s2[i][0] for i in keep), min(s2[i][1] for i in keep)
+        b2, b3 = max(s2[i][0] + s2[i][2] for i in keep), max(s2[i][1] + s2[i][3] for i in keep)
+        if not 0.3 * h < b3 - b1 < 0.85 * h:
+            continue
+        im = np.full((b3 - b1 + 16, b2 - b0 + 16), 255.0, np.float32)
+        im[8:-8, 8:-8] = 255 - np.clip((z[b1:b3, b0:b2] - lo) / (hi - lo), 0, 1) * 235
+        t, conf, _ = sweep._read(im.astype(np.uint8), (3, 3, im.shape[1] - 3, im.shape[0] - 3), read)
+        t = t.strip()
+        t = {"0": "O"}.get(t, t) if any(re.fullmatch("[A-Z]", q[0]["text"]) for q in done) else t
+        if not re.fullmatch(r"[A-Z가-힣]|\d{1,2}|[A-Z가-힣]{2}", t) or conf < 70 or not head["face"].supports(t[0]):
+            continue
+        q = variables.tight(head["face"], t)
+        if not q or q[3] <= q[1]:
+            continue
+        s = (b3 - b1) * 200.0 / (q[3] - q[1])
+        e = dict(type="text", text=t, face=head["face"], size=float(s), wsp=0.0, fit=None, rot=None, score=conf / 100, lang=head.get("lang"), locl=False, fallback=False, bgr=np.array([255] * 3, np.uint8),
+                 x=float(x + m + (b0 + b2) / 2 - (q[0] + q[2]) / 400 * s), y=float(y + m + b3 - q[3] / 200 * s))
+        done.append((e, (x + m + b0, y + m + b1, x + m + b2, y + m + b3)))
+        plate.append((int(x), int(y), int(w), int(h), lo))
+    if len(done) > 2:                                      # 나란한 칸들의 글자는 한 크기
+        s = float(np.median([e["size"] for e, _ in done]))
+        for e, b in done:
+            if abs(e["size"] / s - 1) < 0.25:
+                r = edit._right(e) - e["x"]
+                e["x"] += r * (1 - s / e["size"]) / 2
+                e["y"] += 0.36 * (s - e["size"])
+                e["size"] = s
+    mw, mh = (float(np.median([p[i] for p in plate])) if plate else 0 for i in (2, 3))
+    even_ = len(plate) >= 3 and all(abs(p[2] / mw - 1) < 0.15 and abs(p[3] / mh - 1) < 0.15 for p in plate)
+    tone = []
+
+    def fills(z):
+        for e in z:
+            if e.get("type") == "group":
+                yield from fills(e["items"])
+            elif e.get("bgr") is not None and not e.get("stroke") and isinstance(e["bgr"], np.ndarray) and e["bgr"].ndim == 1:
+                yield e
+    for x, y, w, h, _ in plate:
+        c = [(edit.bbox(e, W, H), e["bgr"]) for z in pools for e in fills(z)]
+        tone += [v for q, v in c if abs(q[0] - x) < 5 and abs(q[1] - y) < 5 and abs(q[2] - x - w) < 5 and abs(q[3] - y - h) < 5 and np.mean(v) < 170][:1]
+    for (e, b), (x, y, w, h, lo) in zip(done, plate):
+        sweep._drop(pools, (b[0] - 3, b[1] - 3, b[2] + 3, b[3] + 3), W, H)
+        if even_ and tone:                                 # 닮은 칸들은 한 모양·한 색으로(종이가 울어 저마다 조금씩 기울었다)
+            sweep._drop(pools, (x - 3, y - 3, x + w + 3, y + h + 3), W, H)
+            pools[0].append(dict(type="rect", x=x + (w - mw) / 2, y=y + (h - mh) / 2, w=mw, h=mh, rx=0.0, bgr=np.median(tone, axis=0).round().astype(np.uint8)))
+        texts.append(e)
+    return [e["text"] for e, _ in done]
