@@ -405,6 +405,27 @@ def margins(texts, pools, W, H):
     return n
 
 
+def tinted(images, flat):
+    """스캔 그대로 남긴 조각이 잿빛이 된 것에 스캔의 색을 돌려준다(신문의 붉은 동그라미가 회색으로 남았다). 고친 수"""
+    n = 0
+    for e in images:
+        im, x, y = e["bgr"], int(e["x"]), int(e["y"])
+        h, w = im.shape[:2]
+        f = flat[max(0, y):y + h, max(0, x):x + w]
+        if x < 0 or y < 0 or f.shape != im.shape or h * w < 60 or np.abs(im[..., 0].astype(int) - im[..., 2]).max() > 1 or np.abs(im[..., 0].astype(int) - im[..., 1]).max() > 1:
+            continue
+        g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.int16)
+        ink = (g <= np.percentile(g, 10)) & (g < 215)
+        same = np.abs(g - im[..., 1].astype(np.int16)) < 30
+        if ink.sum() < 6 or np.median(np.ptp(f.astype(int), axis=2)[ink]) < 24 or same.mean() < 0.6:
+            continue
+        c = np.clip(im.astype(np.int16) + (f.astype(np.int16) - g[..., None]), 0, 255).astype(np.uint8)
+        c[im[..., 1] > 250] = 255                          # 옆 글을 지운 자리는 흰색 그대로
+        e["bgr"] = c
+        n += 1
+    return n
+
+
 def folio(texts, images, pools, flat, u, W, H, S):
     """쪽 머리·꼬리의 큰 쪽 번호가 글로 못 읽혀 동그라미와 획으로 따라 그려진 것(기운 3이 이상한 모양이 됐다): 스캔 그대로. 바꾼 수"""
     n = 0

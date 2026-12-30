@@ -109,13 +109,28 @@ def hues(texts, flat):
     return n
 
 
-def circled(texts, gray):
-    """줄 앞의 ①②③인데 스캔의 그 자리에 동그라미가 없는 것: 뺀다. 신문의 '연구 활동과'가 '① 연 구활동과'로 읽혔다. 뺀 글"""
+def _block(dark, s):
+    """세 배로 키운 그림에서 꽉 찬 네모 바탕의 자리. 고리만 있으면 None"""
+    n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)))
+    for i in range(1, n):
+        x, y, w, h, a = (int(v) for v in st[i])
+        if 0.45 * s < w / 3 < 1.5 * s and 0.75 < w / h < 1.33 and a > 0.71 * w * h:      # 번진 글자는 0.69까지
+            k = max(2, int(0.16 * min(w, h)))
+            q = cc[y:y + h, x:x + w] == i
+            if sorted((q[:k, :k].mean(), q[:k, -k:].mean(), q[-k:, :k].mean(), q[-k:, -k:].mean()))[-1] > 0.5:      # 귀가 찬 것만(종이가 휘면 몇은 빈다): 동그라미는 네 귀가 다 빈다
+                return x, y, w, h
+    return None
+
+
+def circled(texts, gray, images=None):
+    """images를 주면, 어두운 네모 속의 고리(신문의 흐린 Q 표시)를 ①로 읽은 것은 그 자리를 스캔 그대로 남긴다.
+    줄 앞의 ①②③인데 스캔의 그 자리에 동그라미가 없는 것: 뺀다. 신문의 '연구 활동과'가 '① 연 구활동과'로 읽혔다. 뺀 글"""
     H, W = gray.shape[:2]
     out = []
     for e in texts:
+        only = images is not None and re.fullmatch(r"\s*[①-⑳]\s*", e["text"]) is not None
         m = re.match(r"[①-⑳]\s*(?=[가-힣A-Za-z])", e["text"])
-        if not m or not _flat(e) or _n(e) < 2:
+        if not (m or only) or not _flat(e) or _n(e) < 2 and not only:
             continue
         s = e["size"]
         x0, x1 = int(max(0, e["x"] - 0.7 * s)), int(min(W, e["x"] + 1.9 * s))
@@ -136,7 +151,18 @@ def circled(texts, gray):
                     ring = max(ring, a / (w_ * h_))
         if DBG is not None:
             DBG.append((e["text"][:8], round(float(ring), 2)))
-        if ring > 0.45:                             # 진짜 ①은 0.57~0.66, '연'·'교'를 잘못 읽은 것은 0.31 아래
+        dark = c < lo + 0.5 * (hi - lo)
+        ys, xs = np.nonzero(dark)
+        block = images is not None and len(ys) > 30 and hi - lo > 40 and next(filter(None, (_block(c < lo + v * (hi - lo), s) for v in (0.5, 0.6, 0.7))), None)
+        if (ring > 0.45 or only) and not block:     # 진짜 ①은 0.57~0.66, '연'·'교'를 잘못 읽은 것은 0.31 아래
+            continue
+        if block:
+            a, b, w_, h_ = (int(v / 3) for v in block)
+            q = gray[max(0, y0 + b - 2):y0 + b + h_ + 3, max(0, x0 + a - 2):x0 + a + w_ + 3]
+            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=max(0, x0 + a - 2), y=max(0, y0 + b - 2), bgr=cv2.merge([q] * 3), alpha=np.full(q.shape, 255, np.uint8)))
+        if only:
+            out.append(e["text"])
+            e["text"] = ""
             continue
         t, r = e["text"][m.end():], edit._right(e)
         q = dict(e, text=t, fit=None)
@@ -148,6 +174,7 @@ def circled(texts, gray):
         q["wsp"] = float(np.clip((r - edit._right(dict(q, wsp=0.0))) / k, -0.12 * s, 0.5 * s)) if k else 0.0
         out.append(e["text"][:12])
         e.update(text=t, x=q["x"], wsp=q["wsp"], fit=None)
+    texts[:] = [e for e in texts if e["text"]]
     return out
 
 
@@ -197,6 +224,106 @@ def initials(texts, gray, S):
             if k:
                 e["wsp"] = float(np.clip(float(e.get("wsp") or 0) + (r - edit._right(e)) / k, -0.15 * s, 1.5 * s))
             out.append(t[max(0, m.start() - 4):end + 3])
+    return out
+
+
+def heavier(texts, faces, gray, S):
+    """굵은 글이 글꼴의 굵게(700)보다 더 굵게 찍힌 쪽: 같은 가족의 800이 줄마다 더 맞으면 그쪽으로 함께. 700이 맞는 프린트 열 장은
+    점수 차 -0.02~0.002에 잉크가 남고(+0.06~), 신문은 +0.02에 잉크가 모자란다(-0.11). 고친 수"""
+    import facefix
+    B = {}
+    for e in texts:
+        if _flat(e) and e["face"].weight == 700 and not e["face"].italic and np.max(e["bgr"]) < 190:
+            B.setdefault(e["face"].family, []).append(e)
+    n = 0
+    for fam, L in B.items():
+        up = next((f for f in faces if f.family == fam and f.weight == 800 and not f.italic), None)
+        long = sorted((e for e in L if _n(e) >= 4), key=lambda e: -_n(e))[:16]
+        if up is None or len(long) < 6:
+            continue
+        V = []
+        for e in long:
+            f = facefix._fit(e, gray, S)
+            a, b = (f.fine(e["face"]), f.fine(up)) if f is not None else (None, None)
+            if a and b:
+                V.append((b["score"] - a["score"], facefix._mass(f, a), facefix._mass(f, b)))
+        if len(V) < 6:
+            continue
+        d, a, b = np.median(V, 0)
+        if d > 0.011 and a < -0.05 and abs(b) < abs(a) + 0.02:
+            for e in L:
+                if all(up.supports(c) for c in e["text"] if not c.isspace()):
+                    r = edit._right(e)
+                    e.update(face=up, fit=None)
+                    k = e["text"].count(" ")
+                    if k:
+                        e["wsp"] = float(e.get("wsp") or 0) + (r - edit._right(e)) / k
+                    n += 1
+    return n
+
+
+def titles(texts, faces):
+    """위아래로 이어진 큰 제목 두 줄은 한 글꼴이다(한 줄만 보통 굵기가 됐다). 굵은 쪽으로. 고친 수"""
+    L = [e for e in texts if _flat(e) and _n(e) >= 3]
+    if len(L) < 5:
+        return 0
+    mid, n = float(np.median([e["size"] for e in L])), 0
+    big = sorted((e for e in L if e["size"] > 2.2 * mid), key=lambda e: e["y"])
+    for a in big:
+        for b in big:
+            s = max(a["size"], b["size"])
+            if a is b or not 0.9 * s < abs(b["y"] - a["y"]) < 1.7 * s or abs(a["x"] - b["x"]) > 0.4 * s or abs(a["size"] / b["size"] - 1) > 0.12:
+                continue
+            if a["face"].weight >= 600 > b["face"].weight and all(a["face"].supports(c) for c in b["text"] if not c.isspace()):
+                r = edit._right(b)
+                b.update(face=a["face"], fit=None)
+                k = b["text"].count(" ")
+                if k:
+                    b["wsp"] = float(b.get("wsp") or 0) + (r - edit._right(b)) / k
+                n += 1
+    return n
+
+
+def closers(texts, maths):
+    """'「… HALO」'의 닫는 낫표를 아래 첨자 L로 읽어 식이 된 것을 글로. 고친 글"""
+    out = []
+    for m in list(maths):
+        t = re.fullmatch(r"\\mathrm\{([A-Za-z]{2,})\}_\{(?:\\mathrm\{)?[LlJ]\}?\}", re.sub(r"\s", "", m.get("latex") or ""))
+        if not t or sum(e["text"].count("「") - e["text"].count("」") for e in texts) < 1:
+            continue
+        L = [e for e in texts if _flat(e) and 0 < m["tx"] - e["x"] and abs(e["y"] - m["ty"]) < 0.6 * e["size"] and -0.5 * e["size"] < m["tx"] - edit._right(e) < 2 * e["size"]]
+        if not L:
+            continue
+        e = max(L, key=edit._right)
+        k = round((m["tx"] - edit._right(e)) / (0.28 * e["size"])) > 0
+        e.update(text=e["text"].rstrip() + " " * k + t.group(1) + "」", fit=None)
+        maths[:] = [q for q in maths if q is not m]
+        out.append(e["text"][-12:])
+    return out
+
+
+def shouts(texts, gray):
+    """줄 끝 글자 뒤에 남은 느낌표(가늘고 긴 획 + 아래 점)를 글에 돌려준다: 다시 읽으며 빠졌다. 고친 글"""
+    H, W = gray.shape[:2]
+    out = []
+    for e in texts:
+        if not _flat(e) or _n(e) < 4 or not re.search(r"[요다까오]$", e["text"]) or np.max(e["bgr"]) > 190:
+            continue
+        s, r = e["size"], edit._right(e)
+        x0, x1, y0, y1 = int(r - 0.06 * s), int(r + 0.75 * s), int(e["y"] - 0.95 * s), int(e["y"] + 0.2 * s)
+        if x0 < 0 or y0 < 0 or x1 > W or y1 > H:
+            continue
+        c = gray[y0:y1, x0:x1].astype(np.float32)
+        lo, hi = float(np.percentile(gray[y0:y1, int(e["x"]):x1], 3)), float(np.percentile(c, 90))
+        if hi - lo < 60 or hi < 200:
+            continue
+        n, _, st, _ = cv2.connectedComponentsWithStats((c < (lo + hi) / 2).astype(np.uint8))
+        q = [tuple(int(v) for v in b[:4]) for b in st[1:] if b[4] > 3 and b[0] > 0]
+        bar = [b for b in q if 0.38 * s < b[3] < 0.75 * s and b[2] < 0.24 * s]
+        dot = [b for b in q if b[3] < 0.24 * s and b[2] < 0.24 * s]
+        if len(q) == 2 and len(bar) == len(dot) == 1 and abs(bar[0][0] + bar[0][2] / 2 - dot[0][0] - dot[0][2] / 2) < 0.1 * s and 0 < dot[0][1] - bar[0][1] - bar[0][3] < 0.25 * s:
+            e.update(text=e["text"] + "!", fit=None)
+            out.append(e["text"][-10:])
     return out
 
 

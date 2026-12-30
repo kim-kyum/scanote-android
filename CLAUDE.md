@@ -712,6 +712,8 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   - `pictures.marks`: 신문 인터뷰의 Q·A 네모는 글로 읽지 않고 그림으로. `sweep.unsure`: 흐린 말은 선명도만으로는 못 가른다(신문은 모두 0.33 언저리) → 가장 진한 곳의 밝기 125 이상일 때만.
   - 신문에서 더 배운 것(모두 스캔과 견주어 정한다. 신문 다섯 장과 프린트 열 장에서 잘못 바뀐 곳 0):
     · 글자: `evenly.unseen`(흰 종이의 흰 글), `circled`(고리 없는 ①), `bangs`(!·?를 폭으로), `initials`(AI를 A·시로), `ands`(&를 S로). 두 글자를 다 그려 더 닮은 쪽을 고른다.
+    · 빠진 것: `evenly.shouts`(줄 끝 느낌표), `closers`(첨자 L이 된 」), `circled(images)`(흐린 Q 네모를 ①로 읽은 것은 그림으로), `lastlook.tinted`(sweep이 남긴 조각은 잿빛이라 색을 돌려준다).
+    · 굵기: `evenly.titles`(두 줄 제목), `heavier`(700은 잉크가 모자라고 800이 맞는 쪽만: 신문 +0.02, 프린트 -0.02~0).
     · 모양: `evenly.slanted`(세워 보아 0.18에서 세로획이 모이면 기울임 `sk`, 곧은 줄은 0~0.09), `ends`(줄의 두 끝), `faces`(이름표 굵기), `facefix.run`은 굵은 판이 없는 가족을 으뜸으로 고르지 않는다.
     · 그림: `lastlook.logos`(글꼴로 못 그리는 제호), `folio`(쪽 번호), `margins`(종이 끝 그늘), `inks`·`corners`(테두리 색·띠 모서리), `pictures._pair`·`_line`(옆 사진의 짝, 고른 간격의 상징 그림).
     · 줄 찾기: `headline.unpole`은 옆의 세로줄에 묶여 한 덩어리가 된 두 줄을 나눈다(Q와 A를 잇는 줄 때문에 질문이 통째로 빠졌다).

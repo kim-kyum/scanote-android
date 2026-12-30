@@ -259,5 +259,31 @@ ok("띠의 모서리", lastlook.corners([P1], im11, W, H, 1.0) == 2 and all(0.12
 ok("붉은 테두리", lastlook.inks(B2, [P1], im11, W, H, S) == 1 and P1[5]["bgr"].tolist() == RED.tolist() and P1[6]["bgr"].max() < 60)
 ok("종이 끝의 토막", lastlook.margins(B2, [P1, P2], W, H) == 1 and len(P1) == 7)
 ok("쪽 번호는 스캔대로", lastlook.folio(B2, I2, [P1, P2], im11, 1.0, W, H, S) == 1 and len(I2) == 1 and not P2)
+# 흐린 Q 네모를 ①로 읽은 것은 스캔 그대로(진짜 ①은 글로), 잿빛이 된 조각의 색, 두 줄 제목의 굵기, 800이 맞는 굵은 글
+EXTRA = F[("NanumSquare", 800)]
+sq = [T(f"붉은 질문이 이렇게 놓인 줄 {i}번", 200, 300 + 60 * i, 24, EXTRA, RED) for i in range(8)]
+L = sq + [T("행동하는 경험으로", 200, 900, 70, BOLD), T("과학의 전통을 잇다", 200, 985, 70, BOLD), T("①", 1100, 330, 24), T("① 진짜 번호", 1100, 400, 24)] + [T(f"본문 글이 이어지는 줄 {i}", 200, 1200 + 40 * i) for i in range(12)]
+im12 = page([e for e in L if e["text"] != "①"])
+im12[308:332, 1100:1124] = RED
+cv2.circle(im12, (1112, 320), 6, (230, 230, 240), 2, cv2.LINE_AA)
+im12 = cv2.GaussianBlur(im12, (0, 0), 0.8)
+G, I3 = [dict(e) for e in L], []
+for e in G[:8]:
+    e["face"] = F[("NanumSquare", 700)]
+G[9]["face"] = SANS
+g12 = cv2.cvtColor(im12, cv2.COLOR_BGR2GRAY)
+evenly.circled(G, g12, I3)
+ok("흐린 Q는 그림으로", len(I3) == 1 and [e["text"] for e in G if "①" in e["text"]] == ["① 진짜 번호"])
+ok("조각의 색", lastlook.tinted(I3, im12) == 1 and np.ptp(I3[0]["bgr"].astype(int), axis=2).max() > 40 and lastlook.tinted(I3, im12) == 0)
+ok("두 줄 제목", evenly.titles(G, list(F.values())) == 1 and G[9]["face"] is BOLD)
+ok("더 굵은 글꼴", evenly.heavier(G, list(F.values()), g12, S) >= 8 and all(e["face"] is EXTRA for e in G[:8]) and G[9]["face"] is BOLD)
+# 줄 끝에서 빠진 느낌표, 아래 첨자 L이 된 닫는 낫표
+L = [T("다른 곳을 찾아보세요!", 100, 200, 28), T("여기는 그냥 끝나요", 100, 300, 28), T("이어서 물어볼까요?", 100, 400, 28), T("상을 받은 「자동 웹앱", 100, 500, 28)]
+G = [dict(e) for e in L]
+G[0]["text"], G[2]["text"] = "다른 곳을 찾아보세요", "이어서 물어볼까요"
+M3 = [dict(type="math", latex=r"\mathrm { H A L O } _ { \mathrm { L } }", tx=edit._right(G[3]) + 9, ty=500.0)]
+evenly.shouts(G, cv2.cvtColor(page(L), cv2.COLOR_BGR2GRAY))
+evenly.closers(G, M3)
+ok("느낌표·낫표", [e["text"] for e in G] == ["다른 곳을 찾아보세요!", "여기는 그냥 끝나요", "이어서 물어볼까요", "상을 받은 「자동 웹앱 HALO」"] and not M3)
 print("모두 통과" if not bad else f"{bad}개 실패")
 sys.exit(bool(bad))

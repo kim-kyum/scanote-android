@@ -12135,9 +12135,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = evenly.unseen(texts, gray_late, u)
         if n_:
             log(f"    흰 종이 위의 흰 글을 검정으로: {', '.join(n_)[:120]}")
-        n_ = evenly.circled(texts, gray_late)
+        n_ = evenly.circled(texts, gray_late, images)
         if n_:
             log(f"    스캔에 동그라미가 없는 번호를 뺌: {', '.join(n_)[:120]}")
+        n_ = evenly.closers(texts, maths) + evenly.shouts(texts, gray_late)
+        if n_:
+            log(f"    닫는 낫표·느낌표를 돌려줌: {', '.join(n_)[:160]}")
         n_ = evenly.bangs(texts, gray_late)
         if n_:
             log(f"    느낌표·물음표를 모양으로 바로잡음: {', '.join(n_)[:160]}")
@@ -12146,6 +12149,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    AI로 바로잡음: {', '.join(n_)[:160]}")
         n_ = evenly.hues(texts, flat), evenly.bars(texts, gray_late), evenly.strikes(texts, [shapes], W, H, S_), evenly.faces(texts, flat, S_), \
             evenly.ends(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
+        k_ = evenly.titles(texts, faces or []), evenly.heavier(texts, faces or [], gray_late, S_)
+        if any(k_):
+            log(f"    제목 {k_[0]}줄을 짝과 같은 굵기로, 굵은 글 {k_[1]}줄을 더 굵은 글꼴로")
         k_ = evenly.slanted(texts, gray_late, S_)
         if k_:
             log(f"    기울임꼴로 찍힌 줄: {', '.join(k_)[:160]}")
@@ -12161,6 +12167,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = lastlook.logos(texts, maths, images, [shapes, illus, unread], flat, u, W, H, sys.modules[__name__])
         if n_:
             log(f"    글꼴로 못 그리는 로고를 그림으로: {', '.join(n_)[:80]}")
+        n_ = lastlook.tinted(images, flat)
+        if n_:
+            log(f"    스캔 그대로 남긴 조각 {n_}개에 색을 돌려줌")
         P_ = [shapes, illus, unread, rules]
         n_ = lastlook.margins(texts, P_, W, H), lastlook.folio(texts, images, [shapes, illus, unread], flat, u, W, H, sys.modules[__name__]), lastlook.inks(texts, P_, flat, W, H, sys.modules[__name__]), lastlook.corners(P_, flat, W, H, u)
         if any(n_):
