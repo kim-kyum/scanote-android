@@ -44,6 +44,10 @@ jobs:
           I=$(ls ../../prev/uwavg-$(( ${{ inputs.n }} - 1 ))/last.npz ../../prev/last.npz 2>/dev/null | head -1) || true
           A="--model ../../base/unwarp.onnx --fonts ../../app/src/main/assets/fonts"
           python train_uw.py $A --out ../../ci-out --seed ${{ inputs.n }}${{ matrix.w }} --span ${{ inputs.span }} --minutes 85 ${I:+--init $I} 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt
+      - name: Show error
+        if: failure()
+        run: |
+          echo "::error::$(tail -c 1500 ci-out/train.txt 2>/dev/null | tr '\n' '~')"
       - uses: actions/upload-artifact@v4
         with:
           name: uw${{ inputs.n }}-${{ matrix.w }}
