@@ -32,6 +32,24 @@ def gray_line(gray, box, pad=2):
     return np.clip((hi - 6 - im) / max(20.0, hi - 6 - lo), 0, 1), X0
 
 
+def shaded_line(gray, box):
+    """색 띠 위의 줄도 명암 그대로: 어두운 띠의 흰 글은 뒤집어서(잉크 조각으로 읽으면 ②가 ◎로, '이름'이 '이를'로 읽혔다, 1061)"""
+    x0, y0, x1, y1 = box
+    im = gray[max(0, y0):y1, max(0, x0):x1]
+    if min(im.shape) < 6:
+        return None, x0
+    mid = float(np.median(im))
+    if mid > 165:
+        return gray_line(gray, box)
+    X0, Y0 = max(0, x0 - 2), max(0, y0 - 2)
+    z = 255 - gray[Y0:y1 + 2, X0:x1 + 2].astype(np.float32)
+    band = z < 255 - mid + 25                              # 띠 밖(흰 종이)이 딸려 온 줄은 맡지 않는다
+    hi, lo = float(np.percentile(z, 75)), float(np.percentile(z, 1))
+    if hi - lo < 60 or band[0].mean() > 0.5 and lo < 25 and (z[0] < 40).mean() > 0.5 or (z[-1] < 40).mean() > 0.5:
+        return None, X0
+    return np.clip((hi - 6 - z) / max(20.0, hi - 6 - lo), 0, 1), X0
+
+
 def by_rank(v, L):
     """확신이 낮은 글자를 순위 안의 다른 글자로 바꿔 아는 낱말이 되면 바꾼다. 바꾼 (전, 후)들"""
     if L is None or not v.get("alts"):
@@ -158,7 +176,7 @@ def join(ws, v, soft, hints=()):
         """기기만 본 글자의 자리에 PP-OCR이 읽은 글자가 없고 잉크가 있나(φ처럼 모델이 모르는 글자)"""
         a, b = z[1], z[2]
         m = 0.15 * (b - a)
-        return z[0].isalnum() and not any(a + m < x < b - m for x in mid) and on[int(max(0, a + m)):int(b - m) + 1].mean() > 0.4 if b - a > 3 else False
+        return (z[0].isalnum() or z[0] == ":") and not any(a + m < x < b - m for x in mid) and on[int(max(0, a + m)):int(b - m) + 1].mean() > 0.4 if b - a > 3 else False
     out = []                                # (글자, x0, x1, 기기가 띄웠나, PP가 띄웠나, 확신, 순위들)
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, A, B, False).get_opcodes() if A else [("insert", 0, 0, 0, len(B))]:
         old, new = A[i1:i2], B[j1:j2]
@@ -173,6 +191,8 @@ def join(ws, v, soft, hints=()):
             out += keep
         elif tag == "replace" and any(c in ONLY_DEVICE for c in old) and (not any(c in ONLY_DEVICE for c in new)) and len(old) <= 4 \
                 and not (len(old) == 1 and old[0] in "·•" and new[0] in "ㆍ,"):
+            out += dev
+        elif tag == "replace" and old == [":"] and new == ["."]:      # 두 점을 하나로 잘못 보기는 쉬워도 거꾸로는 드물다(흰 제목 '성도 읽기:')
             out += dev
         else:
             if tag == "replace" and dev:
@@ -207,6 +227,8 @@ def join(ws, v, soft, hints=()):
             sp = d_
         elif d_ is None and p_:             # PP-OCR만 읽은 자리에서 띄웠다고 본 것은 대개 맞다
             sp = g[i] > 0.6 * lim
+        elif d_ is None and p_ is False and _hangul(c) and _hangul(out[i - 1][0]):      # 붙여 읽은 자리: 흐려서 옅어진 획의 틈을 띄어쓰기로 보지 않는다('태 양 을', 1061)
+            sp = g[i] > 2.2 * lim
         else:
             sp = g[i] > lim
         if words and not sp and i:
@@ -236,19 +258,20 @@ def hold(fits, L):
         now, ref = f.text.replace(" ", ""), "".join(c[0] for c in cand)
         if now == ref:
             continue
-        pos, t, back = _at(f.text), list(f.text), []
+        pos, t, back, put = _at(f.text), list(f.text), [], []
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, now, ref, False).get_opcodes():
             if tag == "replace" and i2 - i1 == j2 - j1:
                 for i, j in zip(range(i1, i2), range(j1, j2)):
                     if _hangul(ref[j]) and _hangul(now[i]) and cand[j][1] >= 0.9:
                         t[pos[i]] = ref[j]
                         back.append((now[i], ref[j]))
+                        put.append(j)
         if not back:
             continue
         old = f.text
         f.set_words("".join(t).split(" "))
         rr = f.refit(r["face"], r["s"], r["d"])
-        sure = min(c[1] for c in cand) >= 0.985            # 두 글자 낱말은 한 획 차이로도 점수가 크게 갈린다('동사'를 '농사'로)
+        sure = min(c[1] for c in cand) >= 0.985 or min(cand[j][1] for j in put) >= 0.985            # 두 글자 낱말은 한 획 차이로도 점수가 크게 갈린다('동사'를 '농사'로)
         if rr is None or rr["score"] < r["score"] - (0.04 * min(2.5, max(1.0, 5 / len(now))) if sure else 0.04):
             f.set_words(old.split(" "))
             continue
@@ -980,8 +1003,13 @@ def minus(texts):
 def leads(texts):
     """'1.', '2.'는 굵은 번호로 따로 섰는데 '3. 다음은 …'은 번호가 줄에 붙어 본문 글꼴이 됐다 → 떼어서 같은 번호 글꼴로"""
     import edit
-    no = [e for e in texts if re.fullmatch(r"\d{1,2}\.", e["text"].strip()) and e.get("fit") is not None and e["fit"].result is not None]
     n = 0
+    lone = [e for e in texts if re.fullmatch(r"\d{1,2}[.,]", e["text"].strip())]
+    for e in lone:                                        # 번호 뒤의 점을 쉼표로 읽은 것('4,'): 위아래에 '3.', '5.'가 나란히 섰으면 점이다(1061)
+        if e["text"].strip()[-1] == "," and sum(q["text"].strip()[-1] == "." and abs(edit._right(q) - edit._right(e)) < 0.6 * e["size"] for q in lone) >= 2:
+            e["text"] = e["text"].strip()[:-1] + "."
+            n += 1
+    no = [e for e in texts if re.fullmatch(r"\d{1,2}\.", e["text"].strip()) and e.get("fit") is not None and e["fit"].result is not None]
     if len(no) >= 3:                                      # 따로 선 번호끼리 먼저 한 글꼴로(합쳐서 가장 잘 맞는 것)
         best = None
         for fc in {id(e["face"]): e["face"] for e in no}.values():
@@ -1026,8 +1054,16 @@ def leads(texts):
         A, B = _cut(f, 0, gap[0], m.group(1)), _cut(f, gap[1], f.W, e["text"][m.end():])
         ra, rb = (A.fine(fc) if A else None), (B.fine(e["face"]) if B else None)
         size = sorted(q["size"] for q in P)[len(P) // 2]
-        if ra is None or rb is None or ra["score"] < 0.6 or abs(ra["size"] / size - 1) > 0.2 or rb["score"] < e["score"] - 0.08:
+        if ra is None or ra["score"] < 0.6 or abs(ra["size"] / size - 1) > 0.2:
             continue
+        if rb is None or rb["score"] < e["score"] - 0.08:   # 뒷말만으로는 다시 맞추지 못했다(뒤에 수식이 붙은 '8. 그림과 …', 1061) → 글꼴·크기는 그대로, 시작을 빈틈 뒤로
+            t = e["text"][m.end():]
+            rb = dict(f.result, x=float(f.x0 + gap[1]) - 0.04 * e["size"])
+            over = edit._right(e) - edit._right(dict(e, text=t, x=rb["x"]))
+            if not t.count(" ") and abs(over) > 0.3 * e["size"] or t.count(" ") and abs(over / t.count(" ")) > 0.35 * e["size"]:
+                continue
+            rb["wsp"] = e.get("wsp", 0.0) + (over / t.count(" ") if t.count(" ") else 0.0)
+            B = B or f
         q = dict(e)
         _put(q, A, ra, m.group(1))
         _put(e, B, rb, e["text"][m.end():])
@@ -1136,7 +1172,38 @@ def corners(shapes, flat, u):
         if len(sq) >= 2 and sum(sq) > 0.5 * len(sq):
             e["rx"] = 0.0
             n += 1
+    for e in shapes:                                       # 거꾸로, 각지게 그렸는데 모서리가 살짝 둥근 상자
+        if e["type"] != "rect" or not e.get("stroke") or e.get("rx") or "table" in e or min(e["w"], e["h"]) < 34 * u:
+            continue
+        D = [_round(g, e, sx, sy, u) for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1))]
+        D = [d for d in D if d is not None]
+        if (len(D) >= 3 and sorted(D)[1] > 2.3 * u or len(D) == 2 and min(D) > 4.5 * u) and max(D) < 0.12 * min(e["w"], e["h"]) + 3 * u:
+            e["rx"] = round(min(float(np.median(D)) / 0.414, 0.3 * min(e["w"], e["h"])), 1)
+            n += 1
     return n
+
+
+def _round(g, e, sx, sy, u):
+    """모서리에서 대각선을 따라 들어가 테두리를 만나는 거리(각지면 0, 반지름 r이면 0.414r)"""
+    H, W = g.shape
+    cx, cy = e["x"] + (e["w"] if sx < 0 else 0), e["y"] + (e["h"] if sy < 0 else 0)
+    k = min(26 * u, 0.4 * min(e["w"], e["h"]))
+    at = np.arange(0.6 * k, 1.2 * k, 1.0)
+    off = np.arange(-5 * u, 5.1 * u, 0.5)
+    get = lambda x, y: g[np.clip(np.round(y).astype(int), 0, H - 1), np.clip(np.round(x).astype(int), 0, W - 1)]
+    vx = np.array([get(cx + o + 0 * at, cy + sy * at).mean() for o in off])
+    vy = np.array([get(cx + sx * at, cy + o + 0 * at).mean() for o in off])
+    if vx.min() > 200 or vy.min() > 200:
+        return None
+    mid = lambda v: float((off * np.clip(np.percentile(v, 80) - v, 0, None)).sum() / max(1e-6, np.clip(np.percentile(v, 80) - v, 0, None).sum()))
+    X, Y = cx + mid(vx), cy + mid(vy)
+    t = np.arange(-2 * u, 10 * u, 0.25)
+    p = get(X + sx * t * 0.7071, Y + sy * t * 0.7071)
+    p = np.convolve(np.pad(p, 2, "edge"), np.ones(5) / 5, "valid")
+    if p.min() > 205:
+        return None
+    w = np.clip(p.min() + 45 - p, 0, None)
+    return max(0.0, float((w * t).sum() / w.sum()))
 
 
 def neutral(pools, flat, W, H):

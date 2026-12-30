@@ -762,7 +762,7 @@ def edge_width(g):
     return c / max(1e-3, float(np.percentile(s, 97)))
 
 
-def blurry(unread, texts, flat, u, S, others=()):
+def blurry(unread, texts, flat, u, S, others=(), graphs=()):
     """초점이 나가 못 읽은 줄은 윤곽을 따면 까만 얼룩이 된다 → 스캔 그대로 오려 넣는다(1061). 새 사진 상자들 [(x, y, w, h)].
     others: 그 자리에 도형으로 따로 남은 토막도 뺄 목록들"""
     import edit
@@ -776,7 +776,9 @@ def blurry(unread, texts, flat, u, S, others=()):
     out, gone, read = [], set(), [edit.bbox(t, W, H) for t in texts]
     for e in unread:
         x0, y0, x1, y1 = e["box"]
-        if not 6 <= y1 - y0 < 40 * u or x1 - x0 < 1.5 * (y1 - y0):
+        if not 6 <= y1 - y0 < 40 * u or x1 - x0 < 1.5 * (y1 - y0) or x1 - x0 < 45 * u:      # '=' 하나를 사진으로 남기지 않는다
+            continue
+        if any(b[0] <= x0 + 4 and b[1] <= y0 + 4 and x1 <= b[2] + 4 and y1 <= b[3] + 4 for b in graphs):      # 그래프의 선 위에 사진을 얹지 않는다
             continue
         w = edge_width(cut(e["box"]))
         if w and w > max(1.18 * ref, 2.2):

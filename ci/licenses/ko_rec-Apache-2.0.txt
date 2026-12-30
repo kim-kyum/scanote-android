@@ -1,0 +1,5 @@
+ko_rec.onnx, ko_rec_blur.onnx, ko_rec_dict.txt
+Derived from PaddlePaddle "korean_PP-OCRv5_mobile_rec_onnx" (Copyright (c) PaddlePaddle Authors), licensed under the Apache License, Version 2.0
+https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx
+http://www.apache.org/licenses/LICENSE-2.0
+Changes: output characters were added and the weights were further trained on synthetic text lines only (branch rec-train).

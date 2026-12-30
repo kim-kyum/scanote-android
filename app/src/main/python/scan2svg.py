@@ -1410,7 +1410,8 @@ def straighten_lines(flat, u):
     if not any(1.2 < p["dev"] for p in P):
         return flat, P
     lim = max(16 * u, 10.0)
-    keep = [p for p in P if p["dev"] <= max(lim, 0.035 * (p["b"] - p["a"]))]
+    keep = [p for p in P if p["dev"] <= max(lim, 0.035 * (p["b"] - p["a"]))
+            and abs(p["y"][-1] - p["y"][0]) <= 5 * u + 0.035 * (p["b"] - p["a"])]      # 짧은데 뚜렷이 기운 선은 정말 비스듬한 선이다(성도의 별자리 선이 곧추섰다, 1061)
     # 같은 선이 끊어져 둘로 잡혔으면 같은 자리로, 거의 같은 자리의 이웃 선끼리도
     for horiz in (True, False):
         g = sorted((p for p in keep if p["h"] == horiz), key=lambda p: p["a"])
@@ -4989,6 +4990,26 @@ def split_emphasis(fits_all, comps, faces, flat, stats):
                 k += 1
             runs.append([i, k + 1, kind[i]])
             i = k + 1
+        import emphasis
+        word_ = {}                                          # 글자 → (낱말의 첫 글자 번호, 끝 번호)
+        for i, c in enumerate(C):
+            word_.setdefault(f.text.count(" ", 0, c["j"]), []).append(i)
+        at_ = {i: (v[0], v[-1] + 1) for v in word_.values() for i in v}
+        for n_, q_ in enumerate(runs):   # 굵은 강조는 낱말 첫머리에서 시작해 낱말 끝이나 조사 앞에서 끝난다('모 | 으기위 | 해')(1061)
+            if q_[2] in ("굵", "얇"):
+                txt = "".join(f.text[c["j"]] for c in C)
+                a0, z1 = at_[q_[0]][0], at_[q_[1] - 1]
+                a_ = a0 if q_[0] - a0 <= 1 else at_[q_[0]][1] if at_[q_[0]][1] - q_[0] <= 1 else None
+                ok_ = [z1[0] + k for k in emphasis.ends(txt[z1[0]:z1[1]])] + [z1[0]]
+                b_ = min(ok_, key=lambda v: abs(v - q_[1]))
+                if a_ is None or abs(b_ - q_[1]) > 1 or b_ <= a_:
+                    q_[2] = ""
+                    continue
+                if n_ and runs[n_ - 1][1] == q_[0] and a_ > runs[n_ - 1][0]:
+                    runs[n_ - 1][1] = q_[0] = a_
+                if n_ + 1 < len(runs) and b_ < runs[n_ + 1][1]:
+                    runs[n_ + 1][0] = q_[1] = b_
+        runs = [q_ for q_ in runs if q_[1] > q_[0]]
         for q_ in runs:   # 한 글자짜리 강조는 재는 오차로 본다
             if q_[2] and sum(C[i]["ok"] for i in range(q_[0], q_[1])) < 2:
                 q_[2] = ""
@@ -6500,6 +6521,42 @@ def strip_cells(flat, rules, work, u):
     return n
 
 
+def keep_braces(flat, rules, work, u):
+    """큰 중괄호의 곧은 허리를 표의 세로선으로 떼어 내, 수식을 읽을 때 중괄호가 사라져 있던 것(1061) → 선에서 빼고 그림에 되돌린다.
+    가운데가 한쪽으로 뾰족하고 두 끝이 반대쪽으로 굽은 획이면 중괄호다. 되돌린 수"""
+    g, n = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), 0
+    for e in list(rules):
+        if e["type"] != "line" or abs(e["x1"] - e["x2"]) > 2 or not 28 * u < abs(e["y1"] - e["y2"]) < 330 * u:
+            continue
+        L, x, y0, y1 = abs(e["y1"] - e["y2"]), 0.5 * (e["x1"] + e["x2"]), min(e["y1"], e["y2"]), max(e["y1"], e["y2"])
+        r, p = int(max(9 * u, 0.2 * L)), int(max(6 * u, 0.08 * L))
+        a, b, c, d = int(x) - r, int(x) + r + 1, int(y0) - p, int(y1) + p
+        if a < 0 or c < 0 or b > g.shape[1] or d > g.shape[0]:
+            continue
+        z = g[c:d, a:b]
+        k, cc, st, _ = cv2.connectedComponentsWithStats((z < float(np.percentile(z, 90)) - 60).astype(np.uint8), connectivity=8)
+        col = cc[int(0.3 * (d - c)), max(0, r - 2):r + 3]
+        i = int(np.bincount(col).argmax()) if col.any() else 0
+        i = i or int(max(col))
+        if not i or st[i][3] >= d - c - 1 or st[i][2] > 0.3 * st[i][3] or st[i][2] < 4 * u or st[i][0] == 0 or st[i][0] + st[i][2] == b - a:
+            continue
+        m = cc[st[i][1]:st[i][1] + st[i][3], :] == i
+        h = len(m)
+        lo, hi = np.where(m.any(1), m.argmax(1), 0), np.where(m.any(1), m.shape[1] - 1 - m[:, ::-1].argmax(1), 0)
+        q = lambda v, s, t: v[int(s * h):max(int(s * h) + 1, int(t * h))]
+        stem = np.r_[q(lo, 0.2, 0.35), q(lo, 0.65, 0.8)], np.r_[q(hi, 0.2, 0.35), q(hi, 0.65, 0.8)]
+        s0, s1 = float(np.median(stem[0])), float(np.median(stem[1]))
+        left = s0 - q(lo, 0.42, 0.58).min() >= 2 and min(q(hi, 0, 0.08).max(), q(hi, 0.92, 1).max()) - s1 >= 2
+        right = q(hi, 0.42, 0.58).max() - s1 >= 2 and s0 - max(q(lo, 0, 0.08).min(), q(lo, 0.92, 1).min()) >= 2
+        if left == right:
+            continue
+        back = cv2.dilate((cc == i).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        work[c:d, a:b][back] = flat[c:d, a:b][back]
+        rules[:] = [w for w in rules if w is not e]
+        n += 1
+    return n
+
+
 def missing_grid(flat, rules, work, u):
     """그래프의 눈금선처럼 길이가 같고 간격이 일정한 선들 사이에 빠진 것(1060: 종이가 덜 펴져 3픽셀 기운 옅은 눈금선이 토막 났다).
     있어야 할 자리에 옅은 선이 실제로 보일 때만 넣고 그림에서 지운다. 넣은 수를 돌려준다."""
@@ -6828,7 +6885,9 @@ def neighbor_fonts(texts, faces, stats, lam=0.5, tie=0.3):
             sq = math.sqrt(min(40, max(1, len(el["text"].replace(" ", "")))))
             # 맞는 글꼴이 없어 모두 점수가 낮은 줄(.5~.7)에서 점수 차이는 거의 우연이다 → 그만큼 덜 믿고 이웃을 따른다
             sure = float(np.clip((top - 0.5) / 0.4, 0.2, 1.0))
-            U[i] = {k: (top - v) * sq * sure for k, v in vals.items()}
+            # 이웃을 따르는 것은 점수가 비길 때의 일이다. 제자리에서 잘 맞는 글꼴(.8 넘게)이 있는데 0.1 넘게 나빠지면 다른 글꼴로 인쇄한 줄이다
+            # (1061: 원본과 맞대어 보니 본문 옆의 고딕 이름표·표가 .90 → .67이 되면서도 본문 명조로 바뀌었다)
+            U[i] = {k: (top - v) * sq * sure + (12.0 * max(0.0, top - v - 0.1) if top > 0.8 else 0.0) for k, v in vals.items()}
         kids = defaultdict(list)
         for i in ids:
             if par[i] >= 0:
@@ -6916,7 +6975,7 @@ def unify_roles(texts, faces, stats):
                     rest = []
                     for i in left:
                         el, top = g[i], max(val[i].values(), default=0.0)
-                        tol = 0.02 + 0.13 / math.sqrt(letters(el["text"])) + (0.08 if top < 0.7 else 0.0)
+                        tol = min(0.09, 0.02 + 0.13 / math.sqrt(letters(el["text"]))) + (0.08 if top < 0.7 else 0.0)
                         if k not in val[i] or val[i][k] < top - tol:
                             rest.append(i)
                         elif pool[k] is not el["face"]:
@@ -7294,6 +7353,14 @@ def shape_mask(el, shape, ox=0.0, oy=0.0):
         filled_or_stroked(lambda g: rrect_pts(x - g, y - g, w + 2 * g, h + 2 * g, r + g if r > 0.3 else 0),
                           lambda g: rrect_pts(x + g, y + g, w - 2 * g, h - 2 * g, max(0, r - g))
                           if w > 2 * g and h > 2 * g else None)
+        if el.get("dash") and el.get("stroke") is not None:      # 점선 상자(1061): 토막 사이를 비운다
+            (on, off), g = el["dash"], sw / 2 + 1
+            for ax, n_ in ((0, w), (1, h)):
+                for v in np.arange(on, n_ - sw, on + off):
+                    for c in (y, y + h) if ax == 0 else (x, x + w):
+                        p, q = (x + v, c) if ax == 0 else (c, y + v)
+                        b = np.array([[p, q - g], [p + off, q - g], [p + off, q + g], [p, q + g]] if ax == 0 else [[p - g, q], [p + g, q], [p + g, q + off], [p - g, q + off]])
+                        _poly(m, b - o, 0)
         if el.get("gap"):                        # 테두리 위에 앉은 이름(<보 기>) 자리는 비운다
             s_, a, b = el["gap"]
             yy, g = y if s_ == "t" else y + h, sw / 2 + 1
@@ -8221,11 +8288,20 @@ def place_formulas(flat, labels, u, stats):
             continue
         if not tex:
             continue
+        brace = lost_brace(re.sub(r"(\s*(\\[,;:!]|[,.;]|\\quad|\\qquad))+\s*$", "", tex), cv2.cvtColor(flat[Y0:Y1, X0:X1], cv2.COLOR_BGR2GRAY), ink)
+        if brace:
+            tex, ink = brace[0], ink | brace[1]
+            ys, xs = np.nonzero(ink)
+            ix0, ix1, iy0, iy1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
         # 모델이 끝에 쉼표·마침표·간격 기호를 덧붙이곤 한다 → 떼어 낸 판도 그려 보고 더 잘 맞는 쪽을 쓴다
         cands = [tex]
         t2 = re.sub(r"(\s*(\\[,;:!]|[,.;]|\\quad|\\qquad))+\s*$", "", tex).strip()
         if t2 and t2 != tex:
             cands.append(t2)
+        cands = [re.sub(r"((?:^|[=<>,;(\[]|\\(?:leq?|geq?|to|neq?)\b)(?:\s|\\,)*)-\s*(?=[\w\\{(])", r"\1{-}", c_) for c_ in cands]      # 등호 뒤의 음수 부호는 뺄셈이 아니다('= − x²' → '= −x²')
+        t2 = cands[-1]
+        if tex.count("\\,") > 1:                          # 등호 둘레마다 \\,를 넣어 'y  =  x²'으로 벌어지던 것(1061)
+            cands.append(re.sub(r"\s*\\,\s*", " ", t2 or tex).strip())
 
         def drawn(tx_, fo):
             """수식을 그 글꼴로 그려 잉크 자리에 맞춘 것: (겹침, LaTeX, 조각, 윤곽, 배율, x, y) 또는 None"""
@@ -8299,6 +8375,9 @@ def place_formulas(flat, labels, u, stats):
         px = flat[Y0:Y1, X0:X1][ink]
         col = px[np.argsort(px.astype(np.int32).sum(1))[: max(1, len(px) // 4)]].mean(0).astype(np.uint8)  # 번진 가장자리 말고 획 속 색
         out.append(dict(type="math", latex=tex, inner=inner, polys=polys, s=s_, tx=tx, ty=ty, bgr=col, score=score, font=font))
+        if brace:                                          # 선으로 따로 남은 중괄호를 나중에 지울 자리
+            q_ = cv2.boundingRect(brace[1].astype(np.uint8))
+            out[-1]["_brace"] = (X0 + q_[0], Y0 + q_[1], X0 + q_[0] + q_[2], Y0 + q_[1] + q_[3])
         if light:
             # 수식 글꼴은 한 쪽에 하나다: 다섯 개까지 두 글꼴로 그려 획 모양을 견준 뒤, 가는 쪽이 맞으면 모두 바꾼다
             dk = np.clip(np.percentile(flat[Y0:Y1, X0:X1].min(2), 90) - flat[Y0:Y1, X0:X1].min(2).astype(np.float32), 0, None) * cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8))
@@ -8328,6 +8407,32 @@ def place_formulas(flat, labels, u, stats):
     if boxes:
         log(f"    수식: 찾은 {len(boxes)}개 중 {len(out)}개를 수식으로 다시 그림 ({stats['math_sec']}s)")
     return out
+
+
+def lost_brace(tex, gray, ink):
+    """여러 줄 식 앞의 큰 중괄호를 읽지 못하고 줄만 읽은 수식(f(x) = 두 줄, 1061). 중괄호는 곧은 세로선으로 보여 표의 선으로 빠지기도 한다.
+    그 자리에 정말 길고 가는 획이 있으면 → (중괄호를 넣은 식, 획의 가면). 두 줄 사이에 긴 가로획이 있으면 분수다 → (분수로 바꾼 식, 획의 가면). 아니면 None"""
+    m = re.search(r"\\begin\s*\{\s*(array|matrix|aligned)\s*\}", tex)
+    if not m or re.search(r"\\left|\\\{|\\lbrace|\\cases", tex[:m.start()]) or not re.search(r"\\end\s*\{\s*%s\s*\}\s*$" % m[1], tex):
+        return None
+    ys, xs = np.nonzero(ink)
+    h, w = ys.max() + 1 - ys.min(), xs.max() + 1 - xs.min()
+    dark = (gray < np.percentile(gray, 85) - 45).astype(np.uint8)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    body = re.sub(r"\\end\s*\{\s*%s\s*\}\s*$" % m[1], "", re.sub(r"^\\begin\s*\{\s*\w+\s*\}(\s*\{[\slcr|]*\})?", "", tex[m.start():]))
+    rows = re.split(r"\\\\", body)
+    eq = re.search(r"[=:]\s*$", tex[:m.start()])
+    for i in range(1, n):
+        x, y, a, b, _ = st[i]
+        c = cc == i
+        if eq and b >= 0.7 * h and a <= 0.25 * b and xs.min() + 0.05 * w < x + a / 2 < xs.min() + 0.7 * w \
+                and not (ink & ~c)[y:y + b, max(0, x - 1):x + a + 1].any(1).mean() > 0.3:
+            return tex[:m.start()] + r"\left\{ \begin{array}{l" + "l" * max(r.count("&") for r in rows) + "}" + body + r"\end{array} \right.", c
+        if len(rows) == 2 and "&" not in body and b <= 0.12 * a and a >= 0.2 * w and y > ys.min() + 0.25 * h and y + b < ys.max() - 0.25 * h:
+            up, dn = dark[ys.min():y - 1, x:x + a], dark[y + b + 1:ys.max() + 1, x:x + a]      # 획의 위와 아래에 모두 글자가 있다
+            if up.any(0).mean() > 0.25 and dn.any(0).mean() > 0.25:
+                return tex[:m.start()] + r"\frac{" + rows[0].strip() + "}{" + rows[1].strip() + "}", c
+    return None
 
 
 def true_ink(els, flat, u, black):
@@ -8463,6 +8568,8 @@ def svg_shape(el, extra=""):
         return f'<polyline points="{" ".join(f"{_n(p)},{_n(q)}" for p, q in P)}" {paint}{extra}/>'
     if t == "rect":
         r = f' rx="{_n(el["rx"])}"' if el.get("rx", 0) > 0.3 else ""
+        if el.get("dash") and el.get("stroke") is not None:
+            r += f' stroke-dasharray="{_n(el["dash"][0])} {_n(el["dash"][1])}"'
         return f'<rect x="{_n(el["x"])}" y="{_n(el["y"])}" width="{_n(el["w"])}" height="{_n(el["h"])}"{r} {paint}{extra}/>'
     if t == "ellipse":
         rot = f' transform="rotate({_n(el["angle"])} {_n(el["cx"])} {_n(el["cy"])})"' if el.get("angle") else ""
@@ -10086,6 +10193,7 @@ def word_place(fits, doc_faces, stats):
 
 def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rectify=True,
             embed_reference=True, debug_dir=None, min_text_score=0.78, prepared=None):
+    import edit
     T = {}
     t0 = time.time()
     if prepared is None:
@@ -10199,12 +10307,19 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     stats["qr"] = len(qrs)
     rules, work = extract_rules(flat, u)
     try:
+        n_ = keep_braces(flat, rules, work, u)
+        if n_:
+            log(f"    큰 중괄호 {n_}개는 선이 아니라 글로")
         n_ = strip_cells(flat, rules, work, u)
         if n_:
             log(f"    한 줄 표의 짧은 세로선 {n_}개")
         n_ = missing_grid(flat, rules, work, u)
         if n_:
             log(f"    간격이 일정한 눈금선 사이에서 빠진 선 {n_}개를 채움")
+        import ruling
+        n_ = ruling.tidy(rules, flat, u)
+        if any(n_):
+            log(f"    표의 선: 번진 색 {n_[0]}개를 바로잡고, 가짜 선 {n_[1]}개를 빼고, 흐린 바깥선 {n_[2]}개를 넣음")
     except Exception as e:
         log(f"    ! 한 줄 표 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     for e_, q_, x_, y_ in rounds:   # 모서리가 둥근 상자
@@ -10515,7 +10630,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 h_, w_ = p_["box"][3] - p_["box"][1], p_["box"][2] - p_["box"][0]
                 if time.time() - t1 > SECOND_BUDGET or h_ < 9 or w_ < 8 or not ws and (len(p_["ids"]) < 2 or hs_ and h_ > (6 if len(p_["ids"]) <= 40 else 2.5) * hs_[len(hs_) // 2]):
                     continue
-                g_, X0 = ranked.gray_line(gray_full, p_["box"]) if p_["bg"] == 0 else (None, 0)
+                g_, X0 = ranked.gray_line(gray_full, p_["box"]) if p_["bg"] == 0 else ranked.shaded_line(gray_full, p_["box"])
                 v = LINE_READER.read(p_["ocr_img"] if g_ is None else g_)
                 if v["conf"] < 80 or len("".join(v["words"])) < 2:      # 별자리 선이 딸려 온 이름표: 글자만 한 조각만 남겨 다시
                     best_ = None
@@ -11118,6 +11233,8 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    쪽 종류: {pk_} · 글상자 " + ", ".join(f"{k_} {v_}" for k_, v_ in sorted(stats["box_kinds"].items(), key=lambda q: -q[1])))
     except Exception as e:
         log(f"    (쪽 종류 나누기 실패: {type(e).__name__}: {e})")
+    for el in texts:                                       # 통일하기 전에 줄마다 고른 글꼴: 마지막 판정(facefix)의 후보
+        el["first"] = el["face"].family
     if BLOCK_UNIFY and texts:
         neighbor_fonts(texts, faces, stats, tie=tie_)
         unify_blocks(blocks, fits_all, texts, stats)
@@ -11601,10 +11718,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    도형으로 되살리지 못한 그림 {w}×{h}을 사진으로")
         hold_ = [e for e in unread if any(b["fill"] is not None and badge.inside(b, e["box"]) for b in pills)]    # 칠한 이름표 속 글은 스캔 조각을 얹지 않는다
         unread[:] = [e for e in unread if not any(e is q for q in hold_)]
-        n_ = fills.blurry(unread, texts, raw, u, sys.modules[__name__], (shapes, illus))
+        n_ = fills.blurry(unread, texts, raw, u, sys.modules[__name__], (shapes, illus), [edit.bbox(g_, W, H) for g_ in illus if g_["type"] == "group" and len(g_["items"]) >= 4])
         unread += hold_
         for x, y, w, h in n_:
-            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=raw[y:y + h, x:x + w].copy(), alpha=np.full((h, w), 255, np.uint8)))
+            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=raw[y:y + h, x:x + w].copy(), alpha=np.full((h, w), 255, np.uint8), _blur=True))
         if n_:
             log(f"    초점이 나가 못 읽은 줄 {len(n_)}개는 스캔 그대로")
     except Exception as e:
@@ -11612,6 +11729,38 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     n_ = true_ink(shapes + illus + unread, flat, u, bool(stats.get("text_black_snapped")))
     if n_:
         log(f"    색이 잘못 든 검은 조각 {n_}개를 제 색으로")
+    try:
+        import drawing
+        import tangent
+        a_, b_ = tangent.under(illus, unread, W, H), tangent.join(illus, gray_full, u, drawing.band)
+        if a_ or b_:
+            log(f"    그래프: 축에 스치는 곡선 {b_}개를 이음, 선을 덮은 옅은 칠 {a_}개를 밑으로")
+    except Exception as e:
+        log(f"    ! 그래프 곡선 잇기 실패({type(e).__name__}: {str(e)[:120]})")
+    font_ = getattr(MATH_BACKEND, "font", None)
+    try:
+        import leftovers
+        me_, pools_ = sys.modules[__name__], (shapes, unread, illus)
+        a_, b_ = leftovers.frames(shapes, unread, gray_full, u, W, H, texts)
+        if a_ or b_:
+            log(f"    어긋난 네모 {a_}개를 스캔의 선 위로, 글에 딸려 간 변 {b_}토막을 뗌")
+        n_ = leftovers.dashed(pools_, gray_full, u, W, H)
+        if n_:
+            log(f"    조각난 점선 상자 {n_}개를 네모 하나로")
+        if font_ and maths:                                # 수식이 있는 쪽(시험지)에서만: 표의 화살표·⋯·낱글자 변수
+            if LINE_READER is not None:
+                n_ = leftovers.labels(maths, texts, unread, pools_, gray_full, u, W, H, LINE_READER.read, me_) + leftovers.limits(maths, texts, unread, pools_, gray_full, u, W, H, font_, LINE_READER.read, me_)
+                if n_:
+                    log(f"    획으로 남은 이름표·극한: {' '.join(n_)[:80]}")
+            a_, b_ = leftovers.equals(maths, texts, images, pools_, gray_full, u, W, H, font_, me_), leftovers.origin(maths, texts, shapes, illus, gray_full, faces or [], u, W, H, font_, me_)
+            if a_ or b_:
+                log(f"    '=' {a_}개, 원점 O {b_}개를 되살림")
+            n_ = [len(leftovers.arrows(maths, texts, pools_, gray_full, u, W, H, font_, me_)), leftovers.dots(maths, texts, pools_, gray_full, u, W, H, font_, me_),
+                  len(leftovers.letters(maths, texts, unread, faces or [], gray_full, u, W, H, font_, me_)), leftovers.minus(maths, texts, shapes, u, W, H, font_, me_)]
+            if any(n_):
+                log(f"    기호로 되살림: 화살표 {n_[0]}, ⋯ {n_[1]}, 변수 {n_[2]}, − {n_[3]}")
+    except Exception as e:
+        log(f"    ! 남은 조각 되살리기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import linetone
         n_ = linetone.fix([shapes, illus, rules], texts, flat, stats.get("blur", 1.0), u, sys.modules[__name__])
@@ -11625,6 +11774,171 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    흐려서 옅게 잡힌 글 {n_}줄을 나란한 줄과 같은 색으로")
     except Exception as e:
         log(f"    ! 글 색 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        import leftovers
+        import onebox
+        if LINE_READER is not None:
+            n_ = leftovers.again(texts, unread, faces or [], gray_full, u, W, H, LINE_READER.read)
+            if n_:
+                log(f"    획으로 남은 글을 다시 읽음: {', '.join(n_)[:80]}")
+        leftovers.bogi(texts)
+        n_ = leftovers.rings(texts, gray_full) + leftovers.chemistry(maths, texts, gray_full, W, H, faces or [])
+        if n_:
+            log(f"    모양으로 고친 기호·화학식: {', '.join(n_)[:120]}")
+    except Exception as e:
+        log(f"    ! 남은 글 다시 읽기 실패({type(e).__name__}: {str(e)[:120]})")
+    # 마지막 읽기·글꼴·굵기는 또렷하게 고치기 전의 스캔으로 잰다: 고친 그림은 획이 굵어져 보통 글이 굵게, 회색 제목이 얇게 나왔다
+    gray_late = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
+    inkmap_, LineFit.inkmap = LineFit.inkmap, None         # 쪽의 검정에 맞춘 보정도 끈다(획이 굵어진다)
+    for at_ in (pic_at, fig_at):                           # 사진·겹친 도형은 비운 채로
+        if at_ is not None:
+            gray_late[at_] = gray_full[at_]
+    m_ = int(0.03 * W)
+    rim_ = np.ones(gray_late.shape, bool)
+    rim_[m_:H - m_, m_:W - m_] = False
+    gray_late[rim_ & (gray_full >= 254)] = 255             # 쪽 끝에서 지운 다른 종이
+    try:
+        import rejoin
+        if LINE_READER is not None:
+            t = time.time()
+            n_ = rejoin.run(texts, maths, images, [shapes, unread, illus], gray_late, u, W, H, LINE_READER.read, sys.modules[__name__])
+            for q_ in n_:
+                log(f"    조각난 줄 다시 읽기: {q_}")
+            log(f"    조각난 줄 {len(n_)}개 ({time.time() - t:.1f}s)")
+    except Exception as e:
+        log(f"    ! 조각난 줄 다시 읽기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import sweep
+        if LINE_READER is not None:
+            t = time.time()
+            n_ = sweep.run(texts, maths, images, [shapes, unread, illus], gray_late, u, W, H, font_, LINE_READER.read, faces or [], sys.modules[__name__])
+            log(f"    빠진 글 훑기: {', '.join(map(str, n_))[:160] or '없음'} ({time.time() - t:.1f}s)")
+    except Exception as e:
+        log(f"    ! 빠진 글 훑기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import proof
+        if LINE_READER is not None:
+            t = time.time()
+            n_ = proof.run(texts, maths, gray_late, W, H, LINE_READER.read, sys.modules[__name__])
+            log(f"    마지막 대조: {', '.join(n_)[:160] or '고칠 것 없음'} ({time.time() - t:.1f}s)")
+    except Exception as e:
+        log(f"    ! 마지막 대조 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import emphasis
+        import facefix
+        t = time.time()
+        cut_ = emphasis.cut(texts, gray_late)
+        n_ = facefix.run(texts, faces or [], gray_late, sys.modules[__name__])
+        cut_ = emphasis.join(texts, cut_)
+        if cut_:
+            log(f"    한 줄에 섞인 두 글꼴을 나눔: {', '.join(cut_)[:120]}")
+        log(f"    글꼴 마지막 판정: {len(n_)}곳 바꿈 ({time.time() - t:.1f}s)")
+    except Exception as e:
+        log(f"    ! 글꼴 마지막 판정 실패({type(e).__name__}: {str(e)[:120]})")
+    for el in texts:
+        el.pop("first", None)
+    try:
+        import onebox
+        n_ = onebox.sizes(texts, gray_late, None, [edit.bbox(m_, W, H) for m_ in maths])
+        if n_:
+            log(f"    글상자 안의 글 {n_}개를 본문 크기로")
+        n_ = onebox.points(texts, gray_late)
+        if n_:
+            log(f"    배점 {n_}개의 크기를 하나로")
+        n_ = onebox.twice(texts, maths, W, H)
+        if n_:
+            log(f"    식과 겹쳐 두 번 놓인 글을 지움: {', '.join(n_)[:80]}")
+        n_ = onebox.natural(texts, gray_late, sys.modules[__name__])
+        if n_:
+            log(f"    낱말 사이가 벌어진 제목 {n_}개의 글자 크기를 바로잡음")
+        n_ = onebox.edges(texts)
+        if n_:
+            log(f"    왼쪽 끝이 들쭉날쭉한 {n_}줄을 나란히")
+        import emphasis
+        n_ = emphasis.thin(texts, faces or [], gray_late)
+        if n_:
+            log(f"    굵은 토막에 딸려 온 보통 낱말을 뗌: {', '.join(n_)[:80]}")
+        n_ = emphasis.pale(texts, gray_late, W, H)
+        if n_:
+            log(f"    회색으로 인쇄된 글: {', '.join(t_[:14] for t_ in n_)[:120]}")
+        n_, k_ = emphasis.bold(texts, faces or [], gray_late), emphasis.strike(texts, gray_late, u)
+        if n_ or k_:
+            log(f"    줄 안의 강조: 굵게 {', '.join(n_)[:100] or '없음'} · 취소선 {', '.join(k_)[:60] or '없음'}")
+    except Exception as e:
+        log(f"    ! 글상자 크기 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import tails
+        if LINE_READER is not None:
+            n_ = tails.rest(texts, (unread, shapes, illus), gray_late, u, W, H, LINE_READER.read)
+            for t_ in n_:
+                log(f"    떨어진 뒷토막을 이음: {t_[:60]}")
+            n_ = tails.respace(texts, gray_late, u, LINE_READER.read)
+            if n_:
+                log(f"    띄어쓰기 {n_}줄을 바로잡음")
+            n_ = tails.jamo(texts, (unread, shapes, illus), gray_late, W, H)
+            if n_:
+                log(f"    보기 번호 뒤의 점: {' '.join(n_)}")
+            n_ = tails.josa(texts, maths, unread, gray_late, u, W, H, LINE_READER.read, (shapes, illus))
+            if n_:
+                log(f"    식 뒤에 남은 말을 읽음: {' '.join(n_)}")
+        n_ = tails.stubs(shapes, gray_late, u, W, H, sys.modules[__name__])
+        if n_:
+            log(f"    끝만 남은 옅은 획 {n_}개를 되살림")
+    except Exception as e:
+        log(f"    ! 뒷토막 잇기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import variables
+        light_ = bool(maths) and "latinmodern" in str(maths[0].get("font", "")).lower()
+        if font_:
+            n_ = variables.numbers(texts, faces or [], gray_late, light_)
+            if n_:
+                log(f"    보기·표의 수 {n_}개를 수식 글꼴로")
+            n_ = variables.case(texts, faces or [], gray_late)
+            if n_:
+                log(f"    홀로 선 글자의 큰·작은 글자: {' '.join(n_)}")
+            n_ = tails.period(maths, texts, W, H, font_, sys.modules[__name__])
+            if n_:
+                log(f"    식 끝에 잘못 붙은 마침표 {n_}개를 뗌")
+            n_ = variables.slant(texts, maths, faces or [], gray_late, font_, sys.modules[__name__], light_)
+            if n_:
+                log(f"    글 속의 식 {len(n_)}개를 LaTeX로: {' '.join(n_)[:80]}")
+        n_ = tails.clear(texts, maths, shapes, gray_late, u, W, H)
+        if any(n_):
+            log(f"    식과 겹친 말 {n_[0]}개를 식 뒤로, 두 번 그린 괄호 획 {n_[1]}개를 지움")
+    except Exception as e:
+        log(f"    ! 변수 글꼴 실패({type(e).__name__}: {str(e)[:120]})")
+    LineFit.inkmap = inkmap_
+    try:
+        import ruling
+        n_ = ruling.crumbs([e["table"] for z_ in (shapes, rules) for e in z_ if isinstance(e.get("table"), dict)], (shapes, illus, unread), W, H, u)
+        if n_:
+            log(f"    표의 선 위에 겹쳐 남은 토막 {n_}개를 지움")
+    except Exception as e:
+        log(f"    ! 표의 선 정리 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import dashes
+        for n_, k_ in dashes.run([shapes, illus, unread], flat, u):
+            log(f"    비스듬한 점선 토막 {n_}개를 길이 {k_}의 점선 하나로")
+    except Exception as e:
+        log(f"    ! 점선 모으기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import joints
+        n_ = joints.run([shapes, illus, unread], gray_late, u, sys.modules[__name__])
+        if any(n_):
+            log(f"    점과 선: 잉크 조각 {n_[0]}개를 선·원으로, 닮은 것 {n_[1]}곳을 하나로 맞춤, 부스러기 {n_[2]}개 지움")
+    except Exception as e:
+        log(f"    ! 점과 선 다듬기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import lastlook
+        for x_, y_, w_, h_, k_ in lastlook.run(texts, maths, images, shapes, illus, unread, rules, flat, u, sys.modules[__name__]):
+            log(f"    스캔과 다르게 그려진 그림 {w_}×{h_}({100 * k_:.0f}%)을 사진으로")
+    except Exception as e:
+        log(f"    ! 그림 마지막 검사 실패({type(e).__name__}: {str(e)[:120]})")
+    for m_ in maths:                                       # 식에 넣은 큰 중괄호가 선·그림으로도 남은 것
+        b_ = m_.pop("_brace", None)
+        if b_:
+            for z_ in (shapes, illus, unread, rules):
+                z_[:] = [e for e in z_ if "table" in e or not (lambda q: q[0] >= b_[0] - 4 and q[1] >= b_[1] - 4 and q[2] <= b_[2] + 4 and q[3] <= b_[3] + 4)(edit.bbox(e, W, H))]
     if heads_:
         try:
             n_ = badge.crumbs(heads_, (unread, shapes, illus), W, H)

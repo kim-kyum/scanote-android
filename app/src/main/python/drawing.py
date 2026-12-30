@@ -952,7 +952,7 @@ def dashed_ellipse(flat, u):
         yy, xx = np.nonzero(cc[y:y + h, x:x + w] == i)
         P = np.stack([xx + x + 0.5, yy + y + 0.5], 1).astype(np.float32)
         ev, vec = np.linalg.eigh(np.cov(P.T))
-        if ev[0] < 0.035 * ev[1]:   # 가늘고 긴 토막만(글자 획은 대부분 꺾여 있다)
+        if ev[0] < 0.1 * ev[1]:   # 가늘고 긴 토막만(글자 획은 대부분 꺾여 있다). 번진 인쇄의 짧은 토막은 통통하다(1061)
             C.append((dict(i=i, d=vec[:, 1], n=float(ext[i]), bgr=np.median(flat[yy + y, xx + x], 0)), P.mean(0), P))
     if len(C) < 12:
         return [], flat, None
@@ -968,14 +968,24 @@ def dashed_ellipse(flat, u):
     gray = g_
     H, W = gray.shape
     out, mask = [], None
+
+    def chained():
+        """제 방향으로 비슷한 토막이 이어지는 것만(1061): 글자 획 수백 개 사이에서는 궤도의 토막 여섯 개를 우연히 뽑을 수 없다"""
+        M_, n_ = np.array([c[1] for c in C], np.float32), np.array([c[0]["n"] for c in C])
+        D_ = np.array([c[0]["d"] for c in C])
+        V_ = M_[None] - M_[:, None]
+        r_ = np.hypot(V_[..., 0], V_[..., 1]) + 1e-6
+        al = np.abs((V_ * D_[:, None]).sum(2)) / r_ > 0.93
+        ok = al & (np.abs(D_ @ D_.T) > 0.92) & (r_ < 3.4 * n_[:, None]) & (r_ > 0.9 * n_[:, None]) & (np.abs(np.log(n_[None] / n_[:, None])) < 0.45)
+        return ok.sum(1) >= 2
     for _ in range(4):
         if len(C) < 12:
             break
         # 색이 비슷한 토막끼리(밝은 토막·검은 토막)
         hue = np.array([float(np.ptp(np.asarray(e["bgr"], np.float32))) > 50 for e, _, _ in C])
-        best = None
+        best, link = None, chained()
         for h in (False, True):
-            idx = np.nonzero(hue == h)[0]
+            idx = np.nonzero((hue == h) & link)[0]
             if len(idx) < 12:
                 continue
             M = np.array([C[i][1] for i in idx], np.float32)

@@ -7,6 +7,7 @@ import re
 
 import numpy as np
 
+import ppocr
 import scan2svg as S
 
 PASS, PASS1, JOIN = 0.74, 0.82, 0.72
@@ -107,6 +108,21 @@ def _best(g, cands, faces, size):
     return top
 
 
+def _soft_best(g, cands, faces):
+    """초점이 나간 자리(책의 접힌 쪽, 카메라가 기운 쪽)는 그 자리의 흐림만큼 흐리게 그려 겹쳐 본다 → (가장 잘 맞는 것, 흐린 자리인가)"""
+    t = _best(g, cands, faces, None)
+    if ppocr.sharpness(g.soft) >= 0.31:
+        return t, False
+    base, keep = S.LineFit.sigma, S.LineFit.sigma
+    for k in (1.6, 2.3, 3.2):
+        g.sigma = base * k if base > 0.5 else 0.5 * k
+        z = _best(g, cands, faces, None)
+        if z and (t is None or z[0] > t[0] + 0.01):
+            t, keep = z, g.sigma
+    g.sigma = keep
+    return t, True
+
+
 def _sure(f, t):
     """읽기 모델이 또렷이(글자마다 .9 위) 읽은 낱말인가"""
     c = getattr(f, "cand", None)
@@ -155,7 +171,7 @@ def lines(fits_all, comps, doc, ok, hand, stats):
         got = []
         for a, b, cand in cells:
             g = _child(f, a, b, ["·"])
-            t = _best(g, cand, faces, None) if g is not None and cand else None
+            t, dim = _soft_best(g, cand, faces) if g is not None and cand else (None, False)
             if g is not None and cand and (t is None or t[1]["score"] < 0.8):      # 작은 기호가 빠진 낱말
                 t3 = _best(g, [x for c in cand[:2] for x in _more(c)], faces, None)
                 if t3 and (t is None or t3[0] > t[0] + 0.02):
@@ -163,9 +179,13 @@ def lines(fits_all, comps, doc, ok, hand, stats):
             need = PASS if t and len(t[2]) >= 2 else PASS1
             if t and _sure(f, t[2]):
                 need = 0.6 if len(t[2]) >= 2 else 0.7
+            if dim and t and sum("가" <= c <= "힣" for c in t[2]) >= 1:      # 흐린 자리에서는 읽기 모델을 더 믿는다
+                need = min(need, 0.52)
             if g is not None and t:
                 g.tried = t[1]["score"]
-            got.append((a, b, cand, g, t if t and t[1]["score"] >= need and t[0] >= need - 0.08 else None))
+            got.append((a, b, cand, g, t if t and t[1]["score"] >= need and t[0] >= need - (0.2 if dim else 0.08) else None))
+            if g is not None:
+                g.dim = dim
         good = [q for q in got if q[4]]
         w = sum(q[1] - q[0] for q in good)
         if not good or w < 0.35 * f.W or len(cells) == 1 and good[0][4][1]["score"] < 0.8:
@@ -185,6 +205,7 @@ def lines(fits_all, comps, doc, ok, hand, stats):
                 g = _child(f, a, b, ws)
                 res = None
                 if g is not None:
+                    g.sigma = float(np.median([q[3].sigma for q in run]))
                     res = g.fine(face)
                     if len(ws) > 1 and (res is None or res["score"] < 0.86):
                         w_ = g.by_words(face)
@@ -200,10 +221,16 @@ def lines(fits_all, comps, doc, ok, hand, stats):
                         parts.append(q[3])
                 run.clear()
         for q in got:
+            if run and q[4] and max(q[3].sigma, run[-1][3].sigma) > 1.5 * min(q[3].sigma, run[-1][3].sigma):
+                flush()                                    # 흐린 토막과 또렷한 토막은 따로 맞춘다
             if q[4] and 0.85 < q[4][1]["size"] / size < 1.18:
                 run.append(q)
                 continue
             flush()
+            if q[4] and len(q[4][2]) >= 2 and q[4][1]["score"] >= 0.84:       # 한 줄로 묶인 크기 다른 이름표(M56 옆의 거문고자리)
+                run.append(q)
+                flush()
+                continue
             if q[3] is not None:
                 q[3].set_words([q[2][0]] if q[2] else [""])
                 q[3].result, q[3].lim, q[3].lost = None, (q[0], q[1]), True

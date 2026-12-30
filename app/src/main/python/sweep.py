@@ -1,0 +1,497 @@
+"""마지막 훑기(1061): 스캔에는 있는데 우리 글·수식에는 없는 잉크 가운데 글자 크기인 것을 모아 다시 읽는다.
+사용자: "최소한 네가 만든 프린트에 대한 스캔은 완벽히" → 원본과 맞대어 보니 그림 속 이름표('포도당', X, Y), 줄 앞의 ⑤·ㄷ, 표의 ㉡·−1, 분수가
+획·도형으로 흩어져 있었다. 읽은 글자를 쪽에서 쓰는 글꼴로 그려 스캔과 겹칠 때만 받아들인다."""
+import re
+
+import cv2
+import numpy as np
+
+import edit
+import formula
+import leftovers
+import ppocr
+import ranked
+import variables
+
+ONE = "0123456789ABCDEFGHKLMNPQRSTUVXYZabcdefghkmnpqrstuvxyzㄱㄴㄷㄹㅁㅂㅅ①②③④⑤⑥㉠㉡㉢㉣+="
+GOOD = re.compile(r"[가-힣ㄱ-ㅎA-Za-z0-9α-ωΑ-Ω①-⑳㉠-㉭.,?!:;()<>\[\]~%°′″·…+=×÷/→←↑↓−\- ]+")
+
+
+def _residue(texts, maths, images, gray, u, W, H, S):
+    """글·수식으로 덮이지 않은 잉크의 덩어리: [(x0, y0, x1, y1, 넓이)]"""
+    ours = S.render(list(texts) + list(maths), W, H).min(2) < 215
+    k = max(3, int(round(5 * u))) | 1
+    ours = cv2.dilate(ours.astype(np.uint8), np.ones((k, k), np.uint8))
+    ink = (gray < 178).astype(np.uint8)
+    for e in images:
+        b = [int(v) for v in edit.bbox(e, W, H)]
+        ink[max(0, b[1]):b[3] + 1, max(0, b[0]):b[2] + 1] = 0
+    n, cc, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    hit = np.bincount(cc.ravel(), weights=ours.ravel(), minlength=n)
+    return [(int(x), int(y), int(x + w), int(y + h), int(a)) for (x, y, w, h, a), t in list(zip(st, hit))[1:] if t < 0.35 * a]
+
+
+def _groups(C, s):
+    """글자 크기의 덩어리를 한 낱말·한 줄로"""
+    C = [c for c in C if c[3] - c[1] < 1.35 * s and c[2] - c[0] < 1.9 * s and c[4] >= 5]
+    par = list(range(len(C)))
+
+    def top(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+    C.sort()
+    for i, a in enumerate(C):
+        for j in range(i + 1, len(C)):
+            b = C[j]
+            if b[0] - a[2] > 0.62 * s:
+                if b[0] - a[0] > 2.6 * s:
+                    break
+                continue
+            ov, ha, hb = min(a[3], b[3]) - max(a[1], b[1]), a[3] - a[1], b[3] - b[1]
+            tall = max(a[3], b[3]) - min(a[1], b[1])
+            side = ov > 0.45 * min(ha, hb) and tall < 1.4 * s
+            stack = min(a[2], b[2]) - max(a[0], b[0]) > 0 and -ov < 0.22 * s and tall < 1.2 * s
+            if side or stack:
+                par[top(i)] = top(j)
+    G = {}
+    for i, c in enumerate(C):
+        G.setdefault(top(i), []).append(c)
+    return [((min(c[0] for c in g), min(c[1] for c in g), max(c[2] for c in g), max(c[3] for c in g)), g) for g in G.values()]
+
+
+def _grow(gray, b, s):
+    """옅은 획까지 넣어 상자를 다시 잡는다(가는 ㄷ·+는 진한 토막만 잡혀 작아졌다)"""
+    m = int(0.45 * s)
+    x0, y0, x1, y1 = max(0, b[0] - m), max(0, b[1] - m), min(gray.shape[1], b[2] + m), min(gray.shape[0], b[3] + m)
+    n, cc, st, _ = cv2.connectedComponentsWithStats((gray[y0:y1, x0:x1] < 222).astype(np.uint8), connectivity=8)
+    on = [i for i in set(cc[b[1] - y0:b[3] - y0, b[0] - x0:b[2] - x0].ravel()) - {0} if st[i][2] < b[2] - b[0] + 0.8 * s and st[i][3] < b[3] - b[1] + 0.6 * s
+          and st[i][0] > 0 and st[i][1] > 0 and st[i][0] + st[i][2] < x1 - x0 and st[i][1] + st[i][3] < y1 - y0]
+    return (min([b[0]] + [x0 + int(st[i][0]) for i in on]), min([b[1]] + [y0 + int(st[i][1]) for i in on]),
+            max([b[2]] + [x0 + int(st[i][0] + st[i][2]) for i in on]), max([b[3]] + [y0 + int(st[i][1] + st[i][3]) for i in on]))
+
+
+def patches(texts, maths, images, pools, gray, u, W, H, read, S):
+    """초점이 나가 끝내 못 읽은 낱말: 뭉개진 얼룩으로 따라 그리지 않고 그 자리의 스캔을 그대로 둔다(사용자: "안 될 것 같으면 그냥 그 사진을"). 넣은 수"""
+    e0 = leftovers._body(texts)
+    if e0 is None:
+        return 0
+    s, T = e0["size"], [edit.bbox(e, W, H) for e in texts if not e.get("rot")]
+    got = []
+    for b, _ in _groups(_residue(texts, maths, images, gray, u, W, H, S), s):
+        if b[3] - b[1] < 0.2 * s or b[2] - b[0] < 0.2 * s:
+            continue
+        b = _grow(gray, b, s)
+        w, h, cy = b[2] - b[0], b[3] - b[1], (b[1] + b[3]) / 2
+        if not 0.3 * s < h < 1.5 * s or b[0] < 4 or b[1] < 4 or b[2] > W - 4 or b[3] > H - 4 or ppocr.sharpness(_soft(gray, b)) >= 0.3:
+            continue
+        if any(q[0] - 2 < (b[0] + b[2]) / 2 < q[2] + 2 and q[1] - 0.1 * s < cy < q[3] + 0.1 * s for q in T):
+            continue
+        got.append(list(b))
+    got.sort()
+    row = lambda a, b: abs((a[1] + a[3]) - (b[1] + b[3])) / 2 < 0.45 * s
+    out = []
+    for b in got:                                          # 한 줄에 이어진 낱말들은 한 조각으로
+        p = next((k for k in out if row(k, b) and -0.3 * s < b[0] - k[2] < 1.2 * s), None)
+        if p:
+            p[:] = [p[0], min(p[1], b[1]), max(p[2], b[2]), max(p[3], b[3])]
+        else:
+            out.append(b)
+    n = 0
+    for b in out:
+        side = any(row(q, b) and max(q[0] - b[2], b[0] - q[2]) < 2.5 * s and q[2] - q[0] > 2 * s for q in T)      # 글줄에 이어진 낱말
+        if not side:                                       # 홀로 선 것은 글로 보이는 줄만(쪽 머리말·쪽 번호)
+            t, conf, _ = _read(gray, b, read)
+            if len(re.findall("[가-힣A-Za-z0-9]", t)) < 2 or conf < 45 or b[2] - b[0] < 0.8 * s:
+                continue
+        x0, y0, x1, y1 = b[0] - 3, b[1] - 3, b[2] + 3, b[3] + 3
+        z = gray[y0:y1, x0:x1].astype(np.float32)
+        z = np.clip(z * 255.0 / max(60.0, float(np.percentile(z, 90)) - 8), 0, 255).astype(np.uint8)
+        images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=int(x0), y=int(y0), bgr=cv2.merge([z] * 3), alpha=np.full(z.shape, 255, np.uint8)))
+        _drop(pools, b, W, H)
+        n += 1
+    return n
+
+
+def spots(texts, pools, gray, W, H):
+    """글자로 읽힌 까만 점(성도의 별 '①.', 큰 별 속의 흰 'e') → 둥근 점으로. 바꾼 수"""
+    n, body = 0, (leftovers._body(texts) or {}).get("size")
+    flat = []
+
+    def look(z):
+        for q in z:
+            look(q["items"]) if q.get("type") == "group" else flat.append(q)
+    for z in pools:
+        look(z)
+    for e in list(texts):
+        c = e["text"].replace(" ", "")
+        white = np.mean(e["bgr"]) > 170
+        if not 0 < len(c) <= 2 or re.search("[가-힣]", c) or e.get("rot") or not body or not white and e["size"] > 0.75 * body:
+            continue
+        b = [int(v) for v in edit.bbox(e, W, H)]
+        cx, cy = min(W - 1, (b[0] + b[2]) // 2), min(H - 1, (b[1] + b[3]) // 2)
+        m = int(1.3 * body)
+        x0, y0 = max(0, cx - m), max(0, cy - m)
+        z = gray[y0:cy + m, x0:cx + m]
+        on = (z < (float(np.percentile(z, 90)) + float(z.min())) / 2).astype(np.uint8)
+        on = cv2.morphologyEx(on, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        k, cc, st, ct = cv2.connectedComponentsWithStats(on, connectivity=8)
+        i = int(cc[cy - y0, cx - x0])
+        if not i:
+            continue
+        x, y, w, h, a = [int(v) for v in st[i]]
+        if not (0.75 < w / h < 1.33 and a > 0.72 * w * h and w < 1.6 * body and x > 0 and y > 0 and x + w < z.shape[1] and y + h < z.shape[0]):
+            continue
+        if not white and max(b[2] - b[0], b[3] - b[1]) > 1.6 * max(w, h):
+            continue
+        texts[:] = [k_ for k_ in texts if k_ is not e]
+        X, Y = float(ct[i][0] + x0 + 0.5), float(ct[i][1] + y0 + 0.5)
+        r = float(np.sqrt(a / np.pi))
+        if not any(q.get("type") == "ellipse" and q.get("bgr") is not None and abs(q["cx"] - X) < 0.5 * r and abs(q["cy"] - Y) < 0.5 * r and max(q["rx"], q["ry"]) > 0.6 * r for q in flat):
+            v = int(np.percentile(z[cc == i], 30))
+            v = 0 if v < 70 else v
+            pools[0].append(dict(type="ellipse", cx=X, cy=Y, rx=r, ry=r, bgr=np.array([v] * 3, np.uint8)))
+        n += 1
+    return n
+
+
+def junk(texts, gray, W, H):
+    """잘못 읽은 짧은 글('− 1 −'의 앞을 'φ−'로): 그린 모양이 스캔과 딴판이면 지우고 다시 읽게 한다. 지운 글"""
+    out, body = [], (leftovers._body(texts) or {}).get("size")
+    for e in list(texts):
+        c = e["text"].replace(" ", "")
+        if not 0 < len(c) <= 3 or re.search("[가-힣]", c) or e.get("rot") or e.get("rise") or np.mean(e["bgr"]) > 170:
+            continue
+        if body and e["size"] < 0.34 * body:                 # 본문의 1/3도 안 되는 낱글자는 얼룩이다
+            texts[:] = [k for k in texts if k is not e]
+            out.append(e["text"])
+            continue
+        b = [int(v) for v in edit.bbox(e, W, H)]
+        r = variables._scan(gray, b[0], b[2], b[1] - 3, b[3] + 3, 2)
+        q = variables.tight(e["face"], e["text"])
+        if r is None or not q or q[3] <= q[1]:
+            continue
+        if len(c) >= 3 and re.fullmatch("[A-Z][0-9]+", c) and e.get("score", 0) >= 0.72:      # 'M71': 옆을 지나는 선이 붙어 모양이 달라 보일 뿐이다
+            continue
+        h, w = (q[3] - q[1]) / 200 * e["size"], (q[2] - q[0]) / 200 * e["size"]
+        a = r[0].shape
+        if variables._match(r[0], e["face"], e["text"]) < 0.5 and (abs(np.log(a[0] / h)) > 0.35 or abs(np.log(a[1] / w)) > 0.35):
+            texts[:] = [k for k in texts if k is not e]
+            out.append(e["text"])
+    return out
+
+
+def _soft(gray, b):
+    z = gray[b[1]:b[3], b[0]:b[2]].astype(np.float32)
+    dark = float(np.percentile(z, 3))
+    return np.clip((244 - z) / max(40.0, 244 - dark), 0, 1)
+
+
+def _read(gray, b, read):
+    best = None
+    for m in (3, 6, 10):
+        ink, _ = ranked.gray_line(gray, (b[0] - m, b[1] - m, b[2] + m, b[3] + m))
+        v = read(ink) if ink is not None else None
+        if v and v["words"] and (best is None or v["conf"] > best[1]):
+            best = (" ".join(v["words"]), v["conf"], min(list(v["probs"]) or [0]))
+    return best or ("", 0, 0)
+
+
+def _seat(ink, b, t, F, sizes, gap=True):
+    """글 t를 쪽의 글꼴들로 그려 스캔 잉크와 가장 잘 겹치는 것: (닮음, 글꼴, 크기, 글상자, 낱말 사이)"""
+    best = None
+    c = t.replace(" ", "")
+    for f in F:
+        if not all(f.supports(k) for k in c):
+            continue
+        q = variables.tight(f, t)
+        if not q or q[3] <= q[1] or q[2] <= q[0]:
+            continue
+        size = ink.shape[0] / ((q[3] - q[1]) / 200)
+        if not t.count(" "):                               # 높이가 낮은 글(ㄷ, 가로획뿐인 글)은 1px에도 크기가 흔들린다: 폭도 함께
+            size = 0.5 * (size + ink.shape[1] / ((q[2] - q[0]) / 200))
+        if not 0.62 * sizes[0] < size < 1.35 * sizes[1]:
+            continue
+        wide, n = (q[2] - q[0]) / 200 * size, t.count(" ")
+        if not wide - 0.35 * size * n - 0.09 * wide - 2.0 < ink.shape[1] < wide + 0.4 * size * n + 0.09 * wide + 2.0:
+            continue
+        m = variables._match(ink, f, t)
+        if best is None or m > best[0] + 0.004:
+            best = (m, f, size, q, (ink.shape[1] - wide) / n if n else 0.0)
+    return best
+
+
+def _drop(pools, b, W, H):
+    """그 자리의 조각을 그림 묶음 속에서도 뺀다"""
+    x0, y0, x1, y1 = b[0] - 2.5, b[1] - 2.5, b[2] + 2.5, b[3] + 2.5
+    inside = lambda q: q[0] >= x0 and q[1] >= y0 and q[2] <= x1 and q[3] <= y1
+    for z in pools:
+        for g in list(z):
+            if "table" in g or g.get("type") == "image":
+                continue
+            if inside(edit.bbox(g, W, H)):
+                z[:] = [k for k in z if k is not g]
+            elif g.get("type") == "group":
+                keep = [i for i in g["items"] if not inside(edit.bbox(i, W, H))]
+                if len(keep) < len(g["items"]):
+                    g["items"][:] = keep
+                    if not keep:
+                        z[:] = [k for k in z if k is not g]
+
+
+def _lone(ink, b, t, F, sizes, texts):
+    """낱글자: 모양으로 가장 닮은 글자와 읽은 글자가 같거나, 모양이 뚜렷이 하나일 때"""
+    if ink.mean() > 0.62 or t in "0OoㅇQ" and ink.shape[1] > 0.88 * ink.shape[0]:      # 꽉 찬 점(별·꼭짓점)과 동그라미(천체 기호)는 글자가 아니다
+        return None
+    t = {"O": "0"}.get(t, t)
+    P = []
+    if t in ONE:                                          # 읽은 글자부터: 그 모양이 아니면 나머지를 다 그려 볼 것도 없다
+        r = _seat(ink, b, t, F, sizes)
+        if r is None or r[0] < 0.78:
+            return None
+        P.append((r[0], t, r))
+    for c in ONE:
+        r = _seat(ink, b, c, F[:3], sizes) if c != t else None
+        if r:
+            P.append((r[0], c, r))
+    if not P:
+        return None
+    P.sort(key=lambda p: -p[0])
+    m, c, r = P[0]
+    said = next((p for p in P[:4] if p[1] == t or p[1].lower() == t.lower() and t.isalpha()), None)
+    if said and said[0] > max(0.8, m - 0.05):
+        return said[1], said[2]
+    other = next((p[0] for p in P if p[1].lower() != c.lower() and {p[1], c} not in ({"0", "O"},)), 0)
+    return (c, r) if m > 0.93 and m - other > 0.05 else None
+
+
+def words(texts, maths, images, pools, gray, u, W, H, read, S):
+    """놓은 글 목록"""
+    e0 = leftovers._body(texts)
+    if e0 is None:
+        return []
+    s, use = e0["size"], {}
+    for e in texts:
+        if not e["face"].italic:
+            use.setdefault(id(e["face"]), [e["face"], 0])[1] += len(e["text"])
+    F = [f for f, _ in sorted(use.values(), key=lambda v: -v[1])[:6]]
+    small = np.percentile([e["size"] for e in texts], [5, 95])
+    said, T = [], [edit.bbox(e, W, H) for e in list(texts) + list(maths) if not e.get("rot")]
+    for b, g in _groups(_residue(texts, maths, images, gray, u, W, H, S), s):
+        if b[3] - b[1] < 0.16 * s or b[2] - b[0] < 0.12 * s:
+            continue
+        b = _grow(gray, b, s)
+        w, h, cx, cy = b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        if any(q[0] - 2 < cx < q[2] + 2 and q[1] - 0.1 * s < cy < q[3] + 0.1 * s for q in T):      # 이미 글이 있는 자리(조금 비켜 놓인 낱말의 획)
+            continue
+        if not 0.3 * s < h < 1.4 * s or w < 0.2 * s or b[0] < 3 or b[1] < 3 or b[2] > W - 3 or b[3] > H - 3:
+            continue
+        ink = _soft(gray, b)
+        t, conf, low = _read(gray, b, read)
+        t = re.sub(r"\s+", " ", t).strip()
+        c = t.replace(" ", "")
+        if not c:
+            continue
+        if len(c) == 1 or w < 1.15 * s and len(c) < 3 and conf < 90:
+            r = _lone(ink, b, c, F, small, texts)
+            if r is None:
+                continue
+            t, r = r
+        else:
+            page_ = re.fullmatch(r"[-−–](\d{1,3})[-−–]", c) if b[1] > 0.9 * H and abs(cx - W / 2) < 0.1 * W else None
+            if page_:                                        # 쪽 번호 '- 1 -'
+                t, conf, low = "- %s -" % page_[1], max(conf, 90 if conf > 70 else 0), 1
+            t = re.sub(r"^[-—–](?=\d)", "−", t)
+            if conf < 90 or low < 0.6 or not GOOD.fullmatch(t) or not re.search(r"[가-힣ㄱ-ㅎA-Za-z0-9①-⑳㉠-㉭]", t):
+                continue
+            r = _seat(ink, b, t, F, small)
+            if r is None or r[0] < (0.6 if len(c) > 3 else 0.68):
+                continue
+        m, f, size, q, ws = r
+        near = min((e for e in texts if e["face"] is f), key=lambda e: abs(np.log(e["size"] / size)) + 0.0006 * (abs(e["y"] - b[3]) + 0.3 * abs(e["x"] - b[0])), default=e0)
+        if abs(near["size"] / size - 1) < 0.07:
+            size = near["size"]
+        e = dict(near, text=t, size=float(size), face=f, fit=None, score=float(m), wsp=float(ws), x=float(b[0] - q[0] / 200 * size), y=float(b[3] - q[3] / 200 * size))
+        for k in ("id", "blk", "role", "ul", "st", "hl", "alts", "ctx"):
+            e.pop(k, None)
+        # 바로 뒤에 이어지는 줄의 앞토막('ㄷ' + '. B와 C로')이면 그 줄에 붙인다
+        n_ = next((q_ for q_ in texts if abs(q_["y"] - e["y"]) < 0.16 * s and -0.12 * s < q_["x"] - edit._right(e) < 0.2 * s and all(q_["face"].supports(k) for k in t if k != " ")), None)
+        if n_ is not None and abs(n_["size"] / size - 1) < 0.15:
+            right = edit._right(n_)
+            n_["text"] = t + n_["text"]
+            n_["x"] = right - (edit._right(n_) - n_["x"])
+        else:
+            texts.append(e)
+        _drop(pools, b, W, H)
+        said.append(t)
+    return said
+
+
+def blurs(texts, maths, images, gray, W, H, read, S):
+    """흐려서 스캔 조각으로 남긴 글을 옆 토막과 함께 통째로 읽는다('자석'은 사진, '젓개'는 옅은 글로 갈라져 있었다). 넣은 글 목록"""
+    e0 = leftovers._body(texts)
+    if e0 is None:
+        return []
+    use, said = {}, []
+    for e in texts:
+        if not e["face"].italic and e["face"].weight in (400, 700):
+            use.setdefault(id(e["face"]), [e["face"], 0])[1] += len(e["text"])
+    F = [f for f, _ in sorted(use.values(), key=lambda v: -v[1])[:5]]
+    small = np.percentile([e["size"] for e in texts], [5, 95])
+    for im in [k for k in images if k.get("_blur")]:
+        b = [int(v) for v in edit.bbox(im, W, H)]
+        h, J = b[3] - b[1], []
+        for _ in range(3):
+            for e in texts:
+                q = edit.bbox(e, W, H)
+                if not e.get("rot") and not any(e is k for k in J) and min(q[3], b[3]) - max(q[1], b[1]) > 0.6 * min(h, q[3] - q[1]) and max(q[0] - b[2], b[0] - q[2]) < 0.6 * h and q[3] - q[1] < 1.5 * h \
+                        and (np.mean(e["bgr"]) > 70 or e["score"] < 0.7):
+                    J.append(e)
+                    b = [int(min(b[0], q[0])), int(min(b[1], q[1])), int(max(b[2], q[2])), int(max(b[3], q[3]))]
+        # 이름표 앞의 이끎선('─ 자석 젓개')과 그 앞의 그림은 글이 아니다
+        z = gray[b[1]:b[3], b[0]:b[2]] < 0.5 * (int(np.percentile(gray[b[1]:b[3], b[0]:b[2]], 95)) + int(np.percentile(gray[b[1]:b[3], b[0]:b[2]], 2))) + 20
+        on, part, x = z.any(0), [], 0
+        while x < len(on):
+            if on[x]:
+                a = x
+                while x < len(on) and on[x:x + max(2, int(0.16 * h))].any():
+                    x += 1
+                ys = np.nonzero(z[:, a:x].any(1))[0]
+                part.append((a, x, int(ys.max() - ys.min() + 1)))
+            x += 1
+        line = [i for i, p in enumerate(part) if p[2] < 0.2 * h and p[1] - p[0] > 0.25 * h or z[:, max(p[0], p[1] - int(0.3 * h)):p[1]].any(1).sum() < 0.2 * h]
+        cutx = b[0] + part[line[-1]][1] + 1 if line and line[-1] < len(part) - 1 else b[0]
+        rest = (cutx - int(im["x"])) if cutx > b[0] else 0
+        b[0] = cutx
+        if len(J) > 3 or b[0] < 12 or b[1] < 12 or b[2] > W - 12 or b[3] > H - 12:
+            continue
+        t, conf, low = _read(gray, b, read)
+        t = re.sub(r"\s+", " ", t).strip()
+        if len(re.sub(r"\s", "", t)) < sum(len(re.sub(r"\s", "", j["text"])) for j in J):      # 긴 줄에 붙은 조각을 읽다 줄의 앞을 놓쳤다(한 줄이 통째로 사라졌다)
+            continue
+        if conf < 88 or low < 0.55 or len(re.findall("[가-힣A-Za-z0-9]", t)) < 2 or not GOOD.fullmatch(t):
+            continue
+        g = gray[b[1]:b[3], b[0]:b[2]]                      # 여백을 뺀 잉크의 상자
+        ys, xs = np.nonzero(g < 0.5 * (int(np.percentile(g, 95)) + int(np.percentile(g, 2))) + 12)
+        if len(xs) < 10:
+            continue
+        k = (b[0] + int(xs.min()), b[1] + int(ys.min()), b[0] + int(xs.max()) + 1, b[1] + int(ys.max()) + 1)
+        r = _seat(_soft(gray, k), k, t, F, small)
+        if r is None or r[0] < 0.42:
+            continue
+        m, f, size, q, ws = r
+        near = min((e for e in texts if e["face"] is f and not any(e is j for j in J)), key=lambda e: abs(np.log(e["size"] / size)), default=e0)
+        if abs(near["size"] / size - 1) < 0.08:
+            size = near["size"]
+        e = dict(near, text=t, size=float(size), face=f, fit=None, score=float(m), wsp=float(ws), bgr=e0["bgr"], x=float(k[0] - q[0] / 200 * size), y=float(k[3] - q[3] / 200 * size))
+        for z in ("id", "blk", "role", "ul", "st", "hl", "alts", "ctx"):
+            e.pop(z, None)
+        texts[:] = [z for z in texts if not any(z is j for j in J)] + [e]
+        if rest > 4:
+            im.update(bgr=im["bgr"][:, :rest], alpha=im["alpha"][:, :rest])
+            im.pop("_blur", None)
+        else:
+            images[:] = [z for z in images if z is not im]
+        said.append(t)
+    return said
+
+
+def fractions(texts, maths, images, pools, gray, u, W, H, font, read, S):
+    """획으로 남은 분수: 짧은 가로줄 위아래에 숫자·글자가 하나씩. 넣은 식 목록"""
+    e0 = leftovers._body(texts)
+    if e0 is None or font is None:
+        return []
+    s, said = e0["size"], []
+    C = [c for c in _residue(texts, maths, images, gray, u, W, H, S) if c[2] - c[0] < 5 * s and c[3] - c[1] < 1.4 * s]
+    for bar in C:
+        w, h = bar[2] - bar[0], bar[3] - bar[1]
+        if not (0.35 * s < w and h <= max(3, 0.16 * s) and w > 3 * h):
+            continue
+        part = []
+        for up in (True, False):
+            P = [c for c in C if c is not bar and c[0] > bar[0] - 0.25 * s and c[2] < bar[2] + 0.25 * s and (0 <= bar[1] - c[3] < 0.5 * s if up else 0 <= c[1] - bar[3] < 0.5 * s) and c[3] - c[1] > 0.3 * s]
+            if P:
+                part.append((min(c[0] for c in P), min(c[1] for c in P), max(c[2] for c in P), max(c[3] for c in P)))
+        if len(part) < 2 or abs((part[0][0] + part[0][2]) - (part[1][0] + part[1][2])) > 0.5 * s:
+            continue
+        out = []
+        for b in part:
+            t, conf, _ = _read(gray, b, read)
+            t = t.replace(" ", "").strip(".,'′")
+            m = re.fullmatch(r"\d{1,3}|[a-z]", t)
+            if not m:                                        # 숫자 하나는 읽기가 흔들린다: 모양으로
+                up = variables._find([font] if False else S_FACES(texts, S), ("stixtwotext-regular",))
+                ink = _soft(gray, b)
+                P = sorted(((variables._match(ink, up, c), c) for c in "0123456789"), reverse=True) if up else []
+                t = P[0][1] if P and P[0][0] > 0.86 and P[0][0] - P[1][0] > 0.03 else ""
+            out.append(t)
+        if not all(out):
+            continue
+        x0, y0, x1, y1 = min(bar[0], part[0][0], part[1][0]), part[0][1], max(bar[2], part[0][2], part[1][2]), part[1][3]
+        k = formula.make(r"\frac{%s}{%s}" % tuple(out), x0, 0.0, s, font, e0["bgr"], S)
+        if not k:
+            continue
+        m = k[0]
+        b = edit.bbox(m, W, H)
+        z = (y1 - y0) / max(1e-3, b[3] - b[1])
+        if not 0.6 < z < 1.6:
+            continue
+        m["s"] *= z
+        b = edit.bbox(m, W, H)
+        m["tx"] += (x0 + x1 - b[0] - b[2]) / 2
+        m["ty"] += (y0 + y1 - b[1] - b[3]) / 2
+        maths.append(m)
+        _drop(pools, (x0, y0, x1, y1), W, H)
+        said.append("%s/%s" % tuple(out))
+    return said
+
+
+def trio(texts, maths, gray, u, W, H, font, S):
+    """옅은 ⋯: 같은 줄에 다른 ⋯가 있는 표에서, 같은 크기의 점 셋이 같은 틈으로 놓이고 둘레가 비었을 때. 넣은 수"""
+    D = [(m, edit.bbox(m, W, H)) for m in maths if "cdots" in (m.get("latex") or "")]
+    n = 0
+    for m, b in list(D):
+        y, w, h = (b[1] + b[3]) / 2, b[2] - b[0], max(3.0, b[3] - b[1])
+        y0, y1 = int(y - 5 * h), int(y + 5 * h)
+        if y0 < 0 or y1 > H or w < 4:
+            continue
+        z = gray[y0:y1, :]
+        _, _, st, ct = cv2.connectedComponentsWithStats((z < 205).astype(np.uint8), connectivity=8)
+        C = sorted((float(c[0]), float(c[1] + y0), int(q[2]), int(q[3]), int(q[4])) for q, c in list(zip(st, ct))[1:])
+        P = [c for c in C if max(c[2], c[3]) < 2.2 * h and c[4] >= 2 and abs(c[1] - y) < 1.2 * h]
+        for i in range(len(P) - 2):
+            a, e, c = P[i:i + 3]
+            if not (0.8 * w < c[0] - a[0] + h < 1.25 * w and abs((e[0] - a[0]) - (c[0] - e[0])) < 0.2 * (c[0] - a[0]) / 2 + 1):
+                continue
+            mid = (a[0] + c[0]) / 2
+            if any(q[1][0] - w < mid < q[1][2] + w and abs((q[1][1] + q[1][3]) / 2 - y) < 3 * h for q in D):
+                continue
+            if any(abs(q[0] - mid) - q[2] / 2 < 1.3 * w and not any(q is k for k in (a, e, c)) for q in C if q[3] < 9 * h):
+                continue
+            if any((lambda q: q[0] < c[0] + 2 and q[2] > a[0] - 2 and q[1] < y + 2 and q[3] > y - 2)(edit.bbox(t, W, H)) for t in list(texts) + maths):
+                continue
+            k = dict(m, tx=m["tx"] + mid - (b[0] + b[2]) / 2)
+            k.pop("id", None)
+            maths.append(k)
+            D.append((k, edit.bbox(k, W, H)))
+            n += 1
+    return n
+
+
+def S_FACES(texts, S):
+    return list({id(e["face"]): e["face"] for e in texts}.values()) + list(EXTRA)
+
+
+EXTRA = []
+
+
+def run(texts, maths, images, pools, gray, u, W, H, font, read, faces, S):
+    EXTRA[:] = faces or []
+    spots(texts, pools, gray, W, H)
+    junk(texts, gray, W, H)
+    a = fractions(texts, maths, images, pools, gray, u, W, H, font, read, S)
+    a += ["⋯"] * trio(texts, maths, gray, u, W, H, font, S)
+    a += blurs(texts, maths, images, gray, W, H, read, S) + words(texts, maths, images, pools, gray, u, W, H, read, S)
+    n = patches(texts, maths, images, pools, gray, u, W, H, read, S)
+    return a + ["(사진 조각 %d)" % n] * bool(n)

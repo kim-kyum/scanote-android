@@ -48,7 +48,7 @@
 
 첫 읽기는 기기 안의 ML Kit(한국어)가 하고, 한국어 [PP-OCRv5](https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx)
 (PaddlePaddle, Apache-2.0, 13 MB)가 한 번 더 읽습니다. 두 읽기가 다른 글자는 둘 다 그려 보고 원본과 더 잘 겹치는 쪽을 씁니다.
-이 모델도 빌드 때 받아 넣습니다.
+이 모델에 새 기호를 더하고 합성한 줄만으로 더 가르친 것이 `ci/rec/ko_rec.onnx`입니다(라이선스: `ci/licenses/ko_rec-Apache-2.0.txt`).
 
 ## 휜 종이 펴기
 

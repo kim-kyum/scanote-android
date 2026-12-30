@@ -1,0 +1,296 @@
+"""한 글상자는 한 글꼴·한 크기(사용자, 1061: "하나의 글상자는 거의 동일한 글꼴이되, 큰 차이가 있을 때만 다른 굵기·강조…를 허락").
+줄마다 따로 잰 크기는 짧은 줄('값은? [4점]')이나 수식 옆 토막에서 27.5 → 25.4, 23, 31로 흔들렸다. 스캔에 찍힌 글자의 키를 다시 재어
+둘레의 본문과 같으면 본문 크기로, 정말 다르면(작은 단서, 큰 제목) 그대로 둔다."""
+import re
+
+import cv2
+import numpy as np
+
+import edit
+import variables
+
+HAN = re.compile("[가-힣]")
+
+
+def tall(e, gray):
+    """스캔에 찍힌 키로 짐작한 크기: 글 전체의 잉크 높이 ÷ 그 글꼴로 그렸을 때의 높이(크기 1). 못 재면 None"""
+    b = variables.tight(e["face"], e["text"])
+    if not b or b[3] - b[1] < 60:
+        return None
+    s, y = e["size"], e["y"]
+    xs = edit.char_layout(e)[0]
+    x0, x1 = xs[0][0], max(q[1] for q in xs)
+    X0, X1, Y0, Y1 = max(0, int(x0)), min(gray.shape[1], int(x1) + 1), max(0, int(y - 1.15 * s)), min(gray.shape[0], int(y + 0.5 * s))
+    if X1 - X0 < 8 or Y1 - Y0 < 8:
+        return None
+    z = gray[Y0:Y1, X0:X1].astype(np.float32)
+    paper, dark = float(np.percentile(z, 92)), float(np.percentile(z, 3))
+    if paper - dark < 40:
+        return None
+    n, cc, st, ct = cv2.connectedComponentsWithStats((z < (paper + dark) / 2 + 0.1 * (paper - dark)).astype(np.uint8), connectivity=8)
+    on = [i for i in range(1, n) if st[i][4] > 3 and st[i][2] < 0.8 * (X1 - X0) + s and y - 0.95 * s < Y0 + ct[i][1] < y + 0.2 * s]
+    if not on:
+        return None
+    a, c = min(st[i][1] for i in on), max(st[i][1] + st[i][3] for i in on)
+    if a <= 0 or c >= Y1 - Y0:                             # 윗줄·아랫줄과 붙었다
+        return None
+    return (c - a) / ((b[3] - b[1]) / 200)
+
+
+def gaps(e, gray):
+    """띄어쓰기마다 스캔에 정말 빈틈이 있나: [(글자 번호, 빈틈의 폭)]"""
+    s, xs = e["size"], edit.char_layout(e)[0]
+    x0 = max(0, int(xs[0][0] - 0.2 * s))
+    z = gray[max(0, int(e["y"] - 0.9 * s)):int(e["y"] + 0.1 * s), x0:int(xs[-1][1] + 0.2 * s)].astype(np.float32)
+    if z.size == 0:
+        return []
+    paper, dark = float(np.percentile(z, 92)), float(np.percentile(z, 3))
+    on = np.r_[True, (z < paper - 0.3 * (paper - dark)).any(0), True]
+    out = []
+    for m in re.finditer(" ", e["text"]):
+        c = (xs[m.start()][0] + xs[m.start()][1]) / 2 - x0 + 1
+        best, k = 0, max(0, int(c - 0.45 * s))
+        while k < min(len(on), c + 0.45 * s):
+            j = k
+            while j < len(on) and not on[j]:
+                j += 1
+            best = max(best, j - k)
+            k = max(j, k + 1)
+        out.append((m.start(), best))
+    return out
+
+
+def resize(e, size, gray):
+    """크기를 바꾸되 양 끝은 스캔 자리 그대로: 늘거나 준 폭은 띄어쓰기가 받는다. 스캔에 빈틈이 없는 띄어쓰기('값 은 ?')는 잘못 넣은 것이라 뺀다"""
+    left, right, t = e["x"], edit._right(e), e["text"]
+    for i, w in reversed(gaps(e, gray)):
+        if t[i + 1:i + 2] in ")]?!.," or w < 0.17 * size and (HAN.match(t[i - 1:i]) or t[i - 1:i] in "[(0123456789") and t[i + 1:i + 2] not in "([-−":
+            t = t[:i] + t[i + 1:]
+    q = dict(e, text=t, size=size, wsp=0.0)
+    over, k = right - edit._right(q), t.count(" ")
+    if k:
+        q["wsp"] = max(over / k, 0.16 * size - q["face"].adv(" ") * size)      # 띄어쓰기가 사라질 만큼은 줄이지 않는다
+    q["x"] = left + (right - edit._right(q)) / 2 if not k or right < edit._right(q) else left      # 남거나 넘치는 폭은 양쪽으로 반씩
+    e.update(text=t, size=size, wsp=q["wsp"], x=q["x"])
+
+
+def sizes(texts, gray, seen=None, walls=()):
+    """글상자의 본문 크기로 맞춘 줄의 수. walls: 수식·그림의 상자(글을 그 위로 밀지 않는다)"""
+    L = [e for e in texts if not e.get("rot") and not e.get("rise") and HAN.search(e["text"]) and e["face"] is not None and "_rev" not in e]
+    est = {id(e): tall(e, gray) for e in L}
+    n_ = lambda e: len(e["text"].replace(" ", ""))
+    long = [e for e in L if n_(e) >= 8 and est[id(e)] and (e.get("score") or 0) > 0.7]
+    if len(long) < 3:
+        return 0
+    bias = float(np.median([est[id(e)] / e["size"] for e in long]))
+    box = {id(e): (e["x"], e["y"] - e["size"], edit._right(e), e["y"]) for e in L}
+    fam = lambda e: e["face"].family
+    was = {id(e): e["size"] for e in L}
+
+    def mode(W):
+        c = max(W, key=lambda k: sum(w for j, w in W.items() if abs(j / k - 1) < 0.03) + 0.01 * W[k])
+        return max((k for k in W if abs(k / c - 1) < 0.03), key=lambda k: W[k])      # 두 무리의 한가운데가 아니라 정말 많이 쓰인 값
+    page = {}
+    for q in long:
+        W = page.setdefault(fam(q), {})
+        W[round(q["size"], 1)] = W.get(round(q["size"], 1), 0) + n_(q)
+    page = {f: mode(W) for f, W in page.items()}
+    plan = []
+    for e in L:
+        v, a, s = est[id(e)], box[id(e)], e["size"]
+        near, same = {}, None
+        for q in L:                                        # 같은 단에서 위아래로 가까운 긴 줄들의 크기(글자 수로 센다)
+            b = box[id(q)]
+            if q is e or fam(q) != fam(e):
+                continue
+            if n_(q) >= 8 and abs(b[3] - a[3]) < 7 * s and min(a[2], b[2]) > max(a[0], b[0]) - 3 * s:
+                near[round(q["size"], 1)] = near.get(round(q["size"], 1), 0) + n_(q)
+            # 앞줄의 문장이 끝나지 않고 이 줄로 이어진다: 한 문장 안에서 크기가 바뀌는 일은 없다
+            if n_(q) >= 5 and 1.1 * s < a[3] - b[3] < 2.3 * s and abs(a[0] - b[0]) < 1.6 * s and b[2] - b[0] > 6 * s and not re.search(r"[.?!:\])]\s*$", q["text"]) \
+                    and not re.match(r"\s*([①-⑳<\[(■●○•※-]|\d+[.)]|[ㄱ-ㅎ][.)])", e["text"]):
+                same = q
+        if page.get(fam(e)):
+            near[page[fam(e)]] = near.get(page[fam(e)], 0) + 30
+        if v is None or not near:
+            continue
+        v /= bias
+        body = mode(near)
+        if abs(body / page[fam(e)] - 1) < 0.08:            # 본문의 크기는 쪽에 하나다
+            body = page[fam(e)]
+            # 옆 단의 작은 글(교과서 날개)은 본문과 8% 차이여도 제 크기가 있다: 가까운 긴 줄들의 잰 키가 함께 말해 줄 때(1061)
+            W = sorted(was[id(q)] for q in L if n_(q) >= 8 and fam(q) == fam(e) and abs(box[id(q)][3] - a[3]) < 13 * s and abs(box[id(q)][0] - a[0]) < 1.2 * s)
+            m = max(W, key=lambda k: sum(abs(np.log(q / k)) < 0.012 for q in W), default=None)
+            if m and sum(abs(np.log(q / m)) < 0.012 for q in W) >= max(3, 0.7 * len(W)) and abs(np.log(m / body)) > 0.03:
+                body = m
+        flow = any(q is not e and n_(q) >= 5 and abs(box[id(q)][3] - a[3]) < 0.25 * s and max(a[0], box[id(q)][0]) - min(a[2], box[id(q)][2]) < 1.5 * s for q in L)
+        tol = 0.05 + (0.08 / np.sqrt(len(HAN.findall(e["text"]))) if flow or n_(e) >= 8 or same is not None else 0)       # 그림 속 이름표는 제 크기가 따로 있다
+        if same is not None:
+            tol = max(tol, 0.3 if n_(e) < 8 else 0.085)    # 긴 줄은 잰 키를 믿는다: '(단, a는 상수이다.)'만 12% 작게 찍은 시험지
+        if seen is not None:
+            seen.append((e["text"][:24], round(s, 1), round(v, 1), body, round(float(tol), 3)))
+        if abs(s / body - 1) > 0.012 and abs(np.log(v / body)) < tol and abs(s / body - 1) < 0.35:
+            plan.append((e, body))
+    # 줄이 이어지는 말의 옆 토막('값은?' 옆의 '[4점]')도 함께
+    for e, body in list(plan):
+        for q in L:
+            b, a = box[id(q)], box[id(e)]
+            if q is not e and not any(q is p for p, _ in plan) and abs(b[3] - a[3]) < 0.2 * body and -0.3 * body < b[0] - a[2] < 1.2 * body \
+                    and fam(q) == fam(e) and 0.7 < q["size"] / body < 1.3 and abs(q["size"] / body - 1) > 0.012 \
+                    and (est[id(q)] is None or abs(np.log(est[id(q)] / bias / body)) < 0.075):      # '[4점]'은 11% 작게 찍는 시험지가 흔하다
+                plan.append((q, body))
+    for e, body in plan:
+        resize(e, body, gray)
+    # 커진 줄이 옆 토막에 닿았으면('값은?[4점]') 오른쪽 것을 원래 틈만큼 민다. 그 오른쪽이 비어 있을 때만
+    done = {id(e) for e, _ in plan}
+    for e in sorted(L, key=lambda e: e["x"]):
+        a, body = box[id(e)], e["size"]
+        q = min((q for q in L if q is not e and abs(box[id(q)][3] - a[3]) < 0.2 * body and box[id(q)][0] > a[0]), key=lambda q: box[id(q)][0], default=None)
+        if q is None or not (id(e) in done or id(q) in done):
+            continue
+        gap, now = box[id(q)][0] - a[2], q["x"] - edit._right(e)
+        want = min(max(gap, 0.0), 0.3 * body) if gap > 0.12 * body else now
+        end = edit._right(q)
+        if now < want - 1 and gap < 1.2 * body and not any(end - 1 < b[0] < end + want - now + 0.2 * body and b[1] < e["y"] and b[3] > e["y"] - 0.7 * body for b in (*walls, *(v for k, v in box.items() if k != id(q)))):
+            q["x"] += want - now
+    return len(plan)
+
+
+def twice(texts, maths, W, H):
+    """같은 자리에 글과 식으로 두 번 놓인 것: 식을 남긴다(표의 f′(x)가 겹쳐 굵어 보였다). 지운 글 목록"""
+    out = []
+    for m in maths:
+        a = edit.bbox(m, W, H)
+        for e in list(texts):
+            b = edit.bbox(e, W, H)
+            w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+            if w > 0 and h > 0 and w * h > 0.6 * (b[2] - b[0]) * (b[3] - b[1]) and w > 0.75 * (a[2] - a[0]):
+                texts[:] = [q for q in texts if q is not e]
+                out.append(e["text"])
+    return out
+
+
+def natural(texts, gray, S):
+    """낱말 사이가 유난히 벌어진 굵은 제목: 글자를 조금 작게 잡아 남은 폭이 빈칸으로 간 것이다. 빈칸이 제 폭이 되는 크기로.
+    같은 글꼴·비슷한 크기의 제목들은 함께 정하고 함께 바꾼다. 고친 수"""
+    import facefix
+    G, n = [], 0
+    for e in texts:
+        t = e["text"].strip()
+        k = t.count(" ")
+        if e.get("rot") or e.get("rise") or np.mean(e["bgr"]) > 170 or e["face"].weight < 600 or len(t) > 40 or not re.search("[가-힣]{2}", t) or "  " in t or "\u3000" in t:
+            continue
+        s, w = e["size"], float(e.get("wsp") or 0.0)
+        X = edit.char_layout(e)[0]
+        wide = X[-1][1] - X[0][0]
+        new = s * wide / max(1.0, wide - k * w) if k and abs(w) < 0.6 * s else None
+        for g in G:
+            if g[0][0]["face"] is e["face"] and str(g[0][0].get("role")) == str(e.get("role")) and abs(g[0][0]["size"] / s - 1) < 0.07:
+                g.append((e, new))
+                break
+        else:
+            G.append([(e, new)])
+    for g in G:
+        v = sorted(q for _, q in g if q)
+        if not v:
+            continue
+        new, now = float(np.median(v)), float(np.median([e["size"] for e, _ in g]))
+        if not 1.025 < new / now < 1.13:
+            continue
+        for e, _ in g:
+            f = facefix._fit(e, gray, S)
+            a, b = (f.fine(e["face"]), f.refit(e["face"], new / S.REF, f.implied_delta(e["face"], new / S.REF) if f.nsp else 0.0)) if f else (None, None)
+            if a is None or b is None or b["score"] < a["score"] - (0.04 if e["text"].count(" ") else 0.015):
+                continue
+            e.update(size=b["size"], x=b["x"], y=b["y"], wsp=b["wsp"], score=b["score"], fit=None)
+            n += 1
+    return n
+
+
+def edges(texts):
+    """위아래로 이어진 줄의 왼쪽 끝을 하나로: 조금씩 들쭉날쭉한 것은 읽기·맞추기의 오차다(들여쓰기처럼 크게 다른 것은 그대로). 옮긴 줄 수"""
+    L = sorted((e for e in texts if not e.get("rot") and not e.get("rise") and "_rev" not in e and len(e["text"].replace(" ", "")) >= 2 and "table" not in e), key=lambda e: e["y"])
+    left, n = list(L), 0
+    head = lambda e, X: not any(q is not e and abs(q["y"] - e["y"]) < 0.4 * e["size"] and -0.2 * e["size"] < e["x"] - edit._right(q) < 1.5 * e["size"] for q in X)
+    left = [e for e in left if head(e, L)]                 # 앞에 다른 토막이 붙어 있으면 줄의 시작이 아니다
+    while left:
+        run = [left.pop(0)]
+        for e in list(left):
+            p = run[-1]
+            if e["y"] - p["y"] > 2.6 * max(p["size"], e["size"]):
+                break
+            if e["y"] - p["y"] > 0.8 * p["size"] and 0.75 < e["size"] / p["size"] < 1.33 and abs(e["x"] - np.median([q["x"] for q in run])) < 0.42 * e["size"]:
+                run.append(e)
+                left = [q for q in left if q is not e]
+        if len(run) < 3:
+            continue
+        x = float(np.median([e["x"] for e in run]))
+        for e in run:
+            if abs(e["x"] - x) > 0.3:
+                e["x"] = x
+                n += 1
+    return n
+
+
+POINT = re.compile(r"\[\s*\d(?:\.\d)?\s*점\s*\]")
+
+
+def points(texts, gray):
+    """시험지의 배점 '[4점]'은 문제 글보다 작게 찍는 일이 많다: 쪽의 배점들을 함께 재어 모두 같은 크기로. 줄 끝에 붙은 것은 떼어 낸다. 고친 수"""
+    L = [e for e in texts if not e.get("rot") and POINT.search(e["text"])]
+    long = [e for e in texts if not e.get("rot") and len(HAN.findall(e["text"])) >= 8 and not POINT.search(e["text"])]
+    if not L or len(long) < 3:
+        return 0
+    R = [(tall(e, gray), e["size"]) for e in long]
+    R = [v / s for v, s in R if v]
+    if len(R) < 3:
+        return 0
+    bias = float(np.median(R))
+    sizes_ = {}
+    for e in long:
+        sizes_[round(e["size"], 1)] = sizes_.get(round(e["size"], 1), 0) + len(e["text"])
+    body = max(sizes_, key=sizes_.get)
+    cut, P = [], []
+    for e in L:
+        m = POINT.search(e["text"])
+        if e["text"][m.end():].strip():
+            continue
+        X = edit.char_layout(e)[0]
+        q = dict(e, text=m[0], x=X[m.start()][0], wsp=0.0, fit=None)
+        for k in ("id", "blk", "role", "ctx"):
+            q.pop(k, None)
+        # 짧은 글은 키(글자마다 다른 괄호 높이)보다 폭이 정확하다
+        x0, x1, y0, y1 = max(0, int(q["x"] - 0.14 * e["size"])), min(gray.shape[1], int(edit._right(q) + 0.3 * e["size"])), max(0, int(e["y"] - 0.9 * e["size"])), int(e["y"] + 0.2 * e["size"])
+        z = gray[y0:y1, x0:x1]
+        w = variables.tight(q["face"], m[0])
+        if z.size and w:
+            on = np.nonzero((z < 0.5 * (int(np.percentile(z, 92)) + int(np.percentile(z, 3)))).any(0))[0]
+            hop = np.nonzero(np.diff(on) > 0.12 * e["size"])[0] if len(on) and on[0] == 0 else []
+            on = on[hop[0] + 1:] if len(hop) and hop[0] < 0.3 * e["size"] else on      # 창의 왼쪽 끝에 걸린 앞 글자의 꼬리
+            on = [k for k in np.split(on, np.nonzero(np.diff(on) > 0.5 * e["size"])[0] + 1) if len(k)]      # 옆 낱말의 끝이 끼면 뗀다
+            k = max(on, key=lambda k: k[-1] - k[0]) if on else []
+            if len(k) > 5:
+                P.append((k[-1] - k[0] + 1) / ((w[2] - w[0]) / 200) / body)
+        cut.append((e, m.start(), q))
+    if not P:
+        return 0
+    r = float(np.median(P))
+    if not 0.75 < r < 1.2:
+        return 0
+    size, n = body if r > 0.955 else body * r, 0
+    for e, i, q in cut:
+        left = q["x"]
+        if i and e["text"][:i].strip():
+            if abs(size / e["size"] - 1) < 0.03:
+                continue
+            rest = e["text"][:i].rstrip()
+            e["text"] = rest
+            q["size"], q["x"] = size, left
+            texts.append(q)
+        elif abs(size / e["size"] - 1) < 0.004:
+            continue
+        else:
+            c = (e["x"] + edit._right(e)) / 2
+            e["size"], e["wsp"] = size, 0.0
+            e["x"] += c - (e["x"] + edit._right(e)) / 2
+        n += 1
+    return n
