@@ -45,7 +45,7 @@ jobs:
           cd ci/rec
           set -o pipefail
           P=$(ls ../../prev/avg-$(( ${{ inputs.n }} - 1 ))/last.npz ../../prev/last.npz 2>/dev/null | head -1) || true
-          [ ${{ inputs.n }} -gt 1 ] || { P=../../base/last.npz; curl -fsSL --retry 3 -o $P "https://raw.githubusercontent.com/${{ github.repository }}/$(cat init.txt)/last.npz"; }
+          [ ${{ inputs.n }} -gt 1 ] || P=init.npz      # 앞서 배운 둘을 반씩 섞은 값
           if [ ${{ inputs.n }} = 1 ]; then      # 배우기 전에 1분으로 전 과정을 한 번
             python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out /tmp/s --init $P --minutes 1 --n 5 2>&1 | grep -v onnxruntime: | tail -3
             python train_rec.py --model ../../base/ko_rec.onnx --dict ../../base/ko_rec_dict.txt --fonts ../../app/src/main/assets/fonts --lex ../../app/src/main/python --out /tmp/a --n 5 --avg /tmp/s/last.npz /tmp/s/last.npz 2>&1 | grep -v onnxruntime: | tail -3

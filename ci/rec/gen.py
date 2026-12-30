@@ -324,7 +324,7 @@ def to_input(r, g, box):
     return np.clip(im, 0, 1) * 2 - 1
 
 
-KINDS = (("ko", .42), ("sym", .27), ("choice", .08), ("soup", .08), ("en", .11), ("hanja", .04))
+KINDS = (("ko", .48), ("sym", .2), ("choice", .08), ("soup", .08), ("en", .13), ("hanja", .03))
 
 
 def sample(r, F, W, kind=None, n=None, hard=None):
