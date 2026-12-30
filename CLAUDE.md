@@ -650,4 +650,6 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   - **귀퉁이 세모** `clean_rim`: 종이 밖 바닥이 비스듬히 남은 것만 지운다. 네모난 꼬리표·색 있는 무늬는 둔다.
   - `Engine.background`는 일이 null을 돌려주면 끝났다고 알리지 않는다 → 되면 빈 글을 돌려줄 것(다시 찍기가 "맞추는 중"에 멈췄던 까닭).
   - 상자 이름(`<보기>`)의 구실은 '상자 제목'(이름표와 섞이면 굵기가 바뀐다, `layout.role`).
-  - 시험: `headline_rows.py`, `pill_badges.py`.
+  - **흐려서 옅게 잡힌 글** `ranked.faded`: 나란한 같은 크기의 줄이 검정·회색으로 갈렸는데 스캔에서 잰 진하기는 비슷하면 한 색으로. 스캔에서도 뚜렷이 옅으면 원래 다른 색이다.
+  - **모델 자료 주고받기** `Ort.kt`: 넣는 것도 나오는 것도 파일을 그대로 비춰(map) 쓴다. 앱 메모리에 옮기면 한도가 작은 기기에서 손글씨 찾기가 빠진다.
+  - 시험: `headline_rows.py`, `pill_badges.py`, `faded_lines.py`.

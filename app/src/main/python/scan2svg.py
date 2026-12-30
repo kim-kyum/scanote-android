@@ -77,6 +77,7 @@ SCRIPT_BUDGET = 25  # 첨자 낱말 읽기에 쓰는 시간(초). 폰에서 하�
 MATH_BACKEND = None  # 수식: find(bgr) -> [(x1,y1,x2,y2,점수,종류)], read(bgr 조각) -> LaTeX, font = 수식 글꼴 경로
 LOG_SINK = None     # 진행 메시지를 받을 함수(문자열 하나). 없으면 stderr로 찍는다
 CACHE_DIR = None    # 글꼴 색인 캐시를 둘 폴더. 없으면 ~/.cache/scan2svg
+FONT_NET = None     # 글꼴 고르기 모델(fontnet.FontNet). 없으면 글꼴을 하나씩 그려 견준다
 LINE_READER = None  # 둘째 읽기(ppocr.LineReader): read(줄 잉크 0..1) -> dict(words, conf, chars, probs). 없으면 첫 읽기만 쓴다
 SECOND_BUDGET = 10.0  # 둘째 읽기에 쓸 최대 시간(초)
 OCR_BACKEND = None  # OCR 엔진. 없으면 Tesseract(pytesseract)를 쓴다.
@@ -4290,6 +4291,11 @@ def lost_brackets(ws, soft, need=0.94, dbg=None):
     return put(left[n][1], left[n][2]) if abs(left[n][3] - c0) <= 0.6 * em else ws
 
 
+def net_img(f):
+    """글꼴 모델에 줄 줄 그림: 스캔의 농담 그대로(배울 때와 같은 꼴), 없으면 잉크"""
+    return next((q for q in (getattr(f, "gray_img", None), f.soft) if q is not None))
+
+
 def match_fonts(fits, faces, stats, blur=None):
     """줄 단위 글꼴 매칭.
     1) 크기가 비슷한 줄끼리 묶고, 묶음마다 글자 수가 많은 대표 줄 2개만 전체 글꼴과 비교(저해상도)
@@ -4324,9 +4330,29 @@ def match_fonts(fits, faces, stats, blur=None):
 
     n_tree = 0
 
+    def by_net(L, n):
+        """학습한 모델이 고른 글꼴 n개(L: 같은 글꼴로 여겨지는 줄들). 사용자가 넣은 글꼴은 대표값이 없으니 늘 넣는다. 못 쓰면 None"""
+        if FONT_NET is None:
+            return None
+        try:
+            got = FONT_NET.rank([net_img(fits[i]) for i in L], [fc for fc in faces if any(fc in cand_set[i] for i in L)])
+        except Exception as e:
+            log(f"    ! 글꼴 모델 실패({type(e).__name__}: {str(e)[:80]})")
+            return None
+        if len(got) < 5:
+            return None
+        known_ = {id(fc) for _, fc in got}
+        return [fc for _, fc in got[:n]] + [fc for i in L[:1] for fc in cand[i] if id(fc) not in known_]
+
     def full_scan(i, top=6):
         nonlocal n_coarse, n_tree
         full_scanned.add(i)
+        few = by_net([i], 24)
+        if few is not None:
+            few = [fc for fc in few if fc in cand_set[i]]
+            sc = sorted(((fits[i].coarse(fc), fc) for fc in few), key=lambda t: -_adj(t[0], t[1], need[i]))
+            n_coarse += len(sc)
+            return [fc for s, fc in sc[:top] if s > 0]
         # 후보가 많으면 글꼴 나무로(닮은 글꼴 묶음의 대표만 견주며 내려간다). 나무에서 찾은 최고점이 낮으면 하나씩 모두 견준다
         kind = "hangul" if "hangul" in need[i] else "latin"
         tree = font_tree(faces, kind) if FONT_TREE and len(cand[i]) > 40 else None
@@ -4392,6 +4418,9 @@ def match_fonts(fits, faces, stats, blur=None):
         got = from_known(L)
         if got is not None:
             return got
+        few = by_net([i for i in cl if len(fits[i].text) >= 6][:10], 20)
+        if few is not None:
+            pool_ &= set(few)
         for q_, (i, f) in enumerate(W_ or [(i, fits[i]) for i in L]):
             if q_ == 4 and len(pool_) > 90:   # 네 낱말만으로도 뚜렷이 처지는 글꼴은 나머지 낱말에서 견주지 않는다(1054)
                 pool_ = set(sorted(pool_, key=lambda fc: -tot[fc])[:80])
@@ -10575,6 +10604,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         f.spans = [(float(w["x"]), float(w["x"]) + float(w["w"])) for w in ws if "x" in w and "w" in w]
         f.ws0 = [(w["text"], float(w["x"]), float(w["x"]) + float(w["w"])) for w in ws if "x" in w and "w" in w]
         f.ids, f.bg, f.ink_label, f.conf, f.mask, f.result = p_["ids"], p_["bg"], p_["ink_label"], conf, p_["mask"], None
+        f.gray_img = ranked.gray_line(gray_full, p_["box"])[0] if FONT_NET is not None and p_["bg"] == 0 else None
         f.ocr_img, f.read1, f.agree, f.cand = p_["ocr_img"], p_.get("second"), p_.get("agree", False), p_.get("cand")
         f.amp_free = bool(not pal_thick[f.ink_label - 1] and pal_bgr[f.ink_label - 1].any())
         fits_all.append(f)

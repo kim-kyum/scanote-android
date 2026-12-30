@@ -219,6 +219,10 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
             import ppocr
             if ppocr.available(model_dir):
                 S.LINE_READER = ppocr.LineReader(math_ocr.DeviceRunner(bridge, os.path.join(cache_dir, "ort")), str(model_dir))
+            S.FONT_NET = None
+            if os.path.exists(os.path.join(str(model_dir), "font.onnx")) and os.path.exists(os.path.join(str(model_dir), "font_proto.npz")):
+                import fontnet
+                S.FONT_NET = fontnet.FontNet(math_ocr.DeviceRunner(bridge, os.path.join(cache_dir, "ort")), str(model_dir))
         except Exception as e:
             bridge.log(f"    ! 둘째 읽기를 준비하지 못함({type(e).__name__}: {e})")
         # 1단계: 펴기·보정만 먼저 해서 '스캔'을 내놓는다(앱이 바로 열고 필기할 수 있게)

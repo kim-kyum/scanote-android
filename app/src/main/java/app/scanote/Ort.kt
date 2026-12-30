@@ -184,11 +184,10 @@ object Ort {
                         res.put(name, JSONObject().put("seq", seq).put("val", value))
                     }
                     else -> {
-                        val bb = ByteBuffer.allocate(fb.remaining() * 4).order(ByteOrder.LITTLE_ENDIAN)
-                        bb.asFloatBuffer().put(fb)
+                        val bytes = fb.remaining() * 4L          // 쓸 때도 앱 메모리에 옮기지 않는다
                         RandomAccessFile(o.getString("file"), "rw").use { f ->
-                            f.setLength(0)
-                            f.channel.write(bb)
+                            f.setLength(bytes)
+                            if (bytes > 0) f.channel.map(FileChannel.MapMode.READ_WRITE, 0, bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().put(fb)
                         }
                         res.put(name, JSONObject().put("shape", JSONArray(shape.toList())).put("file", o.getString("file")))
                     }
