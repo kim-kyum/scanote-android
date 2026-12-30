@@ -11596,7 +11596,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = fills.tone(shapes + illus, texts, flat, u, sys.modules[__name__])
         if n_:
             log(f"    까맣게 눌린 넓은 칠 {n_}개를 제 색으로")
-        for x, y, w, h in fills.give_up(shapes, illus, unread, texts, flat, u, sys.modules[__name__]):
+        for x, y, w, h in fills.give_up(shapes, illus, unread, texts, flat, u, sys.modules[__name__], raw):
             images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(), alpha=np.full((h, w), 255, np.uint8)))
             log(f"    도형으로 되살리지 못한 그림 {w}×{h}을 사진으로")
         hold_ = [e for e in unread if any(b["fill"] is not None and badge.inside(b, e["box"]) for b in pills)]    # 칠한 이름표 속 글은 스캔 조각을 얹지 않는다

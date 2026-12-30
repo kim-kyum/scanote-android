@@ -809,7 +809,30 @@ def blurry(unread, texts, flat, u, S, others=()):
     return out
 
 
-def give_up(shapes, illus, unread, texts, flat, u, S):
+def softness(raw, texts, u, W, H):
+    """그림이 바로 옆 글자보다 몇 배 흐린가를 재는 함수를 돌려준다(1061, 사용자: "해상도가 낮으면 그냥 냅둬야 할 가능성이 높잖아. 그래프는 아닐 수 있지만").
+    실제 스캔에서 사진 1.14~4.3배, 그래프·표 1.0배 아래, 회색으로 칠한 도형 1.0~2.0배 → 이것만으로 정하지 말고 무게로만 쓴다.
+    옆 글자까지 흐리면 카메라 탓이라 알 수 없다(None)"""
+    import edit
+    g = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
+    at = lambda b: edge_width(g[max(0, int(b[1])):int(b[3]) + 1, max(0, int(b[0])):int(b[2]) + 1])
+    T = [(b, at(b)) for b in (edit.bbox(t, W, H) for t in texts if not t.get("rot") and t.get("size", 0) < 40 * u and len(t.get("text", "")) > 3)]
+    T = [(b, w) for b, w in T if w]
+    if len(T) < 8:
+        return lambda *b: None
+    page = float(np.percentile([w for _, w in T], 30))
+
+    def of(x0, y0, x1, y1):
+        out = [t for t in T if not (t[0][0] >= x0 and t[0][1] >= y0 and t[0][2] <= x1 and t[0][3] <= y1)]
+        out.sort(key=lambda t: np.hypot(max(x0 - t[0][2], t[0][0] - x1, 0), max(y0 - t[0][3], t[0][1] - y1, 0)))
+        near, w = [t[1] for t in out[:6]], at((x0, y0, x1, y1))
+        if len(near) < 4 or w is None or np.median(near) > 1.3 * page:
+            return None
+        return w / float(np.median(near))
+    return of
+
+
+def give_up(shapes, illus, unread, texts, flat, u, S, raw=None):
     """도형으로 바꿔 봤지만 스캔과 다른 그림은 반듯이 편 스캔에서 그 자리를 오려 사진으로 넣는다
     (사용자, 1060: "SVG 형태로 변환을 해보다가 안 될 것 같으면 딱 펴진 사진을 좀 넣어버렸으면"). 새 사진 상자들 [(x, y, w, h)]"""
     import edit                      # 묶음의 자리는 edit.bbox로 잰다(S.el_bbox는 묶음이면 쪽 전체를 돌려줘 이 규칙이 한 번도 안 걸렸다)
@@ -827,6 +850,7 @@ def give_up(shapes, illus, unread, texts, flat, u, S):
     cand.sort(key=lambda c: -(c[3] - c[1]) * (c[4] - c[2]))
     pic = S.render(shapes + illus + unread + texts, W, H)[..., :3]
     out = []
+    soft = softness(raw, texts, u, W, H) if raw is not None else lambda *b: None
 
     def off(x0, y0, x1, y1):
         """색이 틀린 만큼: 스캔이나 그린 것에 색이 있는 자리 가운데 색조가 크게 다른 몫과 넓이.
@@ -839,11 +863,17 @@ def give_up(shapes, illus, unread, texts, flat, u, S):
         if any(x0 >= q[0] - 3 and y0 >= q[1] - 3 and x1 <= q[0] + q[2] + 3 and y1 <= q[1] + q[3] + 3 for q in out):
             continue
         k, area = off(x0, y0, x1, y1)
-        if not (k > 0.07 and area > 300) and not dense:
+        r = soft(x0, y0, x1, y1) or 0
+        # 저해상도로 인쇄된 그림: 조금만 달라도 사진으로 둔다. 선뿐인 그래프는 넓이에서 빠지고, 읽힌 글이 든 것(제목 띠, 쪽 전체를 묶은 것)은 그림이 아니다
+        low = r > 1.3 and (flat[y0:y1, x0:x1].min(2) < 225).mean() > 0.25 and (x1 - x0) * (y1 - y0) < 0.4 * W * H and not any(
+            len(t.get("text", "")) > 2 and (lambda q: q[0] >= x0 - 3 and q[1] >= y0 - 3 and q[2] <= x1 + 3 and q[3] <= y1 + 3)(edit.bbox(t, W, H)) for t in texts)
+        K, C = (0.035, 0.88) if low else (0.07, 0.6)
+        dense = dense or low
+        if not (k > K and area > 300) and not dense:
             continue
         a, b = (cv2.GaussianBlur(q[y0:y1, x0:x1], (0, 0), 1.6 * u).astype(np.float32).mean(2) for q in (flat, pic))
         ink = (a < 235) | (b < 235)
-        if not (k > 0.07 and area > 300) and (a[ink].std() < 2 or b[ink].std() > 2 and np.corrcoef(a[ink], b[ink])[0, 1] > 0.6):
+        if not (k > K and area > 300) and (a[ink].std() < 2 or b[ink].std() > 2 and np.corrcoef(a[ink], b[ink])[0, 1] > C):
             continue
         for q in shapes:                                       # 그림의 테두리 상자까지 사진에
             if q["type"] == "rect" and q.get("stroke"):
