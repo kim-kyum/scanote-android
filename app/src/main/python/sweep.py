@@ -535,7 +535,7 @@ def _shaky(ink, t, low):
     """초점이 나간 자리에서 억지로 읽은 것인가: 낱글자, 글자마다 또렷하지 않은 낱말, 사전에 없는 말('고려로', '달어')은 스캔 그대로 두는 편이 낫다"""
     k = ppocr.sharpness(ink)
     # 눈금의 '0', 그림의 'X', 보기의 'ㄷ', 쪽 번호는 여기서 거르지 않는다: 낱자는 모양까지 따로 본다(_lone)
-    if k >= 0.4 or re.fullmatch(r"[0-9A-Zㄱ-ㅎ+]|\d{1,2}[.)]|- ?\d{1,3} ?-", t.strip()):
+    if k >= 0.4 or re.fullmatch(r"[0-9A-Zㄱ-ㅎ+]|\d{1,2}[.)]|\(\d{1,2}\)|- ?\d{1,3} ?-|[+=−] ?[가-힣A-Z0-9]", t.strip()):
         return False
     L = korean_lm.lexicon()
     odd = any(len(w) >= 2 and not L.known(w) and not L.backed(w) for _, _, w in korean_lm.words_of(t))
@@ -833,6 +833,51 @@ def S_FACES(texts, S):
 EXTRA = []
 
 
+def brackets(texts, maths, pools, gray, W, H):
+    """'이름 (          )': 멀리 벌어진 빈 괄호가 획으로 남았으면 글자로. 같은 줄의 글 오른쪽에 놓인, 배가 바깥으로 부른 획 한 쌍만"""
+    out, L = 0, []
+
+    def look(z, g=None):
+        for e in z:
+            if "table" in e or e.get("type") in ("image", "text"):
+                continue
+            b = edit.bbox(e, W, H)
+            w, h = b[2] - b[0], b[3] - b[1]
+            if 14 < h < 80 and 0.14 * h < w < 0.5 * h and b[0] > 2 and b[1] > 2 and b[2] < W - 2 and b[3] < H - 2:
+                z_ = cv2.GaussianBlur(gray[int(b[1]):int(b[3]) + 1, int(b[0]) - 1:int(b[2]) + 2], (0, 0), 0.7).astype(np.float32)
+                k = np.clip(np.percentile(z_, 90) - z_ - 15, 0, None)
+                if k.sum() < 1 or (k.sum(1) > 0).mean() < 0.85:
+                    continue
+                c = (k * np.arange(k.shape[1])).sum(1) / np.maximum(k.sum(1), 1e-6)
+                n = len(c)
+                ends, mid = (np.median(c[:max(2, n // 6)]) + np.median(c[-max(2, n // 6):])) / 2, np.median(c[n // 3:2 * n // 3 + 1])
+                L.append((b, "(" if ends - mid > 0.09 * h else ")" if mid - ends > 0.09 * h else ""))
+            elif e.get("type") == "group":
+                look(e["items"])
+    for z in pools:
+        look(z)
+    L = [q for i, q in enumerate(L) if q[1] and not any(np.allclose(q[0], p[0]) for p in L[:i])]
+    busy = lambda x0, x1, y: any(min(x1, q[2]) > max(x0, q[0]) and q[1] < y < q[3] for q in (edit.bbox(e, W, H) for e in list(texts) + list(maths)))
+    for a, s in sorted(L, key=lambda q: q[0][0]):
+        if s != "(":
+            continue
+        h, y = a[3] - a[1], (a[1] + a[3]) / 2
+        b = next((q for q, c in sorted(L, key=lambda q: q[0][0]) if c == ")" and q[0] > a[2] + 0.8 * h and abs((q[1] + q[3]) / 2 - y) < 0.25 * h and 0.75 < (q[3] - q[1]) / h < 1.33), None)
+        if b is None or busy(a[2] + 1, b[0] - 1, y):
+            continue
+        e = max((e for e in texts if not e.get("rot") and 0.6 < h / e["size"] < 1.35 and abs(e["y"] - 0.35 * e["size"] - y) < 0.3 * h and -0.3 * h < a[0] - edit._right(e) < 1.6 * h), key=edit._right, default=None)
+        if e is None or not e["face"].supports("("):
+            continue
+        for q, c in ((a, "("), (b, ")")):
+            p = variables.tight(e["face"], c)
+            r = {k: v for k, v in e.items() if k not in ("id", "ctx", "alts", "ul", "st", "hl", "blk")}
+            r.update(text=c, wsp=0.0, fit=None, bgr=np.array(e["bgr"]).copy(), x=float((q[0] + q[2]) / 2 - (p[0] + p[2]) / 400 * e["size"]))
+            texts.append(r)
+            _drop(pools, (q[0] - 1, q[1] - 1, q[2] + 1, q[3] + 1), W, H)
+        out += 1
+    return out
+
+
 def apart(texts, maths, pools, gray, W, H, read):
     """글자 사이를 벌려 쓴 낱말('은 하 수'): 한 글자만 읽히고 나머지가 조각으로 남았으면, 같은 간격으로 선 글자를 마저 읽어 한 낱말로"""
     L, out = korean_lm.lexicon(), []
@@ -912,6 +957,7 @@ def run(texts, maths, images, pools, gray, u, W, H, font, read, faces, S):
     a += ["⋯"] * trio(texts, maths, gray, u, W, H, font, S)
     a += blurs(texts, maths, images, gray, W, H, read, S) + words(texts, maths, images, pools, gray, u, W, H, read, S)
     a += apart(texts, maths, pools, gray, W, H, read)
+    a += ["(   )"] * brackets(texts, maths, pools, gray, W, H)
     BACK.clear()
     n = patches(texts, maths, images, pools, gray, u, W, H, read, S)
     return a + ["투표: " + t for t in BACK] + ["(사진 조각 %d)" % n] * bool(n)

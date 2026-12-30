@@ -154,6 +154,20 @@ if os.environ.get("SHOW"):
 ok("점선 상자 하나로", len(got) == 1 and len(P[0]) == 2 and P[0][1].get("dash") and abs(sum(P[0][1]["dash"]) - 11) < 0.4 and abs(P[0][1]["w"] - 1000) < 8)
 C = [(300 + 11 * i, 300, 306 + 11 * i, 303, 18) for i in range(20)] + [(303, 310, 330, 336, 200), (334, 310, 350, 336, 150)]
 ok("점선 토막은 글과 묶지 않음", len(sweep._nodash(C, 28)) == 2)
+e = [T("이름", 300, 600), T("(", 370, 600), T(")", 600, 600)]
+g = draw(e)
+b = [edit.bbox(q, W, H) for q in e[1:]]
+def ink(x0, x1):
+    ys, xs = np.nonzero(g[560:620, x0:x1] < 128)
+    return x0 + xs.min(), 560 + ys.min(), x0 + xs.max() + 1, 561 + ys.max()
+B = [ink(365, 390), ink(595, 620)]
+rect = lambda q: dict(type="rect", x=float(q[0]), y=float(q[1]), w=float(q[2] - q[0]), h=float(q[3] - q[1]), bgr=c(0))
+P, t = [[dict(type="group", items=[rect(B[0])]), dict(type="group", items=[rect(B[1])])]], e[:1]
+n = sweep.brackets(t, [], P, g, W, H)
+ok("벌어진 빈 괄호를 글자로", n == 1 and [q["text"] for q in t] == ["이름", "(", ")"] and not P[0] and abs(t[1]["x"] - 370) < 2 and abs(t[2]["x"] - 600) < 2)
+P = [[rect((320, 575, 324, 602)), rect((340, 640, 344, 660))]]
+ok("짧은 이름에 겹친 획", onebox.ghosts([T("이름", 300, 600)], P, W, H) == 1 and len(P[0]) == 1)
+ok("조금 틀린 그림도 사진으로", lastlook._bad((0, 0, 9, 9, 0.015, 99.6)) and not lastlook._bad((0, 0, 9, 9, 0.005, 24)))
 import proof
 e = T("NaCl", 300, 300)
 g = draw([e])
@@ -162,7 +176,7 @@ ok("끝 글자의 잉크가 남아 있음", proof._left(g, end, end + 15, 300, 3
 soft = np.full((40, 40), 255, np.uint8)
 cv2.putText(soft, "o", (8, 28), 0, 0.8, 90, 2, cv2.LINE_AA)
 soft = cv2.GaussianBlur(soft, (0, 0), 4)
-ok("흐려도 낱자·쪽 번호는 모양으로 따로 봄", not any(sweep._shaky(soft, t, 0.7) for t in ("ㄷ", "X", "+", "- 1 -")) and sweep._shaky(soft, "때", 0.7))
+ok("흐려도 낱자·쪽 번호는 모양으로 따로 봄", not any(sweep._shaky(soft, t, 0.7) for t in ("ㄷ", "X", "+", "- 1 -", "(2)", "+ 물", "1.")) and sweep._shaky(soft, "때", 0.7))
 f = lambda x, y, w, h: dict(type="rect", x=float(x), y=float(y), w=float(w), h=float(h), rx=0.0, bgr=c(180))
 R = [f(294, 293, 610, 3), f(294, 482, 610, 3), f(294, 293, 3, 190), f(902, 293, 3, 190)]
 ok("바짝 두른 테두리까지", lastlook._hug((300, 300, 900, 480), (R,), W, H, 1.0) == (294, 293, 906, 486))

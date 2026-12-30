@@ -421,7 +421,7 @@ def ghosts(texts, pools, W, H):
     """글자 뒤에 겹쳐 남은 조각: 못 읽어 도형으로 두었던 획이, 줄을 통째로 다시 읽은 뒤에도 남아 글자가 번져 보인다. 지운 수"""
     B = []
     for e in texts:
-        if e.get("rot") or e.get("rise") or len(e["text"].strip()) < 4 or e.get("score", 1) < 0.5:
+        if e.get("rot") or e.get("rise") or len(e["text"].strip()) < 4 and not re.fullmatch("[가-힣]{2,3}", e["text"].strip()) or e.get("score", 1) < 0.5:
             continue
         s, X = e["size"], edit.char_layout(e)[0]
         B.append((X[0][0], e["y"] - 0.95 * s, X[len(e["text"].rstrip()) - 1][1], e["y"] + 0.25 * s, s, [q for q, c in zip(X, e["text"]) if c != " "]))

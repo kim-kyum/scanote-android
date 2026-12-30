@@ -185,7 +185,7 @@ def frames(R, texts, maths, shapes, unread, illus, W, H, u):
 
 def kin(R, texts, maths, W, H, u):
     """사진이 될 그림 바로 옆의 그림 조각은 같은 그림이다(손전등 둘과 자): 사이에 글이 없으면 함께 사진으로"""
-    ok = lambda q: q[4] >= 0.015 and q[5] >= 100 and min(q[2] - q[0], q[3] - q[1]) >= 60 * u
+    ok = lambda q: _bad(q) and min(q[2] - q[0], q[3] - q[1]) >= 60 * u
     word = [edit.bbox(t, W, H) for t in list(texts) + list(maths)]
     R = list(R)
     go = True
@@ -209,6 +209,11 @@ def kin(R, texts, maths, W, H, u):
     # 쪽 가장자리에 닿은 덩어리(책상·옆 종이)와는 합치지 않는다: 합치면 그림까지 통째로 건너뛰었다
     rim = lambda q: q[0] < 5 or q[1] < 5 or q[2] > W - 5 or q[3] > H - 5
     return _union([q for q in R if not rim(q)], ok, word) + [q for q in R if rim(q)]
+
+
+def _bad(q):
+    """틀린 그림인가. 맞게 그린 그림은 거의 0이 나온다. 지시선 하나가 빠지고 화살촉이 깨진 판 그림이 0.015였다"""
+    return q[4] >= 0.008 and q[5] >= 60
 
 
 def _union(R, ok, word=()):
@@ -462,8 +467,12 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
     for x0, y0, x1, y1, k, area in kin(frames(find(texts, maths, images, shapes, illus, unread, rules, flat, u, S), texts, maths, shapes, unread, illus, W, H, u), texts, maths, W, H, u):
         if min(x1 - x0, y1 - y0) < 60 * u or x0 < 4 or y0 < 4 or x1 > W - 4 or y1 > H - 4 or (x1 - x0) * (y1 - y0) > 0.45 * W * H:
             continue                                       # 쪽 가장자리에 닿은 것은 옆쪽·그림자다
-        if k < 0.015 or area < 100:
+        if not _bad((x0, y0, x1, y1, k, area)):
             continue
+        if k < 0.015:                                      # 조금 틀린 것은 글이 적은 그림일 때만(시험지 머리의 표는 아니다)
+            z = [edit.bbox(e, W, H) for e in list(texts) + list(maths)]
+            if sum(max(0, min(t[2], x1) - max(t[0], x0)) * max(0, min(t[3], y1) - max(t[1], y0)) for t in z) > 0.08 * (x1 - x0) * (y1 - y0):
+                continue
         x0, y0, x1, y1 = _hug((x0, y0, x1, y1), (shapes, illus, unread, rules), W, H, u)
         inside = lambda q: min(q[2], x1 + 4) - max(q[0], x0 - 4) >= 0.8 * (q[2] - q[0]) and min(q[3], y1 + 4) - max(q[1], y0 - 4) >= 0.8 * (q[3] - q[1])
         box = lambda e: edit.bbox(e, W, H)
