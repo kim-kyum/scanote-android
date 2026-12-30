@@ -196,3 +196,121 @@ def run(pools, flat, u):
         pools[0].insert(0, dict(type="line", x1=x1, y1=y1, x2=x2, y2=y2, sw=max(1.0, sw), stroke=1, dash=(on, off), bgr=tone))      # 별·꼭짓점보다 아래에
         out.append((n, round(L)))
     return out
+
+
+def _chains(C, u):
+    """가로로 늘어선 작은 토막의 줄 [(x0, x1, 가운데 y, 토막 번호들)]. C: [(x0, y0, x1, y1)]"""
+    order = sorted(range(len(C)), key=lambda i: C[i][0])
+    used, out = set(), []
+    for i in order:
+        if i in used:
+            continue
+        run = [i]
+        while True:
+            a = C[run[-1]]
+            y = (a[1] + a[3]) / 2
+            near = [(C[j][0], j) for j in order if j not in used and j not in run and 0 < C[j][0] - a[2] + 1.5 * u < 13 * u and abs((C[j][1] + C[j][3]) / 2 - y) < 2.4 * u]
+            if not near:
+                break
+            run.append(min(near)[1])
+        used.update(run)
+        out.append([C[run[0]][0], C[run[-1]][2], float(np.median([(C[j][1] + C[j][3]) / 2 for j in run])), run])
+    go = True
+    while go:                                              # 흐려서 몇 토막 빠진 데를 건너 잇는다
+        go = False
+        for p in out:
+            for q in out:
+                if p is not q and 0 < q[0] - p[1] < 60 * u and abs(p[2] - q[2]) < 4 * u and len(p[3]) >= 4 and len(q[3]) >= 4:
+                    n, m = len(p[3]), len(q[3])
+                    out = [k for k in out if k is not p and k is not q] + [[p[0], q[1], (p[2] * n + q[2] * m) / (n + m), p[3] + q[3]]]
+                    go = True
+                    break
+            if go:
+                break
+    return [r for r in out if len(r[3]) >= 10 and r[1] - r[0] > 90 * u]
+
+
+def frames(pools, flat, u):
+    """점선으로 두른 네모 칸('풀이 과정'을 쓰는 자리)을 스캔에서 찾아 점선 상자 하나로. 바꾼 상자들"""
+    gray = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    H, W = gray.shape
+    paper = float(np.percentile(gray[::4, ::4], 90))
+    n, cc, st, _ = cv2.connectedComponentsWithStats((gray < paper - 40).astype(np.uint8), 8)
+    small = [i for i in range(1, n) if max(st[i][2], st[i][3]) < 18 * u and min(st[i][2], st[i][3]) < 6 * u and st[i][4] >= 3]
+    if len(small) < 60:
+        return []
+    B = [(float(st[i][0]), float(st[i][1]), float(st[i][0] + st[i][2]), float(st[i][1] + st[i][3])) for i in small]
+    hor = _chains([b for b in B if b[3] - b[1] < 6 * u], u)
+    if len(hor) < 2:
+        return []
+    ver = _chains([(b[1], b[0], b[3], b[2]) for b in B if b[2] - b[0] < 6 * u], u)
+    out = []
+    for t in sorted(hor, key=lambda r: r[2]):
+        for b in sorted(hor, key=lambda r: r[2]):
+            if b[2] - t[2] < 26 * u or abs(t[0] - b[0]) > 14 * u or abs(t[1] - b[1]) > 14 * u:
+                continue
+            h = b[2] - t[2]
+            side = [next((v for v in ver if abs(v[2] - x) < 16 * u and min(v[1], b[2]) - max(v[0], t[2]) > 0.55 * h), None) for x in ((t[0] + b[0]) / 2, (t[1] + b[1]) / 2)]
+            if side[0] is None and side[1] is None:
+                continue
+            x0 = side[0][2] if side[0] else min(t[0], b[0])
+            x1 = side[1][2] if side[1] else max(t[1], b[1])
+            out.append((x0, t[2], x1, b[2]))
+            break
+    done = []
+    for x0, y0, x1, y1 in out:
+        if any(min(x1, q[2]) > max(x0, q[0]) and min(y1, q[3]) > max(y0, q[1]) for q in done):
+            continue
+        # 주기: 위·아래 변을 따라 잰 진하기가 가장 잘 되풀이되는 간격
+        P = []
+        for y in (y0, y1):
+            z = gray[max(0, int(y - 4 * u)):int(y + 4 * u) + 1, int(x0 + 6 * u):int(x1 - 6 * u)].min(0).astype(np.float32)
+            P.append(paper - z)
+        k = min(len(p) for p in P)
+        lags = np.arange(max(3, int(4 * u)), int(26 * u))
+        if k < 3 * lags[-1]:
+            continue
+        cor = np.mean([[float(np.corrcoef(p[:-d], p[d:])[0, 1]) for d in lags] for p in P], 0)
+        peak = [i for i in range(1, len(lags) - 1) if cor[i] >= cor[i - 1] and cor[i] >= cor[i + 1] and cor[i] > 0.3]
+        if not peak:
+            continue
+        best = next(i for i in peak if cor[i] > 0.8 * max(cor[j] for j in peak))
+        pitch = float(lags[best])
+        for m in range(8, 1, -1):                          # 여러 주기를 한꺼번에 재면 소수 자리까지 나온다
+            far = np.arange(int(m * pitch - 0.4 * pitch), int(m * pitch + 0.4 * pitch) + 1)
+            if far[-1] < k / 3:
+                c = [np.mean([np.corrcoef(p[:-d], p[d:])[0, 1] for p in P]) for d in far]
+                if max(c) > 0.25:
+                    pitch = float(far[int(np.argmax(c))]) / m
+                    break
+        lim = [0.5 * np.percentile(p, 92) for p in P]
+        on = float(np.clip(np.mean([np.mean(p > v) for p, v in zip(P, lim)]), 0.25, 0.75)) * pitch
+        edge = [q for q in B if (abs((q[1] + q[3]) / 2 - y0) < 4 * u or abs((q[1] + q[3]) / 2 - y1) < 4 * u) and x0 < q[0] and q[2] < x1]
+        if len(edge) < 12:
+            continue
+        sw = float(np.median([q[3] - q[1] for q in edge])) * 0.75
+        px = np.concatenate([flat[int(q[1]):int(q[3]), int(q[0]):int(q[2])].reshape(-1, 3) for q in edge])
+        px = px[np.argsort(px.sum(1))]
+        tone = np.median(px[:max(5, len(px) // 3)], 0).astype(np.uint8)
+        m = 5 * u
+
+        def bit(e):
+            if "table" in e or e.get("type") in ("image", "text", "group"):
+                return False
+            a, b, c, d = edit.bbox(e, W, H)
+            if e.get("type") == "rect" and e.get("stroke") and abs(a - x0) < 2 * m and abs(c - x1) < 2 * m and abs(b - y0) < 2 * m and abs(d - y1) < 2 * m:
+                return True                                # 이미 상자로 잡힌 것
+            if a < x0 - m or c > x1 + m or b < y0 - m or d > y1 + m:
+                return False
+            return c < x0 + m or a > x1 - m or d < y0 + m or b > y1 - m
+        for pool in pools:
+            for e in list(pool):
+                if e.get("type") == "group" and "table" not in e:
+                    e["items"] = [q for q in e["items"] if not bit(q)]
+                    if not e["items"]:
+                        pool[:] = [q for q in pool if q is not e]
+                elif bit(e):
+                    pool[:] = [q for q in pool if q is not e]
+        pools[0].append(dict(type="rect", x=float(x0), y=float(y0), w=float(x1 - x0), h=float(y1 - y0), rx=0.0, sw=max(1.0, sw), stroke=1, dash=(on, pitch - on), bgr=tone))
+        done.append((x0, y0, x1, y1))
+    return done

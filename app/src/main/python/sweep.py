@@ -81,6 +81,28 @@ def _nodots(C, gray, s):
     return out
 
 
+def _nodash(C, s):
+    """점선 테두리의 토막들을 뺀다: 한 줄로 같은 간격에 여덟 개 넘게 놓인 작은 조각. 두면 바로 옆 글('풀이 과정')과 한 덩어리가 되어 글을 못 읽는다"""
+    drop = set()
+    for a, b in ((0, 1), (1, 0)):                          # 가로 점선, 세로 점선
+        Z = [(i, (c[a] + c[a + 2]) / 2, (c[b] + c[b + 2]) / 2) for i, c in enumerate(C) if c[a + 2] - c[a] < 0.6 * s and c[b + 2] - c[b] < 0.24 * s]
+        rows = {}
+        for q in Z:
+            rows.setdefault(int(q[2] // (0.2 * s)), []).append(q)
+        for k in list(rows):
+            run = []
+            for q in sorted(rows[k] + rows.get(k + 1, []), key=lambda q: q[1]) + [(None, 1e9, 0)]:
+                if run and q[1] - run[-1][1] > 0.75 * s:
+                    if len(run) >= 8:
+                        d = np.diff([r[1] for r in run])
+                        if np.mean(abs(d / np.median(d) - 1) < 0.3) > 0.6 and run[-1][1] - run[0][1] > 2.5 * s:
+                            drop |= {r[0] for r in run}
+                    run = []
+                if not run or abs(q[2] - run[-1][2]) < 0.12 * s:
+                    run.append(q)
+    return [c for i, c in enumerate(C) if i not in drop]
+
+
 def _groups(C, s):
     """글자 크기의 덩어리를 한 낱말·한 줄로"""
     C = [c for c in C if c[3] - c[1] < 1.35 * s and c[2] - c[0] < 1.9 * s and c[4] >= 5]
@@ -566,7 +588,7 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
     F = [f for f, _ in sorted(use.values(), key=lambda v: -v[1])[:6]]
     small = np.percentile([e["size"] for e in texts], [5, 95])
     said, T = [], [edit.bbox(e, W, H) for e in list(texts) + list(maths) if not e.get("rot")]
-    for b, g in _groups(_nodots(_residue(texts, maths, images, gray, u, W, H, S), gray, s), s):
+    for b, g in _groups(_nodash(_nodots(_residue(texts, maths, images, gray, u, W, H, S), gray, s), s), s):
         if b[3] - b[1] < 0.16 * s or b[2] - b[0] < 0.12 * s:
             continue
         b = whole = _grow(gray, b, s)
@@ -868,7 +890,7 @@ def apart(texts, maths, pools, gray, W, H, read):
         q["x"] += mid(S_[0]) - (X[0][0] + X[0][1]) / 2
         deep = float(np.median([np.percentile(gray[b[1]:b[3], b[0]:b[2]], 4) for b in ([int(v) for v in b] for b in S_)]))
         if deep > 80 and max(e["bgr"]) < 60:               # 옅게 찍힌 이름
-            q["bgr"] = np.array([int(min(150, deep))] * 3, np.uint8)
+            q.update(bgr=np.array([int(min(150, deep))] * 3, np.uint8), _pale=True)
         e.update(q)
         for k in ("id", "ctx", "alts"):
             e.pop(k, None)

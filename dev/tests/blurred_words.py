@@ -139,6 +139,21 @@ for s, f in (("성도의 가로축은", face), ("적경,", hv), ("세로축은",
 e = [T("성도의 가로축은 적경, 세로축은 적위이다. 별이 밝을수록 점을 크게 그렸다.", 100, 300)]
 e[0]["wsp"] = (edit._right(Z[-1]) - edit._right(e[0])) / e[0]["text"].count(" ")
 ok("줄 가운데의 굵은 낱말", emphasis.bold(e, F, draw(Z)) == ["적경,", "적위"])
+import dashes
+im = np.full((H, W, 3), 255, np.uint8)
+for x in range(300, 1300, 11):
+    cv2.rectangle(im, (x, 300), (x + 5, 302), (120,) * 3, -1)
+    cv2.rectangle(im, (x, 500), (x + 5, 502), (120,) * 3, -1)
+for y in range(300, 500, 11):
+    cv2.rectangle(im, (300, y), (302, y + 5), (120,) * 3, -1)
+    cv2.rectangle(im, (1300, y), (1302, y + 5), (120,) * 3, -1)
+P = [[dict(type="rect", x=float(x), y=300.0, w=6.0, h=3.0, bgr=c(0)) for x in range(300, 1300, 11)] + [dict(type="rect", x=600.0, y=400.0, w=60.0, h=30.0, bgr=c(0))]]
+got = dashes.frames(P, im, 1.0)
+if os.environ.get("SHOW"):
+    print(got, P)
+ok("점선 상자 하나로", len(got) == 1 and len(P[0]) == 2 and P[0][1].get("dash") and abs(sum(P[0][1]["dash"]) - 11) < 0.4 and abs(P[0][1]["w"] - 1000) < 8)
+C = [(300 + 11 * i, 300, 306 + 11 * i, 303, 18) for i in range(20)] + [(303, 310, 330, 336, 200), (334, 310, 350, 336, 150)]
+ok("점선 토막은 글과 묶지 않음", len(sweep._nodash(C, 28)) == 2)
 import proof
 e = T("NaCl", 300, 300)
 g = draw([e])

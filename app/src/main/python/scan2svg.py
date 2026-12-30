@@ -1473,10 +1473,14 @@ def as_scanned(im, x, y, before, after):
         return im
     # 조각의 끝에 걸친 둥근 상자의 테두리도 이 그림의 것이다: 몇 px 넓혀 보고 그 안에서 끝나면 되돌린다(벌집 그림의 귀가 끊겼다)
     m = max(6, before.shape[1] // 110)
-    X, Y = max(0, x - m), max(0, y - m)
-    D = (before[Y:y + h + m, X:x + w + m] != after[Y:y + h + m, X:x + w + m]).any(2).astype(np.uint8)
+    M = max(m, before.shape[1] // 8)
+    X, Y = max(0, x - M), max(0, y - M)
+    D = (before[Y:y + h + M, X:x + w + M] != after[Y:y + h + M, X:x + w + M]).any(2).astype(np.uint8)
     n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(D, np.ones((3, 3), np.uint8)), connectivity=8)
-    ok = np.array([False] + [q[0] > 0 and q[1] > 0 and q[0] + q[2] < D.shape[1] and q[1] + q[3] < D.shape[0] for q in st[1:]])
+    near = cc[max(0, y - Y - m):y - Y + h + m, max(0, x - X - m):x - X + w + m]
+    # 지시선 하나가 밖으로 나간 비커처럼 거의 다 안에 있는 덩어리도 이 그림의 것이다
+    ok = np.bincount(near.ravel(), minlength=n) >= 0.75 * np.bincount(cc.ravel(), minlength=n)
+    ok[0] = False
     cc = cc[y - Y:y - Y + h, x - X:x - X + w]
     return np.where((ok[cc] & (d > 0))[..., None], a, im)
 
@@ -11969,6 +11973,8 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 표의 선 정리 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import dashes
+        for q_ in dashes.frames([shapes, illus, unread, rules], raw, u):
+            log(f"    점선으로 두른 칸 {q_[2] - q_[0]:.0f}×{q_[3] - q_[1]:.0f}을 점선 상자 하나로")
         for n_, k_ in dashes.run([shapes, illus, unread], flat, u):
             log(f"    비스듬한 점선 토막 {n_}개를 길이 {k_}의 점선 하나로")
     except Exception as e:
@@ -12061,7 +12067,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 묻은 색 빼기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
-        n_ = ranked.corners(shapes, flat, u)
+        n_ = ranked.corners(shapes, raw, u)                # 선을 곧게 옮기면 둥근 귀가 각지게 바뀌므로 옮기기 전 스캔으로
         if n_:
             log(f"    모서리가 각진 상자 {n_}개를 바로잡음")
     except Exception as e:

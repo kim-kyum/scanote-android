@@ -208,18 +208,22 @@ def kin(R, texts, maths, W, H, u):
                 break
     # 쪽 가장자리에 닿은 덩어리(책상·옆 종이)와는 합치지 않는다: 합치면 그림까지 통째로 건너뛰었다
     rim = lambda q: q[0] < 5 or q[1] < 5 or q[2] > W - 5 or q[3] > H - 5
-    return _union([q for q in R if not rim(q)], ok) + [q for q in R if rim(q)]
+    return _union([q for q in R if not rim(q)], ok, word) + [q for q in R if rim(q)]
 
 
-def _union(R, ok):
+def _union(R, ok, word=()):
     """서로 겹치는 그림은 하나로: 차례로 사진으로 바꾸면 뒤의 것이 앞의 사진을 지워 한쪽이 잘렸다(판의 왼쪽 끝)"""
+    # 글이 많이 든 글상자는 그 안의 그림과 합치지 않는다: 상자째 사진이 되어 종이 얼룩까지 들어왔다(교과서의 '탐구')
+    def wordy(q):
+        a = sum(max(0, min(t[2], q[2]) - max(t[0], q[0])) * max(0, min(t[3], q[3]) - max(t[1], q[1])) for t in word)
+        return a > 0.1 * (q[2] - q[0]) * (q[3] - q[1])
     R, i = list(R), 0
     while i < len(R):
         p, j = R[i], i + 1
         while j < len(R):
             q = R[j]
             w, h = min(p[2], q[2]) - max(p[0], q[0]), min(p[3], q[3]) - max(p[1], q[1])
-            if w > 0 and h > 0 and (ok(p) or ok(q)) and w * h > 0.2 * min((p[2] - p[0]) * (p[3] - p[1]), (q[2] - q[0]) * (q[3] - q[1])):
+            if w > 0 and h > 0 and (ok(p) or ok(q)) and not (wordy(p) or wordy(q)) and w * h > 0.2 * min((p[2] - p[0]) * (p[3] - p[1]), (q[2] - q[0]) * (q[3] - q[1])):
                 p = R[i] = (min(p[0], q[0]), min(p[1], q[1]), max(p[2], q[2]), max(p[3], q[3]), max(p[4], q[4]), p[5] + q[5])
                 del R[j]
                 j = i + 1
