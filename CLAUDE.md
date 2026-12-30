@@ -678,3 +678,11 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   - **그림 마지막 검사** `lastlook`: 놓친 옅은 눈금선은 되살리고(`mend`), 선이 빠지거나(`_pale`) 칠이 딴판인(`_fill`) 그림은 사진으로 둔다.
   - `straighten_lines`는 짧은데 뚜렷이 기운 선(별자리 선)을 곧추세우지 않는다. `ranked.corners`는 살짝 둥근 모서리(대각선으로 2.3u 넘게 들어간 것)를 되살린다.
   - 시험: `figure_details.py`, `late_checks.py`, `leftover_pieces.py`. 에뮬레이터는 `-cores 4`를 줘야 변환이 앱의 제한 시간 안에 끝난다.
+  - **어두운 띠·칸의 흰 글**: `bands.run`은 흰 글이 일부만 읽힌 띠를 명암째 다시 읽고, `bands.even`은 한 띠의 작은 글들을 한 모양으로, `bands.badges`는 제목 앞 작은 칸 속 글자(A·B·C)를 뒤집어 읽는다. 칸이 셋 이상 닮았으면 칸도 한 네모로.
+  - **점을 이은 그림(`nodes.py`)**: 별자리처럼 점 8개·이음 5개가 넘으면 따라 그린 조각을 걷어 내고 스캔에서 점·선·고리를 직접 찾아 다시 놓는다. 조각을 고치는 방식(`joints.py`)으로는 토막 난 선과 빠진 점을 되살릴 수 없었다.
+  - **그림을 사진으로 두는 판정(`lastlook.py`)**: ① 글 없는 '표'에 그림이 들었으면 표가 아니다(비커) ② 한 테두리 안의 조각들은 함께 판정(벌집) ③ 옅은 칠이 통째로 빠져도 틀린 것(빛줄기, `_wash`) ④ 바로 옆 그림도 같이(`kin`) ⑤ 다른 도형에 가려진 사진은 없는 것으로 본다. 사진에서 글을 지울 때는 `_wipe`로 글자 획만 지운다(상자째 지우면 자의 테두리가 잘렸다).
+  - **닮은 것은 같은 모양**: `onebox.alike`(이름표 부류), `tops`(막대 위의 값), `row`(한 줄 상자), `ticks`(눈금), `points`(배점), `lastlook.flat_bar`(사진으로 남은 막대), `joints.corners`(둥근 귀).
+  - **글자 되살리기**: `onebox.spaces·dots·colons·glue`는 스캔의 빈틈·점을 보고 고친다. `sweep`은 긴 밑줄을 빼고 보며(`___(1)___`), 쪽의 가장 작은 글보다 훨씬 작은 한두 글자는 무늬의 얼룩으로 버린다. 인쇄된 번호가 `hand` 층에 들어가기도 하므로 sweep에 hand도 넘긴다.
+  - `facefix._fit`은 크기가 작게 잡힌 줄의 끝 글자를 자르곤 했다(기울임 부제가 굵은체로) → 잘린 획이 있으면 자리를 넓힌다. `emphasis.pale`이 회색으로 정한 글에는 `_pale` 표를 달아 `ranked.inks`가 되돌리지 않게 한다.
+  - 글꼴 학습 모델(`fnt3`)은 한 줄 20%/묶음 15%만 맞혀 지금 방식(47%)보다 나빠 넣지 않았다.
+  - 시험: `dev/tests/rebuilt_figures.py`(위 단계들), `figure_details.py`, `late_checks.py`.
