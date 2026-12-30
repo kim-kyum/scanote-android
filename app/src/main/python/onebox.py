@@ -237,6 +237,10 @@ def sizes(texts, gray, seen=None, walls=()):
         k = e["text"].strip().count(" ")
         if k and same is None and not flow and n_(e) <= 14 and body < s and abs(e.get("wsp") or 0) < 0.14 * s and (1 - body / s) * (a[2] - a[0]) / k > 0.26 * body:
             continue
+        # 긴 제목 한 줄도 같다: 띄어쓰기가 제 폭이던 것이 줄이면 벌어진다('벌이  똑바로  아래로  달리며'). 이어지는 줄이 있으면 양쪽 맞춤이라 못 믿는다
+        go_on = any(q is not e and n_(q) >= 5 and 1.1 * s < box[id(q)][3] - a[3] < 2.3 * s and abs(a[0] - box[id(q)][0]) < 1.6 * s for q in L)
+        if k >= 3 and same is None and not flow and not go_on and e["face"].weight >= 600 and body < s and abs(e.get("wsp") or 0) < 0.07 * s and (1 - body / s) * (a[2] - a[0]) / k > 0.14 * body:
+            continue
         if abs(s / body - 1) > 0.012 and abs(np.log(v / body)) < tol and abs(s / body - 1) < 0.35:
             plan.append((e, body))
     # 줄이 이어지는 말의 옆 토막('값은?' 옆의 '[4점]')도 함께

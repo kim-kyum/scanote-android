@@ -12029,7 +12029,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 이름표 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import lastlook
-        for x_, y_, w_, h_, k_ in lastlook.run(texts, maths, images, shapes, illus, unread, rules, flat, u, sys.modules[__name__], scanned):
+        for x_, y_, w_, h_, k_ in lastlook.run(texts, maths, images, shapes, illus, unread, rules, flat, u, sys.modules[__name__], scanned, hand):
             log(f"    스캔과 다르게 그려진 그림 {w_}×{h_}({100 * k_:.0f}%)을 사진으로")
     except Exception as e:
         log(f"    ! 그림 마지막 검사 실패({type(e).__name__}: {str(e)[:120]})")

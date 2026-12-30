@@ -168,6 +168,32 @@ ok("벌어진 빈 괄호를 글자로", n == 1 and [q["text"] for q in t] == ["�
 P = [[rect((320, 575, 324, 602)), rect((340, 640, 344, 660))]]
 ok("짧은 이름에 겹친 획", onebox.ghosts([T("이름", 300, 600)], P, W, H) == 1 and len(P[0]) == 1)
 ok("조금 틀린 그림도 사진으로", lastlook._bad((0, 0, 9, 9, 0.015, 99.6)) and not lastlook._bad((0, 0, 9, 9, 0.005, 24)))
+import scan2svg
+f = np.full((H, W, 3), 255, np.uint8)
+cv2.circle(f, (500, 500), 24, (120, 118, 118), -1)
+cv2.circle(f, (700, 500), 24, (60, 60, 60), 3)
+E = [dict(T("⊕", 474, 520), size=60), dict(T("○", 674, 520), size=60)]
+sh = []
+n = lastlook.discs(E, [], sh, f, 1.0, W, H)
+ok("꽉 찬 원을 기호로 읽지 않기", n == 1 and len(E) == 1 and E[0]["text"] == "○" and abs(sh[0]["cx"] - 500) < 1.5 and abs(sh[0]["rx"] - 24) < 1.5)
+f = np.full((H, W, 3), 255, np.uint8)
+for y in (300, 360):
+    cv2.line(f, (300, y), (400, y), (150, 150, 150), 2)
+    cv2.line(f, (300, y), (316, y - 10), (150, 150, 150), 2)
+    cv2.line(f, (300, y), (316, y + 10), (150, 150, 150), 2)
+def seg(x1, y1, x2, y2):
+    return dict(type="line", x1=float(x1), y1=float(y1), x2=float(x2), y2=float(y2), sw=2.0, bgr=c(150))
+P = [[dict(type="group", items=[seg(300, 300, 400, 300), seg(300, 300, 316, 290), seg(300, 300, 316, 310)])], [seg(300, 360, 400, 360)], [], []]
+hand = [seg(306, 356, 316, 350)]
+R = [(300, 290, 401, 311, 0.0, 0.0), (300, 350, 401, 371, 0.3, 40.0)]
+n = lastlook.twins(R, P + [hand], f, 1.0, W, H, scan2svg)
+b = edit.bbox(P[1][0], W, H) if P[1] else (0,) * 4
+ok("부서진 화살표를 옆 화살표처럼", n == 1 and not hand and len(P[1]) == 1 and len(P[1][0]["items"]) == 3 and abs(b[1] - 349) < 3 and abs(b[3] - 371) < 3)
+im = [dict(type="image", x=300, y=300, bgr=np.zeros((400, 400, 3), np.uint8), alpha=np.full((400, 400), 255, np.uint8))]
+ok("사진에 붙은 조각", lastlook.beside((450, 230, 520, 295), im, 1.0, W, H) and not lastlook.beside((450, 100, 520, 170), im, 1.0, W, H))
+import joints
+P = [[rect((10, H - 26, 150, H - 17)), rect((300, H - 60, 340, H - 40))]]
+ok("책상이 비스듬히 보인 자리", joints.rim(P, 1.0, W, H) == 1 and len(P[0]) == 1)
 import proof
 e = T("NaCl", 300, 300)
 g = draw([e])

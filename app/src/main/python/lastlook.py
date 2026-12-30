@@ -211,6 +211,17 @@ def kin(R, texts, maths, W, H, u):
     return _union([q for q in R if not rim(q)], ok, word) + [q for q in R if rim(q)]
 
 
+def beside(q, images, u, W, H):
+    """사진으로 둔 큰 그림에 바로 붙은 작은 조각인가(달의 위상 그림에서 혼자 따라 그린 '상현달'): 한 그림이면 그리는 방식도 같아야 한다"""
+    for e in images:
+        b = edit.bbox(e, W, H)
+        gx, gy = max(q[0] - b[2], b[0] - q[2], 0), max(q[1] - b[3], b[1] - q[3], 0)
+        s, t = (q[2] - q[0]) * (q[3] - q[1]), (b[2] - b[0]) * (b[3] - b[1])
+        if gx + gy <= 14 * u and not (gx and gy) and s < 0.15 * t and min(b[2] - b[0], b[3] - b[1]) > 200 * u:
+            return True
+    return False
+
+
 def _bad(q):
     """틀린 그림인가. 맞게 그린 그림은 거의 0이 나온다. 지시선 하나가 빠지고 화살촉이 깨진 판 그림이 0.015였다"""
     return q[4] >= 0.008 and q[5] >= 60
@@ -448,7 +459,98 @@ def _wipe(im, x0, y0, x1, y1, u):
     big[hole] = 255 if c.min() > 246 else c.round().astype(np.uint8)
 
 
-def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=None):
+def discs(texts, maths, shapes, flat, u, W, H):
+    """⊕ ⊗ ○ ● 한 글자로 읽은 것이 스캔에서는 속이 꽉 찬 원(그림의 '삭')이면 원으로 바꾼다. 바꾼 수"""
+    n, g = 0, flat.min(2).astype(np.float32)
+    for pool in (maths, texts):
+        for e in list(pool):
+            t = (e.get("text") or "").strip()
+            x0, y0, x1, y1 = edit.bbox(e, W, H)
+            w, h = x1 - x0, y1 - y0
+            if e.get("rot") or min(w, h) < 14 * u or not 0.6 < w / h < 1.6 or pool is texts and t not in ("⊕", "⊗", "⊙", "○", "●", "◎", "◯", "O", "0", "o"):
+                continue
+            a, b, c, d = max(0, int(x0 - 3 * u)), max(0, int(y0 - 3 * u)), min(W, int(x1 + 3 * u)), min(H, int(y1 + 3 * u))
+            z = cv2.GaussianBlur(g[b:d, a:c], (0, 0), 1.6 * u)
+            if z.size < 50:
+                continue
+            on = (z < 0.5 * (float(np.percentile(z, 97)) + float(np.percentile(z, 10)))).astype(np.uint8)
+            m, cc, st, ce = cv2.connectedComponentsWithStats(on, connectivity=8)
+            if m < 2 or float(np.percentile(z, 97)) - float(np.percentile(z, 10)) < 50:
+                continue
+            i = 1 + int(np.argmax(st[1:, 4]))
+            q, r = st[i], (st[i][2] + st[i][3]) / 4
+            if not 0.85 < q[2] / q[3] < 1.18 or r < 7 * u or not 0.94 < q[4] / (np.pi * q[2] * q[3] / 4) < 1.08 or q[4] < (0.25 * e["size"] ** 2 if pool is texts else 0.43 * w * h):
+                continue
+            tone = np.median(flat[b:d, a:c][cc == i], 0).astype(np.uint8)
+            pool[:] = [k for k in pool if k is not e]
+            shapes.append(dict(type="ellipse", cx=float(a + ce[i][0]), cy=float(b + ce[i][1]), rx=float(q[2] / 2), ry=float(q[3] / 2), angle=0.0, bgr=tone))
+            n += 1
+    return n
+
+
+def twins(R, pools, flat, u, W, H, S):
+    """닮은 작은 그림(햇빛 화살표 여섯) 가운데 부서진 것은 잘 그려진 짝을 베껴 놓는다. R은 find의 결과. 고친 수"""
+    n, g = 0, cv2.GaussianBlur(flat.min(2), (0, 0), 0.8 * u).astype(np.float32)
+    size = lambda q: (q[2] - q[0], q[3] - q[1])
+    small = [q for q in R if 24 * u < max(size(q)) < 240 * u and min(size(q)) > 6 * u and q[0] > 4 and q[1] > 4 and q[2] < W - 4 and q[3] < H - 4]
+
+    def own(q):
+        """그 자리의 요소들"""
+        out, m = [], 4 * u
+
+        def look(z):
+            for e in z:
+                if "table" in e or e.get("type") in ("text", "math", "image"):
+                    continue
+                b = edit.bbox(e, W, H)
+                if b[0] > q[0] - m and b[1] > q[1] - m and b[2] < q[2] + m and b[3] < q[3] + m:
+                    out.append(e)
+                elif e.get("type") == "group":
+                    look(e["items"])
+        for z in pools:
+            look(z)
+        return out
+
+    def copy(e, dx, dy):
+        if e.get("type") == "group":
+            return dict({k: v for k, v in e.items() if k != "id"}, items=[copy(i, dx, dy) for i in e["items"]])
+        return {k: v for k, v in S.shift_el(e, dx, dy).items() if k != "id"}
+    for p in [q for q in small if q[4] > 0.025 and q[5] > 14]:
+        w, h = size(p)
+        best = None
+        for q in small:
+            if q is p or q[4] > 0.004 or abs(size(q)[0] - w) > 0.08 * w + 1 or abs(size(q)[1] - h) > 0.12 * h + 1:
+                continue
+            a = g[int(q[1]):int(q[3]), int(q[0]):int(q[2])]
+            m = int(4 * u) + 2
+            y, x = int((p[1] + p[3]) / 2 - a.shape[0] / 2) - m, int((p[0] + p[2]) / 2 - a.shape[1] / 2) - m
+            b = g[max(0, y):y + a.shape[0] + 2 * m, max(0, x):x + a.shape[1] + 2 * m]
+            if y < 0 or x < 0 or b.shape[0] < a.shape[0] or b.shape[1] < a.shape[1]:
+                continue
+            c = cv2.matchTemplate(b, a, cv2.TM_CCOEFF_NORMED)
+            _, v, _, at = cv2.minMaxLoc(c)
+            if v > 0.8 and (best is None or v > best[0]):
+                best = (v, q, x + at[0] - int(q[0]), y + at[1] - int(q[1]))
+        if best is None:
+            continue
+        src, old = own(best[1]), own(p)
+        if not src or not old:
+            continue
+        for z in pools:
+            for e in list(z):
+                if any(e is k for k in old):
+                    z[:] = [k for k in z if k is not e]
+                elif e.get("type") == "group" and "table" not in e:
+                    e["items"] = [k for k in e["items"] if not any(k is o for o in old)]
+                    if not e["items"]:
+                        z[:] = [k for k in z if k is not e]
+        new = [copy(e, best[2], best[3]) for e in src]
+        pools[1].append(new[0] if len(new) == 1 and new[0].get("type") == "group" else dict(type="group", items=new))
+        n += 1
+    return n
+
+
+def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=None, hand=()):
     """사진으로 바꾼 그림들 [(x, y, w, h, 틀린 몫)]"""
     H, W = flat.shape[:2]
     out = []
@@ -464,10 +566,19 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
     n = not_tables(texts, maths, shapes, illus, unread, rules, images, W, H)
     if n:
         S.log(f"    표로 읽힌 그림 {n}개를 그림으로")
-    for x0, y0, x1, y1, k, area in kin(frames(find(texts, maths, images, shapes, illus, unread, rules, flat, u, S), texts, maths, shapes, unread, illus, W, H, u), texts, maths, W, H, u):
+    n = discs(texts, maths, shapes, flat, u, W, H)
+    if n:
+        S.log(f"    기호로 읽은 꽉 찬 원 {n}개를 원으로")
+    seen = find(texts, maths, images, shapes, illus, unread, rules, flat, u, S)
+    n = twins(seen, (shapes, illus, unread, rules) + ((hand,) if hand else ()), flat, u, W, H, S)
+    if n:
+        S.log(f"    부서진 그림 {n}개를 닮은 짝의 모양으로")
+        seen = find(texts, maths, images, shapes, illus, unread, rules, flat, u, S)
+    for x0, y0, x1, y1, k, area in kin(frames(seen, texts, maths, shapes, unread, illus, W, H, u), texts, maths, W, H, u):
         if min(x1 - x0, y1 - y0) < 60 * u or x0 < 4 or y0 < 4 or x1 > W - 4 or y1 > H - 4 or (x1 - x0) * (y1 - y0) > 0.45 * W * H:
             continue                                       # 쪽 가장자리에 닿은 것은 옆쪽·그림자다
-        if not _bad((x0, y0, x1, y1, k, area)):
+        part = k >= 0.001 and beside((x0, y0, x1, y1), images, u, W, H)
+        if not part and not _bad((x0, y0, x1, y1, k, area)):
             continue
         if k < 0.015:                                      # 조금 틀린 것은 글이 적은 그림일 때만(시험지 머리의 표는 아니다)
             z = [edit.bbox(e, W, H) for e in list(texts) + list(maths)]

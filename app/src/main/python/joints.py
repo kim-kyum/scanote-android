@@ -494,7 +494,9 @@ def grid(pools, texts, gray, u, W, H):
 def rim(pools, u, W, H):
     """쪽의 맨 끝에 걸린 책상·옆 종이의 줄(가장자리에서 16px 안)은 이 쪽의 것이 아니다. 뺀 수"""
     m, n = 16 * u, 0
-    out = lambda b: b[2] < m or b[3] < m or b[0] > W - m or b[1] > H - m
+    far = 28 * u                                           # 가늘고 긴 조각은 조금 더 안쪽까지(책상이 비스듬히 보인 자리)
+    out = lambda b: b[2] < m or b[3] < m or b[0] > W - m or b[1] > H - m or b[3] - b[1] < 16 * u < 30 * u < b[2] - b[0] and (b[3] < far or b[1] > H - far) \
+        or b[2] - b[0] < 16 * u < 30 * u < b[3] - b[1] and (b[2] < far or b[0] > W - far)
     for z in pools:
         for e in list(z):
             if "table" in e or e.get("type") == "image":
