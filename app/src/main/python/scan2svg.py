@@ -1471,8 +1471,13 @@ def as_scanned(im, x, y, before, after):
     d = (a != b).any(2).astype(np.uint8)
     if a.shape != im.shape or not d.any():
         return im
-    n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(d, np.ones((3, 3), np.uint8)), connectivity=8)
-    ok = np.array([False] + [q[0] > 0 and q[1] > 0 and q[0] + q[2] < w and q[1] + q[3] < h for q in st[1:]])
+    # 조각의 끝에 걸친 둥근 상자의 테두리도 이 그림의 것이다: 몇 px 넓혀 보고 그 안에서 끝나면 되돌린다(벌집 그림의 귀가 끊겼다)
+    m = max(6, before.shape[1] // 110)
+    X, Y = max(0, x - m), max(0, y - m)
+    D = (before[Y:y + h + m, X:x + w + m] != after[Y:y + h + m, X:x + w + m]).any(2).astype(np.uint8)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(D, np.ones((3, 3), np.uint8)), connectivity=8)
+    ok = np.array([False] + [q[0] > 0 and q[1] > 0 and q[0] + q[2] < D.shape[1] and q[1] + q[3] < D.shape[0] for q in st[1:]])
+    cc = cc[y - Y:y - Y + h, x - X:x - X + w]
     return np.where((ok[cc] & (d > 0))[..., None], a, im)
 
 
@@ -11846,6 +11851,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         import facefix
         t = time.time()
         cut_ = emphasis.cut(texts, gray_late)
+        facefix.WALL[:] = [edit.bbox(m_, W, H) for m_ in list(maths) + list(texts)]
         n_ = facefix.run(texts, faces or [], gray_late, sys.modules[__name__])
         cut_ = emphasis.join(texts, cut_)
         if cut_:
@@ -12010,6 +12016,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = onebox.spread(texts, gray_late)
         if n_:
             log(f"    띄어쓰기만 벌어진 제목의 크기를 바로잡음: {', '.join(n_)[:80]}")
+        n_ = onebox.settle(texts, maths, gray_late, W, H)
+        if n_:
+            log(f"    밀려 놓인 글을 스캔의 자리로: {', '.join(str(k_[0]) for k_ in n_)[:160]}")
     except Exception as e:
         log(f"    ! 이름표 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
     try:

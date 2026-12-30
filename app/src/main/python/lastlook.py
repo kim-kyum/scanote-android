@@ -206,7 +206,9 @@ def kin(R, texts, maths, W, H, u):
                 break
             if go:
                 break
-    return _union(R, ok)
+    # 쪽 가장자리에 닿은 덩어리(책상·옆 종이)와는 합치지 않는다: 합치면 그림까지 통째로 건너뛰었다
+    rim = lambda q: q[0] < 5 or q[1] < 5 or q[2] > W - 5 or q[3] > H - 5
+    return _union([q for q in R if not rim(q)], ok) + [q for q in R if rim(q)]
 
 
 def _union(R, ok):
@@ -313,6 +315,42 @@ def find(texts, maths, images, shapes, illus, unread, rules, flat, u, S):
     return out
 
 
+def _hug(b, pools, W, H, u):
+    """사진이 될 그림을 바짝 둘러싼 테두리(벌집 그림의 둥근 상자)가 선 서너 개로 갈라져 있으면 테두리까지 사진에 넣는다. 넓힌 상자"""
+    L = []
+
+    def look(z):
+        for e in z:
+            if e.get("type") == "group":
+                look(e["items"])
+            elif e.get("type") in ("line", "rect", "path") and "table" not in e:
+                q = edit.bbox(e, W, H)
+                if min(q[2] - q[0], q[3] - q[1]) < 9 * u:
+                    L.append(q)
+    for z in pools:
+        look(z)
+    x0, y0, x1, y1 = b
+    m, w, h = 12 * u, x1 - x0, y1 - y0
+    wide = [q for q in L if abs(q[0] - x0) < 2 * m and abs(q[2] - x1) < 2 * m and q[2] - q[0] > 0.8 * w]
+    tall = [q for q in L if abs(q[1] - y0) < 2 * m and abs(q[3] - y1) < 2 * m and q[3] - q[1] > 0.8 * h]
+    side = [next((q for q in wide if abs((q[1] + q[3]) / 2 - y0) < m), None), next((q for q in wide if abs((q[1] + q[3]) / 2 - y1) < m), None),
+            next((q for q in tall if abs((q[0] + q[2]) / 2 - x0) < m), None), next((q for q in tall if abs((q[0] + q[2]) / 2 - x1) < m), None)]
+    side = [q for q in side if q is not None]
+    if len(side) < 3:
+        return b
+    return (max(4, int(min([x0] + [q[0] for q in side]))), max(4, int(min([y0] + [q[1] for q in side]))),
+            min(W - 4, int(max([x1] + [q[2] for q in side])) + 1), min(H - 4, int(max([y1] + [q[3] for q in side])) + 1))
+
+
+def _clear(im, keep=None):
+    """종이색(250 위)은 흰색으로, 그 아래 234까지는 비례해서 밝힌다. 236에서 뚝 자르면 옅은 선(벌집의 칸)이 톱니처럼 끊겼다"""
+    v = im.astype(np.float32)
+    out = np.clip(v + np.clip((v.min(2, keepdims=True) - 234) / 16, 0, 1) * (255 - v), 0, 255).round().astype(np.uint8)
+    if keep is not None:
+        out[keep] = im[keep]
+    return out
+
+
 def lost_white(texts, maths, images, pools, flat, u, W, H):
     """어두운 띠 속의 흰 글자를 끝내 못 읽어 사라진 것(옆 띠의 글자가 인쇄 때 반쯤 잘렸다): 띠를 스캔 그대로 둔다. 바꾼 상자들"""
     R = []
@@ -355,7 +393,7 @@ def lost_white(texts, maths, images, pools, flat, u, W, H):
                         pool[:] = [q for q in pool if q is not e]
         a, b, c, d = max(0, x0 - 2), max(0, y0 - 2), min(W, x1 + 2), min(H, y1 + 2)
         im = flat[b:d, a:c].copy()
-        im[im.min(2) > 236] = 255
+        im = _clear(im)
         images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=a, y=b, bgr=im, alpha=np.full(im.shape[:2], 255, np.uint8)))
         out.append((x0, y0, x1, y1))
     return out
@@ -422,6 +460,7 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
             continue                                       # 쪽 가장자리에 닿은 것은 옆쪽·그림자다
         if k < 0.015 or area < 100:
             continue
+        x0, y0, x1, y1 = _hug((x0, y0, x1, y1), (shapes, illus, unread, rules), W, H, u)
         inside = lambda q: min(q[2], x1 + 4) - max(q[0], x0 - 4) >= 0.8 * (q[2] - q[0]) and min(q[3], y1 + 4) - max(q[1], y0 - 4) >= 0.8 * (q[3] - q[1])
         box = lambda e: edit.bbox(e, W, H)
         for pool in (shapes, illus, unread, rules, images):
@@ -439,7 +478,7 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
         im = scanned(im, a, b).copy() if scanned else im   # 곧게 옮긴 선은 원래 자리로
         thin = cv2.GaussianBlur(im.min(2), (0, 0), 4 * u) < 250.5       # 넓게 옅은 칠(빛줄기)은 남긴다
         thin = cv2.morphologyEx(thin.astype(np.uint8), cv2.MORPH_OPEN, np.ones((int(9 * u),) * 2, np.uint8)) > 0
-        im[(im.min(2) > 236) & ~thin] = 255                # 종이의 옅은 얼룩은 흰색으로
+        im = _clear(im, thin)                              # 종이의 옅은 얼룩은 흰색으로
         for e in list(texts) + list(maths):                # 글로 읽은 것은 사진에서 지운다
             q = box(e)
             if e.get("type") == "text" and not e.get("rot"):

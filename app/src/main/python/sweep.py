@@ -512,7 +512,8 @@ def _drop(pools, b, W, H):
 def _shaky(ink, t, low):
     """초점이 나간 자리에서 억지로 읽은 것인가: 낱글자, 글자마다 또렷하지 않은 낱말, 사전에 없는 말('고려로', '달어')은 스캔 그대로 두는 편이 낫다"""
     k = ppocr.sharpness(ink)
-    if k >= 0.4 or low >= 0.97 and re.fullmatch("[0-9A-Z]", t):      # 눈금의 '0'은 모양까지 따로 본다(_lone)
+    # 눈금의 '0', 그림의 'X', 보기의 'ㄷ', 쪽 번호는 여기서 거르지 않는다: 낱자는 모양까지 따로 본다(_lone)
+    if k >= 0.4 or re.fullmatch(r"[0-9A-Zㄱ-ㅎ+]|\d{1,2}[.)]|- ?\d{1,3} ?-", t.strip()):
         return False
     L = korean_lm.lexicon()
     odd = any(len(w) >= 2 and not L.known(w) and not L.backed(w) for _, _, w in korean_lm.words_of(t))
@@ -810,6 +811,71 @@ def S_FACES(texts, S):
 EXTRA = []
 
 
+def apart(texts, maths, pools, gray, W, H, read):
+    """글자 사이를 벌려 쓴 낱말('은 하 수'): 한 글자만 읽히고 나머지가 조각으로 남았으면, 같은 간격으로 선 글자를 마저 읽어 한 낱말로"""
+    L, out = korean_lm.lexicon(), []
+    for e in list(texts):
+        t, s, y = e["text"].strip(), e["size"], e["y"]
+        if e.get("rot") or not re.fullmatch("[가-힣]", t) or not any(q is e for q in texts):
+            continue
+        own = edit.bbox(e, W, H)
+        y0, y1, x0, x1 = int(y - 0.95 * s), int(y + 0.2 * s), max(0, int(own[0] - 9 * s)), min(W, int(own[2] + 9 * s))
+        if y0 < 0 or y1 > H:
+            continue
+        z = cv2.GaussianBlur(gray[y0:y1, x0:x1], (0, 0), 0.6).astype(np.float32)
+        paper, dark = float(np.percentile(z, 85)), float(np.percentile(z, 1))
+        if paper - dark < 40:
+            continue
+        busy = [edit.bbox(q, W, H) for q in list(texts) + list(maths) if q is not e and not re.fullmatch(r"\s*[가-힣]\s*", q.get("text") or "")]
+        on = (z < paper - 0.3 * (paper - dark))
+        on[:, on.mean(0) > 0.93] = False                   # 지나가는 격자선
+        n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(on.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((max(3, int(0.36 * s)), max(3, int(0.3 * s))), np.uint8)), connectivity=8)
+        B = [[x0 + q[0], y0 + q[1], x0 + q[0] + q[2], y0 + q[1] + q[3]] for q in st[1:] if 0.5 * s < q[2] < 1.25 * s and 0.5 * s < q[3] < 1.2 * s]
+        B = [b for b in B if not any(min(b[2], q[2]) > max(b[0], q[0]) and min(b[3], q[3]) > max(b[1], q[1]) for q in busy) and min(b[2], own[2]) <= max(b[0], own[0])]
+        if not B:
+            continue
+        mid = lambda b: (b[0] + b[2]) / 2
+        got = {0: (own, t)}
+        for pitch in sorted({round(abs(mid(b) - mid(own)), 1) for b in B}):
+            if not 1.25 * s < pitch < 4.5 * s:
+                continue
+            got = {0: (own, t)}
+            for d in (-1, 1):
+                for k in range(1, 5):
+                    b = next((b for b in B if abs(mid(b) - mid(own) - d * k * pitch) < 0.16 * s * (1 + 0.5 * k)), None)
+                    if b is None:
+                        break
+                    r = _read(gray, tuple(int(v) for v in (b[0] - 0.12 * s, b[1] - 0.1 * s, b[2] + 0.12 * s, b[3] + 0.1 * s)), read)
+                    if not re.fullmatch("[가-힣]", (r[0] or "").strip()) or r[2] < 0.9:
+                        break
+                    got[d * k] = (b, r[0].strip())
+            w = "".join(got[k][1] for k in sorted(got))
+            if len(got) > 1 and (L.known(w) or L.backed(w)):
+                break
+            got = {0: (own, t)}
+        if len(got) < 2:
+            continue
+        S_ = [got[k][0] for k in sorted(got)]
+        w = " ".join(got[k][1] for k in sorted(got))
+        for q in [q for q in texts if q is not e and re.fullmatch(r"\s*[가-힣]\s*", q["text"]) and any(b[0] - 3 < mid(edit.bbox(q, W, H)) < b[2] + 3 and abs(q["y"] - y) < 0.3 * s for b in S_)]:
+            texts[:] = [z_ for z_ in texts if z_ is not q]
+        for b in S_:
+            _drop(pools, (b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2), W, H)
+        q = dict(e, text=w, wsp=0.0, fit=None)
+        X = edit.char_layout(q)[0]
+        step = (mid(S_[-1]) - mid(S_[0])) / (len(S_) - 1)
+        q["wsp"] = step - ((X[2][0] + X[2][1]) - (X[0][0] + X[0][1])) / 2
+        q["x"] += mid(S_[0]) - (X[0][0] + X[0][1]) / 2
+        deep = float(np.median([np.percentile(gray[b[1]:b[3], b[0]:b[2]], 4) for b in ([int(v) for v in b] for b in S_)]))
+        if deep > 80 and max(e["bgr"]) < 60:               # 옅게 찍힌 이름
+            q["bgr"] = np.array([int(min(150, deep))] * 3, np.uint8)
+        e.update(q)
+        for k in ("id", "ctx", "alts"):
+            e.pop(k, None)
+        out.append(w)
+    return out
+
+
 def run(texts, maths, images, pools, gray, u, W, H, font, read, faces, S):
     EXTRA[:] = faces or []
     SEEN.clear()
@@ -823,6 +889,7 @@ def run(texts, maths, images, pools, gray, u, W, H, font, read, faces, S):
     a = fractions(texts, maths, images, pools, gray, u, W, H, font, read, S)
     a += ["⋯"] * trio(texts, maths, gray, u, W, H, font, S)
     a += blurs(texts, maths, images, gray, W, H, read, S) + words(texts, maths, images, pools, gray, u, W, H, read, S)
+    a += apart(texts, maths, pools, gray, W, H, read)
     BACK.clear()
     n = patches(texts, maths, images, pools, gray, u, W, H, read, S)
     return a + ["투표: " + t for t in BACK] + ["(사진 조각 %d)" % n] * bool(n)

@@ -1,0 +1,156 @@
+"""1061: 흐린 낱말의 투표, 끊긴 줄 잇기, 쪽 끝의 줄, 격자선, 밀려 놓인 글, 회색 차례 번호, 못 읽은 흰 글 띠, 화살촉"""
+import os
+import sys
+
+import cv2
+import numpy as np
+
+sys.stdout.reconfigure(encoding="utf-8")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "app", "src", "main", "python"))
+import edit
+import joints
+import lastlook
+import onebox
+import scan2svg as S
+import sweep
+
+W, H, bad = 1654, 1200, []
+c = lambda v: np.array([v] * 3, np.uint8)
+F = S.load_fonts([os.path.join(ROOT, "app", "src", "main", "assets", "fonts")])
+face = next(f for f in F if f.family == "Pretendard" and f.weight == 400)
+T = lambda s, x, y, z=30.0, col=0: dict(type="text", text=s, x=float(x), y=float(y), size=float(z), bgr=c(col), face=face, wsp=0.0, score=0.9, role=None)
+draw = lambda E: cv2.cvtColor(S.render(E, W, H)[..., :3], cv2.COLOR_BGR2GRAY)
+copy = lambda E: [dict(e) for e in E]
+
+
+def ok(name, v):
+    print("통과" if v else "실패", name)
+    if not v:
+        bad.append(name)
+
+
+# 1) 투표
+def votes(*z):
+    i = iter(z)
+    old, sweep._read = sweep._read, lambda gray, b, read: next(i)
+    try:
+        return sweep.poll(np.full((H, W), 255, np.uint8), (100, 100, 200, 140), None)
+    finally:
+        sweep._read = old
+
+
+v = lambda t, n, k=90: [(t, k, 0.8)] * n
+ok("사전에 있는 말이 다섯 번", votes(*v("아래를", 5), *v("애래를", 1), *v("아라를", 1)) == "아래를")
+ok("여럿 가운데 사전에 있는 말 하나", votes(*v("때기를", 5), *v("대기를", 1), *v("때가를", 1)) == "대기를")
+ok("겨루는 말이 있으면 사진으로", votes(*v("고려로", 5), *v("고리로", 2)) is None)
+ok("다 다르게 읽히면 사진으로", votes(*[(t, 60, 0.3) for t in ("힐씬", "휠씬", "활씬", "훨쎈")]) is None)
+ok("낱글자는 아주 또렷할 때만", votes(*v("때", 7, 60)) is None and votes(*v("한", 7, 100)) == "한")
+
+# 2) 줄 속의 모르는 낱말만 빼기
+e = [T("달이 도는 결온 지구가 도는 길을 따라", 100, 300)]
+g = cv2.GaussianBlur(draw(e), (0, 0), 4.5)
+out = sweep.unsure(e, g, W, H)
+ok("흐린 모르는 낱말만 스캔으로", len(out) == 1 and [q["text"] for q in e] == ["달이 도는", "지구가 도는 길을 따라"])
+e = [T("달이 도는 결온 지구가 도는 길을 따라", 100, 300)]
+ok("또렷하면 그대로", not sweep.unsure(e, draw(e), W, H) and len(e) == 1)
+
+# 3) 화살촉은 글자가 아니다
+g = np.full((H, W), 255, np.uint8)
+cv2.line(g, (300, 400), (460, 400), 60, 3, cv2.LINE_AA)
+cv2.fillPoly(g, [np.int32([(270, 400), (302, 388), (302, 412)])], 60, cv2.LINE_AA)
+R = sweep._residue([], [], [], g, 1.0, W, H, S)
+ok("화살촉이 화살대와 한 덩어리", all(b[2] - b[0] > 100 for b in R))
+
+# 4) 끊긴 줄, 쪽 끝의 줄
+g = np.full((H, W), 255, np.uint8)
+cv2.line(g, (150, 200), (1500, 204), 235, 3)
+cv2.line(g, (150, 500), (900, 500), 120, 3)
+L = [dict(type="line", x1=150.0, y1=200.0, x2=1000.0, y2=202.5, sw=3, bgr=c(200)), dict(type="line", x1=150.0, y1=500.0, x2=900.0, y2=500.0, sw=3, bgr=c(120))]
+n = joints.prolong([L], [], g, 1.0, W, H)
+ok("끊긴 옅은 줄을 끝까지", n == 1 and 1480 < L[0]["x2"] < 1510 and L[1]["x2"] == 900.0)
+Z = [dict(type="rect", x=300.0, y=5.0, w=400.0, h=3.0, bgr=c(90)), dict(type="rect", x=300.0, y=60.0, w=400.0, h=3.0, bgr=c(90))]
+ok("쪽 끝에 걸린 줄만 지움", joints.rim([Z], 1.0, W, H) == 1 and Z[0]["y"] == 60.0)
+
+# 5) 격자
+g = np.full((H, W), 255, np.uint8)
+X, Y = (300, 500, 700, 900), (200, 400, 600, 800)
+L = []
+for x in X:
+    cv2.line(g, (x, 100), (x, 900), 212, 2)
+    L += [dict(type="line", x1=float(x), y1=100.0, x2=float(x), y2=480.0, sw=2.0, bgr=c(205)), dict(type="line", x1=float(x), y1=490.0, x2=float(x), y2=900.0, sw=2.6, bgr=c(218))]
+for y in Y:
+    cv2.line(g, (200, y), (1000, y), 212, 2)
+    L.append(dict(type="line", x1=200.0, y1=float(y), x2=1000.0, y2=float(y), sw=2.2, bgr=c(212)))
+rows, lost = joints.grid(([], L, [], []), [], g, 1.0, W, H)
+ok("격자선 잇기", rows == 8 and len(L) == 8 and len({tuple(int(v) for v in q["bgr"]) for q in L}) == 1 and len({q["sw"] for q in L}) == 1)
+
+# 6) 밀려 놓인 글
+E = [T("9월 23일경", 300, 300), T("가나다라 마바사", 300, 400), T("추분", 700, 300)]
+g = draw(E)
+e = copy(E)
+e[0]["x"] += 8
+e[1]["x"] += 2
+out = onebox.settle(e, [], g, W, H)
+ok("밀린 글만 제자리로", len(out) == 1 and abs(e[0]["x"] - 300) < 1.5 and e[1]["x"] == 302 and e[2]["x"] == 700)
+e = copy(E)
+e[0]["size"] = 36.0
+x = e[0]["x"]
+ok("크기가 다른 것은 옮기지 않음", not onebox.settle(e, [], g, W, H) and e[0]["x"] == x)
+
+# 7) 회색으로 찍힌 차례 번호
+E = [q for i, s in enumerate(("모눈종이를 편다", "칸 수를 센다")) for q in (T("①②"[i], 200, 300 + 60 * i, 30, 150), T(s, 240, 300 + 60 * i))]
+g = draw(E)
+e = [T("① 모눈종이를 편다", 200, 300), T("② 칸 수를 센다", 200, 360)]
+ok("회색 번호를 뗌", onebox.marks(e, g) == 2 and len(e) == 4 and all(np.mean(q["bgr"]) > 60 for q in e if q["text"] in "①②"))
+e = [T("① 모눈종이를 편다", 200, 300), T("② 칸 수를 센다", 200, 360)]
+ok("검은 번호는 그대로", onebox.marks(e, draw(e)) == 0 and len(e) == 2)
+
+# 8) 못 읽은 흰 글이 든 띠
+im = np.full((H, W, 3), 255, np.uint8)
+cv2.rectangle(im, (1580, 200), (1610, 460), (130, 130, 130), -1)
+for i in range(5):
+    cv2.putText(im, "E", (1586, 250 + 45 * i), 0, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
+R = [dict(type="rect", x=1580.0, y=200.0, w=30.0, h=260.0, rx=0.0, bgr=c(130)), dict(type="rect", x=100.0, y=200.0, w=60.0, h=260.0, rx=0.0, bgr=c(130))]
+cv2.rectangle(im, (100, 200), (160, 460), (130, 130, 130), -1)
+pic = []
+ok("흰 글이 든 띠만 스캔으로", len(lastlook.lost_white([], [], pic, (R, [], [], []), im, 1.0, W, H)) == 1 and len(pic) == 1 and len(R) == 1 and R[0]["x"] == 100.0)
+
+# 9) 겹친 그림은 한 장으로, 쪽 가장자리의 덩어리는 따로
+z = lastlook.kin([(300, 300, 600, 420, .05, 2000), (350, 300, 900, 480, .02, 3000), (0, 0, W, 460, .7, 9000)], [], [], W, H, 1.0)
+ok("겹친 그림은 하나로", len(z) == 2 and any(tuple(q[:4]) == (300, 300, 900, 480) for q in z))
+e = [dict(T("은 하 수", 300, 500, 24), wsp=40.0)]
+g = draw(e)
+X = edit.char_layout(e[0])[0]
+e = [T("수", X[4][0], 500, 24)]
+three = lambda gray, b, read: ("은하수"[min(range(3), key=lambda i: abs((X[2 * i][0] + X[2 * i][1]) / 2 - (b[0] + b[2]) / 2))], 99, 0.99)
+old, sweep._read = sweep._read, three
+try:
+    out = sweep.apart(e, [], [[], [], [], []], g, W, H, None)
+finally:
+    sweep._read = old
+ok("벌려 쓴 낱말", out == ["은 하 수"] and len(e) == 1 and abs(e[0]["x"] - 300) < 2 and abs(edit._right(e[0]) - X[4][1]) < 3)
+import emphasis
+hv = next(f for f in F if f.family == "Pretendard" and f.weight == 700)
+Z, x = [], 100.0
+for s, f in (("성도의 가로축은", face), ("적경,", hv), ("세로축은", face), ("적위", hv), ("이다. 별이 밝을수록 점을 크게 그렸다.", face)):
+    Z.append(dict(T(s, x, 300), face=f))
+    x = edit._right(Z[-1]) + (0 if s == "적위" else 8)
+e = [T("성도의 가로축은 적경, 세로축은 적위이다. 별이 밝을수록 점을 크게 그렸다.", 100, 300)]
+e[0]["wsp"] = (edit._right(Z[-1]) - edit._right(e[0])) / e[0]["text"].count(" ")
+ok("줄 가운데의 굵은 낱말", emphasis.bold(e, F, draw(Z)) == ["적경,", "적위"])
+import proof
+e = T("NaCl", 300, 300)
+g = draw([e])
+end = edit._right(dict(e, text="NaC"))
+ok("끝 글자의 잉크가 남아 있음", proof._left(g, end, end + 15, 300, 30) and not proof._left(g, edit._right(e), edit._right(e) + 15, 300, 30))
+soft = np.full((40, 40), 255, np.uint8)
+cv2.putText(soft, "o", (8, 28), 0, 0.8, 90, 2, cv2.LINE_AA)
+soft = cv2.GaussianBlur(soft, (0, 0), 4)
+ok("흐려도 낱자·쪽 번호는 모양으로 따로 봄", not any(sweep._shaky(soft, t, 0.7) for t in ("ㄷ", "X", "+", "- 1 -")) and sweep._shaky(soft, "때", 0.7))
+f = lambda x, y, w, h: dict(type="rect", x=float(x), y=float(y), w=float(w), h=float(h), rx=0.0, bgr=c(180))
+R = [f(294, 293, 610, 3), f(294, 482, 610, 3), f(294, 293, 3, 190), f(902, 293, 3, 190)]
+ok("바짝 두른 테두리까지", lastlook._hug((300, 300, 900, 480), (R,), W, H, 1.0) == (294, 293, 906, 486))
+ok("선이 둘뿐이면 그대로", lastlook._hug((300, 300, 900, 480), (R[:2],), W, H, 1.0) == (300, 300, 900, 480))
+print("모두 통과" if not bad else f"실패 {len(bad)}: {bad}")
+sys.exit(bool(bad))

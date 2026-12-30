@@ -24,6 +24,14 @@ def _box(e, others):
     return int(a), int(y0), int(b) + 1, int(y1) + 1
 
 
+def _left(gray, x0, x1, y, s):
+    """글의 새 끝(x0)과 옛 끝(x1) 사이에 글자 키의 잉크가 서 있나"""
+    z = gray[max(0, int(y - 0.8 * s)):int(y), max(0, int(x0 + 0.05 * s)):int(x1 + 0.1 * s)]
+    if z.shape[0] < 5 or z.shape[1] < 2:
+        return False
+    return bool(((z < 170).any(1)).mean() > 0.5)
+
+
 def run(texts, maths, gray, W, H, read, S):
     """고친 곳 목록 '앞→뒤'"""
     B = [(id(e), edit.bbox(e, W, H)) for e in list(texts) + list(maths)]
@@ -77,6 +85,10 @@ def run(texts, maths, gray, W, H, read, S):
             r = g.fine(e["face"])
             if r is None or r["score"] < old["score"] + (0.0 if sure > 0.97 and op == "replace" else 0.006):
                 continue
+            end = edit._right(dict(e, text=w, size=r["size"], x=r["x"], wsp=r["wsp"]))
+            wall = min((q[0] for i, q in B if i != id(e) and q[0] > end - 2 and q[1] < e["y"] and q[3] > e["y"] - 0.7 * e["size"]), default=W)
+            if op == "delete" and i1 == len(a) and _left(gray, end, min(wall - 0.12 * e["size"], end + 0.5 * e["size"]), e["y"], e["size"]):
+                continue                                   # 지우려는 끝 글자의 잉크가 그 자리에 있다(NaCl의 l: 읽은 칸이 좁아 l이 반쯤 잘렸다)
             said.append(f"{t[lo:hi] or '∅'}→{new or '∅'}")
             e.update(text=w, size=r["size"], x=r["x"], y=r["y"], wsp=r["wsp"], score=r["score"])
             old, d = r, len(new) - (hi - lo)

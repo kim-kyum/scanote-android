@@ -110,11 +110,15 @@ def bold(texts, faces, gray):
         def around(i):
             """앞뒤 낱말 넷의 잉크: 줄을 따라 천천히 진해지는 것(초점·그늘)은 강조가 아니다"""
             o = sorted((abs(j - i), R[j][0]) for j in range(len(W)) if j != i and R[j])[:4]
-            return max(whole - 0.05, float(np.median([r for _, r in o]))) if o else whole
+            low = 0.16 if 0 < i < len(W) - 1 else 0.05      # 줄 한가운데의 낱말은 양옆이 다 옅으면 그만큼 낮춰 견준다
+            return max(whole - low, float(np.median([r for _, r in o]))) if o else whole
         cut = []
-        for i, ((a, b), r) in enumerate(zip(W, R)):
+        # 굵은 낱말이 하나 나온 줄은 다른 가운데 낱말도 한 번 더 본다('적경, 세로축은 적위이다': 조금 흐려 문턱에 못 미쳤다)
+        for need, (i, ((a, b), r)) in [(z, q) for z in (0.27, 0.19) for q in enumerate(zip(W, R))]:
+            if need < 0.27 and (not cut or i in (0, len(W) - 1) or any(p <= a < q for p, q in cut)):
+                continue
             base = around(i)
-            if r is None or r[0] - base < 0.12 or not re.search(r"[가-힣A-Za-z0-9]", t[a:b]):      # 기호(+ → =)만 굵게 쓰지는 않는다
+            if r is None or r[0] - base < (0.12 if need > 0.2 else 0.04) or not re.search(r"[가-힣A-Za-z0-9]", t[a:b]):      # 기호(+ → =)만 굵게 쓰지는 않는다
                 continue
             best = None
             for k in ends(t[a:b]):
@@ -123,7 +127,7 @@ def bold(texts, faces, gray):
                     continue
                 w = q[0] - base
                 tail = _ink(e, X, a + k, b, gray, fc) if k < b - a and re.search(r"[가-힣]", t[a + k:b]) else None
-                if w > 0.27 and len(re.sub(r"[^가-힣]", "", t[a:a + k])) != 1 and (tail is None or tail[0] - base < 0.14 + 0.02 * k) and (best is None or w > best[0] + 0.03 and tail is not None):
+                if w > need and len(re.sub(r"[^가-힣]", "", t[a:a + k])) != 1 and (tail is None or tail[0] - base < 0.14 + 0.02 * k) and (best is None or w > best[0] + 0.03 and tail is not None):
                     best = (w, k)
             if not best:
                 continue
@@ -134,6 +138,7 @@ def bold(texts, faces, gray):
             m0, m1 = variables._match(at[0], fc, t[a:a + k]), variables._match(at[0], hv, t[a:a + k])
             if m1 + 0.12 * (best[0] - 0.25) > m0:
                 cut.append((a, a + k))
+        cut.sort()
         if not cut or sum(b - a for a, b in cut) > 0.5 * len(t.replace(" ", "")):
             continue
         parts, p = [], 0

@@ -233,6 +233,10 @@ def sizes(texts, gray, seen=None, walls=()):
             tol = max(tol, 0.3 if n_(e) < 8 else 0.085)    # 긴 줄은 잰 키를 믿는다: '(단, a는 상수이다.)'만 12% 작게 찍은 시험지
         if seen is not None:
             seen.append((e["text"][:24], round(s, 1), round(v, 1), body, round(float(tol), 3)))
+        # 홀로 선 짧은 소제목을 줄였더니 남는 폭이 띄어쓰기로만 간다('그림자가   겹치는   날'): 제 크기가 맞던 것이다
+        k = e["text"].strip().count(" ")
+        if k and same is None and not flow and n_(e) <= 14 and body < s and abs(e.get("wsp") or 0) < 0.14 * s and (1 - body / s) * (a[2] - a[0]) / k > 0.26 * body:
+            continue
         if abs(s / body - 1) > 0.012 and abs(np.log(v / body)) < tol and abs(s / body - 1) < 0.35:
             plan.append((e, body))
     # 줄이 이어지는 말의 옆 토막('값은?' 옆의 '[4점]')도 함께
@@ -766,3 +770,61 @@ def marks(texts, gray):
         if abs(e["x"] - x) < 0.3 * s and abs(e["size"] / s - 1) < 0.15:
             e.update(x=x, size=s, fit=None)
     return len(got)
+
+
+def settle(texts, maths, gray, W, H):
+    """다 정해진 글을 스캔의 잉크 위에 앉힌다: 네 변이 같은 쪽으로 밀려 있으면 그만큼 옮긴다(굵은 '추분' 뒤의 '9월'이 5px 밀려 밑의 9가 비쳤다).
+    옆에 딴 글·선이 붙어 있어 잉크를 가를 수 없으면 두고, 폭이나 높이가 안 맞으면 자리가 아니라 크기의 문제이니 두지 옮기지 않는다. 옮긴 글"""
+    out, raw = [], []
+    B = [(e, edit.bbox(e, W, H)) for e in list(texts) + list(maths)]
+    for e in texts:
+        t, s = e["text"].strip(), e["size"]
+        w = t.split(" ")
+        if e.get("rot") or e.get("rise") or not t or "" in w or np.mean(e["bgr"]) > 170 or len(t) < 2:
+            continue
+        a, z, full = variables.tight(e["face"], w[0]), variables.tight(e["face"], w[-1]), variables.tight(e["face"], t.replace(" ", ""))
+        if not a or not z or not full:
+            continue
+        xs = edit.char_layout(e)[0]
+        n = len(e["text"]) - len(e["text"].lstrip())
+        x0, x1 = xs[n][0] + a[0] / 200 * s, xs[n + len(t) - len(w[-1])][0] + z[2] / 200 * s
+        y0, y1 = e["y"] + full[1] / 200 * s, e["y"] + full[3] / 200 * s
+        m = 0.42 * s
+        p0, q0, p1, q1 = max(0, int(x0 - m)), max(0, int(y0 - m)), min(W, int(x1 + m) + 1), min(H, int(y1 + m) + 1)
+        if any(k is not e and b[0] < p1 and b[2] > p0 and b[1] + 0.12 * s < q1 and b[3] - 0.12 * s > q0 for k, b in B):
+            # 옆 글이 가까우면 그 글까지의 가운데서 자른다(한 줄에서 나뉜 토막). 위아래로 겹치면 가를 수 없다
+            near = [b for k, b in B if k is not e and b[0] < p1 and b[2] > p0 and b[1] + 0.12 * s < q1 and b[3] - 0.12 * s > q0]
+            if any(b[0] < x1 - 0.1 * s and b[2] > x0 + 0.1 * s for b in near):
+                q0, q1 = max(q0, int(y0 - 0.1 * s)), min(q1, int(y1 + 0.1 * s) + 1)
+                if any(b[0] < x1 - 0.1 * s and b[2] > x0 + 0.1 * s and b[1] + 0.12 * s < q1 and b[3] - 0.12 * s > q0 for b in near):
+                    continue
+            for b in near:
+                if b[2] <= x0 + 0.1 * s:
+                    p0 = max(p0, int((b[2] + x0) / 2) - 1)
+                elif b[0] >= x1 - 0.1 * s:
+                    p1 = min(p1, int((b[0] + x1) / 2) + 2)
+        g = gray[q0:q1, p0:p1].astype(np.float32)
+        if min(g.shape) < 6 or np.percentile(g, 90) < 190:
+            continue
+        lo = float(np.percentile(g, 1.5))
+        k = g < (float(np.percentile(g, 92)) + lo) / 2
+        cx, cy = np.nonzero(k.any(0))[0], np.nonzero(k.any(1))[0]
+        if not len(cx) or cx[0] == 0 or cx[-1] == k.shape[1] - 1 or cy[0] == 0 or cy[-1] == k.shape[0] - 1:
+            continue
+        l, r, o, u = p0 + cx[0] - x0, p0 + cx[-1] + 1 - x1, q0 + cy[0] - y0, q0 + cy[-1] + 1 - y1
+        dx, dy = (l + r) / 2, (o + u) / 2
+        raw.append((e, dx, e["x"], abs(l - r) < 0.12 * s and l * r > 0))
+        dx = dx if abs(l - r) < 0.09 * s and l * r > 0 and abs(dx) > 0.19 * s else 0.0      # 이보다 작은 것은 나란히 맞춘 줄을 흩뜨릴 뿐이다
+        dy = dy if abs(o - u) < 0.09 * s and o * u > 0 and abs(dy) > 0.15 * s else 0.0
+        if (dx or dy) and abs(l - r) < 0.16 * s and abs(o - u) < 0.16 * s:
+            e.update(x=e["x"] + dx, y=e["y"] + dy, fit=None)
+            out.append((t[:14], round(dx / s, 2), round(dy / s, 2)))
+    # 왼쪽 끝을 함께 맞춘 줄들(제목·부제·머리말)이 다 같이 밀려 있으면 다 같이 옮긴다
+    for e, dx, x, ok in raw:
+        if e["x"] == x and ok and abs(dx) > 0.08 * e["size"]:
+            mate = [d for k, d, q, _ in raw if k is not e and k["x"] != q and abs(q - x) < 2 and abs(d - dx) < 0.16 * e["size"]]
+            side = [d for k, d, q, _ in raw if abs(q - x) < 2]
+            if mate and sum(abs(d - dx) < 0.16 * e["size"] for d in side) > 0.7 * len(side):
+                e.update(x=x + dx, fit=None)
+                out.append((e["text"][:14], round(dx / e["size"], 2), "같은 줄 맞춤"))
+    return out

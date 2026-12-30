@@ -20,6 +20,9 @@ def root(k):
 DEPTH, BLUR, LIM, NAMES = [0.0], 0.5, 0.3, 0.2
 
 
+WALL = []           # 옆에 붙은 식·글의 상자들: 줄 끝을 찾아 넓힐 때 여기를 넘지 않는다('dx의 값은?'의 dx까지 글로 보고 '의'를 dx 위에 얹었다)
+
+
 def _fit(e, gray, S):
     """요소 자리의 스캔 잉크로 만든 LineFit. 못 만들면 None"""
     t = e["text"].strip()
@@ -32,11 +35,16 @@ def _fit(e, gray, S):
         k_, far = max(2, int(0.1 * s)), int(1.3 * s)
         dark = lambda a, b: a < b and (gray[int(e["y"] - 0.7 * s):int(e["y"]), a:b] < 150).any()
         a, b = x0, x1
-        while b < gray.shape[1] - k_ and b - x1 < far and dark(b - k_, b):
+        mid = e["y"] - 0.35 * s
+        near = [q for q in WALL if q[1] < mid < q[3]]
+        far0 = max([q[2] for q in near if q[2] < x0 + 0.5 * s], default=-1)
+        far1 = min([q[0] for q in near if q[0] > x1 - 0.5 * s], default=1e9)
+        while b < min(gray.shape[1] - k_, far1 - k_) and b - x1 < far and dark(b - k_, b):
             b += k_
-        while a > k_ and x0 - a < far and dark(a, a + k_):
+        while a > max(k_, far0 + k_) and x0 - a < far and dark(a, a + k_):
             a -= k_
         x0, x1 = a if x0 - a < far else x0, b if b - x1 < far else x1
+        x0, x1 = max(x0, int(min(far0, x0 + 0.12 * s))), min(x1, int(max(far1, x1 - 0.12 * s)))
     z = gray[y0:y1, x0:x1].astype(np.float32)
     if min(z.shape) < 6:
         return None
