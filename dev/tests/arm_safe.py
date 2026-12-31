@@ -5,7 +5,7 @@ import sys
 import cv2
 import numpy as np
 
-U = {k: getattr(np, k) for k in "negative absolute fabs square sqrt reciprocal floor ceil rint trunc isnan isfinite isinf signbit".split()}
+U = {k: getattr(np, k) for k in "negative absolute fabs square sqrt reciprocal floor ceil rint trunc isnan isfinite isinf signbit sin cos tan arctan tanh exp log log2 log10 sign degrees radians".split()}
 O = dict(d=cv2.dilate, e=cv2.erode, m=cv2.morphologyEx)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../app/src/main/python"))
 import armsafe as Z                                                  # noqa: E402
@@ -16,10 +16,11 @@ K = [np.ones((a, b), np.uint8) for a, b in ((1, 1), (3, 3), (5, 5), (1, 9), (9, 
 K += [cv2.getStructuringElement(s, (n, n)) for s in (cv2.MORPH_ELLIPSE, cv2.MORPH_CROSS) for n in (3, 7)] + [None]
 OPS = [cv2.MORPH_ERODE, cv2.MORPH_DILATE, cv2.MORPH_OPEN, cv2.MORPH_CLOSE, cv2.MORPH_TOPHAT, cv2.MORPH_BLACKHAT, cv2.MORPH_GRADIENT]
 n = 0
-for i in range(240):
-    s = (int(r.integers(1, 60)), int(r.integers(1, 90)))
+for i in range(900):
+    s = (int(r.integers(1, 60)), int(r.integers(1, 90))) if i % 2 else (int(r.integers(1, 200)), int(r.integers(1, 5)))
+    s = s[::-1] if i % 6 == 0 else s
     s = s + (3,) if i % 5 == 4 else s
-    a = (r.random(s) * 255).astype((np.uint8, np.uint8, np.float32, np.uint16)[i % 4])
+    a = (r.random(s) * 255).astype((np.uint8, np.uint8, np.float32, np.uint16, np.uint8, np.int16, np.float64)[i % 7])
     if i % 3 == 0:                                                  # 큰 그림에서 잘라 낸 조각
         a = np.repeat(a, 2, 1)[:, ::2]
     k, it = K[i % len(K)], 1 + i % 3
@@ -50,3 +51,11 @@ with np.errstate(all="ignore"):
 keep = np.set_numeric_ops()                                          # 기호가 우리 것을 부르나: 바꿔 둔 것의 이름을 본다
 assert all(not isinstance(keep[k], np.ufunc) for k in ("negative", "absolute", "square", "sqrt", "floor", "ceil", "rint")), keep
 print("armsafe: 한 항 계산도 같고, 기호까지 바뀜")
+for f, g in ((O["d"], cv2.dilate), (O["e"], cv2.erode)):              # 못 하는 것은 원래처럼 알린다
+    for a in (np.zeros((0, 5), np.uint8), np.zeros((5, 0), np.uint8), np.zeros((5, 5), bool), np.zeros((5, 5), np.int32)):
+        for h in (f, g):
+            try:
+                h(a, K[1])
+                raise SystemExit("알리지 않음")
+            except cv2.error:
+                pass

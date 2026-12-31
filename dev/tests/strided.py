@@ -7,7 +7,7 @@ import os
 import sys
 
 FN = {"abs", "absolute", "sqrt", "square", "negative", "reciprocal", "isnan", "isfinite", "isinf", "signbit", "fabs", "nan_to_num",
-      "floor", "ceil", "rint", "round", "around", "trunc", "fix"}
+      "floor", "ceil", "rint", "round", "around", "trunc", "fix", "sin", "cos", "tan", "tanh", "exp", "log", "log2", "log10", "cbrt", "degrees", "radians"}
 
 
 def strided(n):
