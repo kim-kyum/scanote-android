@@ -45,6 +45,9 @@ class PeEdit(ctx: android.content.Context) : EditText(ctx) {
     /** 이 글이 본디 놓여 있던 자리(이 칸의 좌표): 새 글을 그리기 전에 종이색으로 덮는다. 칸 전체를 덮으면 옆의 다른 글·수식까지 가려진다 */
     var cover: () -> List<RectF> = { emptyList() }
 
+    /** 처음으로 달라진 줄. 그 위의 줄은 쪽에 있는 그대로 보이게 덮지도 그리지도 않는다 */
+    var from: () -> Int = { 0 }
+
     init {
         background = null
         // 줄은 낱말 사이에서만 바뀐다(한글 낱말 가운데서 끊기지 않게)
@@ -66,7 +69,9 @@ class PeEdit(ctx: android.content.Context) : EditText(ctx) {
     override fun onSelectionChanged(a: Int, b: Int) { super.onSelectionChanged(a, b); onCursor?.invoke() }
 
     override fun onDraw(c: Canvas) {
+        val top = if (live) from().let { k -> layout?.takeIf { k > 0 && k < it.lineCount }?.let { totalPaddingTop + it.getLineTop(k).toFloat() } ?: -1e6f } else 0f
         if (live) {
+            c.save(); c.clipRect(-1e6f, top, 1e6f, 1e6f)
             val f = Paint().apply { color = paper }
             for (r in cover()) c.drawRect(r, f)
             layout?.let { l ->
@@ -74,10 +79,11 @@ class PeEdit(ctx: android.content.Context) : EditText(ctx) {
                 for (i in 0 until l.lineCount) if (l.getLineRight(i) > l.getLineLeft(i))
                     c.drawRect(x0 + l.getLineLeft(i), y0 + l.getLineTop(i), x0 + l.getLineRight(i), y0 + l.getLineBottom(i), f)
             }
+            c.restore()
         }
         quiet = true
         try { super.onDraw(c) } finally { quiet = false }
-        if (live) drawInk(c)
+        if (live) { c.save(); c.clipRect(-1e6f, top, 1e6f, 1e6f); drawInk(c); c.restore() }
     }
 
     private fun drawInk(c: Canvas) {
