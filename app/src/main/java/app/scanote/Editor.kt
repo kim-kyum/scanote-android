@@ -2110,7 +2110,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
         AlertDialog.Builder(a).setTitle("이 쪽의 글 (${lines.size}줄)").setView(ScrollView(a).apply { addView(tv) })
             .setPositiveButton("복사") { _, _ ->
-                a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("scan2svg", txt))
+                a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Scanote", txt))
                 Ui.toast(a, "복사했어요")
             }.setNegativeButton("닫기", null).show()
     }

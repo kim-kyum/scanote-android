@@ -194,7 +194,7 @@ def crossed(img, G):
     cv2.drawContours(edge, [o], -1, 0, 1)
     far = cv2.distanceTransform(edge, cv2.DIST_L2, 3)
     S = cv2.blur(cv2.dilate(L, np.ones((3, 3), np.uint8)), (3, 3))
-    at = lambda M, z: M[np.clip(np.round(z[:, 1]).astype(int), 0, h - 1), np.clip(np.round(z[:, 0]).astype(int), 0, w - 1)]
+    at = lambda M, z: M[np.clip(np.round(z[:, 1].copy()).astype(int), 0, h - 1), np.clip(np.round(z[:, 0].copy()).astype(int), 0, w - 1)]
     memo = {}
 
     def side(i, j):

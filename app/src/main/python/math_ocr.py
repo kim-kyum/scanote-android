@@ -127,7 +127,7 @@ class MathFinder:
         if p.shape[0] < p.shape[1]:  # (4+nc, N) → (N, 4+nc)
             p = p.T
         boxes = []
-        if p.shape[1] == 6 and np.all(p[:, 4] <= 1.0) and np.all(p[:, 5] == np.round(p[:, 5])) and p[:, 2].max() > p[:, 0].max():
+        if p.shape[1] == 6 and np.all(p[:, 4] <= 1.0) and np.all(p[:, 5] == np.round(p[:, 5].copy())) and p[:, 2].max() > p[:, 0].max():
             for x1, y1, x2, y2, sc, c in p:  # 이미 NMS를 거친 형식(x1,y1,x2,y2,점수,종류)
                 if sc > 0.25:
                     boxes.append((x1 / k, y1 / k, x2 / k, y2 / k, float(sc), int(c)))

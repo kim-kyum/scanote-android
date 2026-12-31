@@ -42,6 +42,7 @@ from collections import defaultdict, OrderedDict
 from xml.sax.saxutils import escape, quoteattr
 
 import cv2
+import armsafe  # noqa: F401  폰에서만 꺼지던 계산을 바꿔 둔다. 다른 엔진 파일보다 먼저
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, features
 
@@ -313,7 +314,7 @@ def _paper_inside_fn(P, sw, sh):
             if (ctr - a) @ nrm > 0:
                 nrm = -nrm  # 바깥쪽
             p = a[None, None] + ts[:, None, None] * d[None, None] + offs[None, :, None] * nrm[None, None]
-            x, y = np.round(p[..., 0]).astype(int), np.round(p[..., 1]).astype(int)
+            x, y = np.round(p[..., 0].copy()).astype(int), np.round(p[..., 1].copy()).astype(int)
             ok = (x >= 0) & (x < sw) & (y >= 0) & (y < sh)
             if ok.mean() < 0.5:
                 continue  # 사진 밖 — 종이가 화면을 넘친 변
