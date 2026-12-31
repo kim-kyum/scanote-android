@@ -421,8 +421,15 @@ def bangs(texts, gray):
         if not _flat(e) or t[-1:] not in "?!" or _n(e) < 3 or t[-2] in "?! ":
             continue
         s, xs = e["size"], edit.char_layout(e)[0]
-        x0, x1 = int(xs[len(t) - 1][0] - 0.45 * s), int(edit._right(e) + 0.6 * s)
+        r = edit._right(e)
+        x0, x1 = int(xs[len(t) - 1][0] - 0.45 * s), int(r + 0.6 * s)
         y0, y1 = int(e["y"] - 0.95 * s), int(e["y"] + 0.12 * s)
+        # 바로 뒤에 다른 글('[4점]')이 있으면 그 앞까지만: '['을 재고 '값은?'을 '값은!'으로 바꿨다(1062)
+        nx = [float(o["x"]) for o in texts if o is not e and abs(o["y"] - e["y"]) < 0.6 * s and o["x"] > r - 0.35 * s]
+        if nx:
+            x1 = min(x1, int(min(nx) - 0.06 * s))
+        if x1 - x0 < 0.4 * s:
+            continue
         if x0 < 0 or y0 < 0 or x1 > W or y1 > H:
             continue
         g = cv2.resize(gray[y0:y1, x0:x1].astype(np.float32), None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
