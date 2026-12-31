@@ -52,7 +52,7 @@
 
 ## 휜 종이 펴기
 
-휜 책과 구겨진 종이는 [UVDoc](https://huggingface.co/PaddlePaddle/UVDoc_onnx)(PaddlePaddle, Apache-2.0, 30 MB)으로 종이 모양을
+휜 책과 구겨진 종이는 [UVDoc](https://huggingface.co/PaddlePaddle/UVDoc_onnx)(PaddlePaddle, Apache-2.0, 30 MB. 합성한 종이 사진으로 더 가르친 것: `ci/uw/unwarp.onnx`, 라이선스: `ci/licenses/uvdoc-Apache-2.0.txt`)으로 종이 모양을
 격자로 짐작한 뒤, 글줄과 표 선으로 확실히 아는 곳만 써서 마무리합니다. 이 모델도 빌드 때 받아 넣습니다.
 
 ## 빌드
