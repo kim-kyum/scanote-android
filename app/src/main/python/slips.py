@@ -53,6 +53,7 @@ def run(texts, maths, font=None, S=None):
             e["x"] = edit.char_layout(e)[0][m.end()][0]
             e["text"] = e["text"][m.end():]
             said.append("표식 " + e["text"][:10])
+    said += picks(texts, maths) + heads(texts, maths, font, S)
     # 부등호 뒤에서 갈라진 수: 'f(0)f(1) <' | '0이면 …'
     for e in T:
         if re.search(FUN + r" ?[<>≤≥=]$", e["text"].strip()):
@@ -83,6 +84,108 @@ def run(texts, maths, font=None, S=None):
             if q:
                 m.update(q[0])
                 said.append("α → a")
+    return said
+
+
+DIGIT = {"t": "1", "l": "1", "I": "1", "i": "1", "|": "1", "z": "2", "Z": "2", "o": "0", "O": "0", "s": "5", "S": "5", "b": "6", "q": "9", "g": "9", "B": "8"}
+CIRC = "①②③④⑤"
+
+
+def picks(texts, maths=()):
+    """수만 있는 다섯 선지에 홀로 낀 글자는 수다: '③ 0 ④ t ⑤ 2' → '④ 1'(흐린 1을 t로, 2를 z로 읽는다). 수가 겹치면 두고 본다. 고친 자리들"""
+    said, T = [], [e for e in texts if not e.get("rot")]
+    box = lambda m: (m["tx"] + min(float(p[:, 0].min()) for p in m["polys"]) * m["s"], m["tx"] + max(float(p[:, 0].max()) for p in m["polys"]) * m["s"])
+    M = [m for m in maths if m.get("polys") and m.get("s") and str(m.get("latex", "")).strip() in DIGIT]
+    for a in T:
+        if a["text"].strip()[:1] != "①":
+            continue
+        row = sorted((q for q in T if _same_line(q, a) and a["x"] - 1 <= q["x"] < a["x"] + 45 * a["size"]), key=lambda q: q["x"])
+        got, n, at_ = {}, 0, {}                           # 번호 → [(글상자, 자리, 글)], 번호 → 동그라미의 x
+        for q in row:
+            for m in re.finditer(r"[①-⑳]|[^\s①-⑳]+", q["text"]):
+                c = m.group()
+                if c in CIRC:
+                    if CIRC.index(c) != n:                # 다음 단의 선지거나 차례가 어긋났다
+                        n = 9
+                        break
+                    n += 1
+                    got[n] = []
+                    at_[n] = edit.char_layout(q)[0][m.start()][0]
+                elif n:
+                    got[n].append((q, m.start(), c))
+            if n == 9:
+                break
+        if n < 5 or sorted(k for k in got if k < 6) != [1, 2, 3, 4, 5]:
+            continue
+        num = {k: "".join(c for *_, c in v) for k, v in got.items()}
+        # 수식으로 되살린 글자('④'만 있고 뒤의 1이 수식 t)
+        void = [k for k, v in num.items() if not v]
+        if len(void) == 1 and all(re.fullmatch(r"[−-]?\d{1,3}", v) for v in num.values() if v):
+            k = void[0]
+            hit = [m for m in M if abs(m["ty"] - a["y"]) < 0.5 * a["size"] and at_[k] + 0.7 * a["size"] < box(m)[0] < min(at_.get(k + 1, 1e9), at_[k] + 4 * a["size"])]
+            d = DIGIT[hit[0]["latex"].strip()] if len(hit) == 1 else ""
+            if d and d not in num.values():
+                mate = min((v[-1][0] for v in got.values() if v), key=lambda q: abs(len(q["text"]) - 1))
+                e = {key: v for key, v in mate.items() if key not in ("fit", "rest", "bid", "refs", "id")}
+                e.update(text=d, y=a["y"], wsp=0.0, fit=None)
+                e["x"] += (sum(box(hit[0])) - e["x"] - edit._right(e)) / 2
+                texts.append(e)
+                maths[:] = [m for m in maths if m is not hit[0]]
+                said.append(f"{CIRC[k - 1]} {hit[0]['latex'].strip()} → {d}")
+            continue
+        odd = [k for k, v in num.items() if not re.fullmatch(r"[−-]?\d{1,3}", v)]
+        if len(odd) != 1 or num[odd[0]].lstrip("−-") not in DIGIT:
+            continue
+        q, at, c = got[odd[0]][-1]
+        d = DIGIT[c[-1]]
+        if num[odd[0]][:-1] + d in num.values():
+            continue
+        mate = next(v[-1][0] for k, v in got.items() if k != odd[0] and v)
+        if not q["face"].supports(d) or q["text"].strip() == c:
+            q.update(face=mate["face"], size=mate["size"], wsp=0.0)
+        q.update(text=q["text"][:at] + c[:-1] + d + q["text"][at + len(c):], fit=None)
+        said.append(f"{CIRC[odd[0] - 1]} {c} → {d}")
+    return said
+
+
+HEAD = re.compile(r"\\(?:lnot|neg)(?![a-z])((?:\s|\\[!,;:]|~)*(?:\\cdot(?![a-z])|\.|,))?(?:\s|\\[!,;:]|~)*")
+
+
+def heads(texts, maths, font=None, S=None):
+    """<보기>의 'ㄱ. lim f(x)'를 통째로 수식으로 읽어 '¬·lim'이 된 것: 아래에 'ㄴ.'이나 'ㄷ.'이 나란하면 앞의 두 획을 'ㄱ.'으로 돌려놓는다. 고친 자리들"""
+    said = []
+    if S is None:
+        return said
+    import formula
+    T = [e for e in texts if not e.get("rot")]
+    for m in maths:
+        h = HEAD.match(str(m.get("latex", "")).strip())
+        if not h or not m.get("polys"):
+            continue
+        tex = m["latex"].strip()[h.end():]
+        P = sorted(m["polys"], key=lambda p: float(p[:, 0].min()))
+        k = 2 if h.group(1) else 1
+        if not tex or len(P) <= k:
+            continue
+        s, left = m["s"], m["tx"] + float(P[0][:, 0].min()) * m["s"]
+        # 앞의 두 획과 나머지 사이가 비어 있어야 한다
+        if max(float(p[:, 0].max()) for p in P[:k]) > min(float(p[:, 0].min()) for p in P[k:]):
+            continue
+        mate = [q for q in T if re.match(r"[ㄴㄷ] ?\.", q["text"].strip()) and 0 < q["y"] - m["ty"] < 9 * q["size"] and abs(q["x"] - left) < 0.7 * q["size"]]
+        if not mate:
+            continue
+        b = min(mate, key=lambda q: q["y"])
+        if not b["face"].supports("ㄱ"):
+            continue
+        new = {key: v for key, v in b.items() if key not in ("fit", "rest", "bid", "refs", "id")}
+        new.update(text="ㄱ.", x=b["x"], y=float(m["ty"]), wsp=0.0, fit=None)
+        x = m["tx"] + min(float(p[:, 0].min()) for p in P[k:]) * s
+        r = formula.make(tex, x, m["ty"], s * 100, font or m.get("font"), m["bgr"], S)
+        if not r:
+            continue
+        m.update(r[0])
+        texts.append(new)
+        said.append("¬· → ㄱ.")
     return said
 
 

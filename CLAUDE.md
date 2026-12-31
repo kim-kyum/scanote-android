@@ -733,6 +733,11 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
   - 막대는 늘 자판 바로 위, 고치는 줄이 가려지면 쪽을 올린다(`placeBar`, `PageView.give`·`nudge`). API 33부터 한글은 낱말 사이에서만 줄이 바뀐다(에뮬레이터 API 29에서는 글자 사이에서 바뀌는 것이 정상).
   - `Engine` 대기열은 차례(`Page.turn`)대로: 멈췄다 다시 변환한 쪽은 제자리로, 먼저 시작한 문서가 먼저 끝난다.
   - 에뮬레이터 화면이 멎으면(`dequeueBuffer failed`) PC 메모리 부족이다. `wm size 720x1520; wm density 293`으로 줄이면 괜찮다.
+- 2027-01-01 (1063, 1062 배포 뒤 예시에서 찾은 것):
+  - `evenly.bangs`가 '값은?' 뒤에 따로 놓인 '[4점]'의 '['을 재서 '값은!'으로 바꿨다 → 다음 글 앞까지만 잰다.
+  - `slips.picks`: 수만 있는 다섯 선지에 홀로 낀 글자(t·z·l·o…)는 수로(수식으로 되살린 것도). 겹치는 수가 되면 두고 본다.
+  - `slips.heads`: 'ㄱ. lim f(x)'를 통째로 수식으로 읽어 '¬·lim'이 된 것은 아래의 'ㄴ.'·'ㄷ.'을 보고 'ㄱ.'을 돌려놓는다.
+  - 고치는 화면: 줄이 넘쳐도 수식을 가리지 않고 옛 글자가 남지 않게(`PeEdit.pieces`, `drawnOnPage`).
 - **폰에서만 꺼지는 계산(1061)**: 폰용 OpenCV 4.5.1의 `dilate`·`erode`는 폭 1칸짜리 uint8 그림에서, 폰용 numpy 1.26의 한 항 계산(`-x`·`abs`·`**2`·`floor`·`sin` …)은 띄엄띄엄 놓인 배열에서
   읽으면 안 되는 자리를 읽어 앱이 통째로 꺼진다. `armsafe.py`가 `cv2.*`와 `np.*`, 기호(`np.set_numeric_ops`)까지 한꺼번에 바꿔 막는다. 엔진 파일보다 먼저 불러야 한다(`scan2svg.py` 맨 위).
   · 우연에 맡기지 않는 시험: `arm-guard` 가지의 `armguard.py`가 배열 바로 뒤에 읽으면 꺼지는 쪽을 두고 엔진이 쓰는 계산을 하나씩 돌린다(깃허브 arm64 번역 에뮬레이터). numpy·OpenCV 판을 바꾸면 다시 돌린다.

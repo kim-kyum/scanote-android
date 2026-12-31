@@ -101,4 +101,19 @@ check("점선 궤도는 타원 하나로", len(r) == 1 and len(r[0]["items"]) > 
 T = [el("지구는 태양 둘레를", 100 + dx, 100 + 40 * i, 25, R) for i, dx in enumerate((3, -7, 0, 2, 30))]
 n = onebox.edges(T)
 check("왼쪽 끝 나란히", len({e["x"] for e in T[:4]}) == 1 and T[4]["x"] == 130, [e["x"] for e in T])
+
+# 7) 줄 끝의 물음표: 바로 뒤에 '[4점]'이 따로 있어도 그대로(1062는 '['을 재고 '!'로 바꿨다)
+import evenly, slips
+a = el("값은?", 100, 200, 30, R)
+b = el("[4점]", edit._right(a) + 8, 200, 27, R)
+g = page([(e["text"], e["x"], e["y"], e["size"], R) for e in (a, b)], 300, 600)
+check("물음표는 그대로", not evenly.bangs([a, b], g) and a["text"] == "값은?", a["text"])
+a["text"] = "값은!"
+check("느낌표로 잘못 읽은 물음표", evenly.bangs([a, b], g) and a["text"] == "값은?", a["text"])
+
+# 8) 수만 있는 선지에 홀로 낀 글자
+for t, w in (("① −2 ② −1 ③ 0 ④ t ⑤ 2", "④ 1"), ("① a ② b ③ 0 ④ t ⑤ 2", "④ t"), ("① 1 ② 2 ③ 3 ④ t ⑤ 5", "④ t")):
+    a = el(t, 100, 200, 30, R)
+    slips.picks([a], [])
+    check("선지의 수 " + t[:6], w in a["text"], a["text"])
 sys.exit(bad)
