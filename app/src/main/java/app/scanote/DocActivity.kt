@@ -1113,6 +1113,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             prog != null && !p.scannable -> ""   // 진행은 아래 진행판에 크게 보인다
             prog != null -> "변환하는 동안 스캔에 필기할 수 있어요"
             p.status == Page.STATUS_FAILED -> ""   // 쪽 아래의 칸(updateProgPanel)에서 알린다
+            p.status == Page.STATUS_QUEUED -> ""   // 아래 띠의 "대기"로 넉넉하다
             p.status == Page.STATUS_DONE && pageView.tool == PageView.TOOL_SELECT ->
                 "글자나 도형을 누르면 고칠 수 있어요. 끌면 여러 글자를 골라요"
             p.status == Page.STATUS_DONE && pageView.mode == PageView.Mode.PHOTO -> "찍은 사진 그대로예요"
