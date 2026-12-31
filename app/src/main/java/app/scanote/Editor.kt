@@ -429,6 +429,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val e = PeEdit(a).apply {
             paper = back
             cover = { coverRects(this) }
+            from = { firstChanged(this) }
             ink = colorOf(if (mode == "cell") o else first)
             includeFontPadding = false
             if (android.os.Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
@@ -485,6 +486,31 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
     }
 
+    /** 쪽과 달라진 첫 줄. 줄이 바뀌는 자리까지 쪽과 같은 윗줄만 건너뛴다 */
+    private fun firstChanged(e: PeEdit): Int {
+        val l = e.layout ?: return 0
+        if (peMode != "para" || peParas.size != 1) return 0
+        val t = e.text; val n = minOf(t.length, peOrig.length)
+        var c = 0
+        while (c < n && t[c] == peOrig[c]) c++
+        for (s in t.getSpans(0, t.length, FmtSpan::class.java)) c = minOf(c, t.getSpanStart(s))
+        // 쪽에서 줄이 시작하는 글자들: 조각이 왼쪽으로 되돌아가면 새 줄이다
+        val rs = peParas[0].optJSONArray("runs") ?: return 0
+        val at = arrayListOf(0); var x = Float.NEGATIVE_INFINITY
+        for (i in 0 until rs.length()) {
+            val r = rs.getJSONArray(i); val o = inl.optJSONObject(r.getString(2)) ?: item(r.getString(2)) ?: return 0
+            val x0 = arr4(o, "bbox")?.get(0) ?: return 0
+            if (x0 < x) at += r.getInt(0)
+            x = x0
+        }
+        val end = l.getLineForOffset(c)
+        for (k in 1..end) {
+            val a = l.getLineStart(k); val b = at.getOrNull(k) ?: return k - 1
+            if (a != b && peOrig.substring(minOf(a, b), minOf(maxOf(a, b), peOrig.length)).isNotBlank()) return k - 1
+        }
+        return end
+    }
+
     /** 글 칸이 종이색으로 덮을 자리(글 칸 좌표): 쪽에 그려져 있는 이 글의 자리만 */
     private fun coverRects(e: PeEdit): List<RectF> {
         val pad = 2.5f
@@ -523,7 +549,11 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         var from = Int.MAX_VALUE; var to = -1
         for (i in 0 until rs.length()) rs.getJSONArray(i).let { if (it.getString(2) in mine) { from = minOf(from, it.getInt(0)); to = maxOf(to, it.getInt(1)) } }
         val full = p.optString("text")
-        if (to < 0 || to > full.length || full.substring(from, to) != peOrig) return
+        if (to < 0 || to > full.length) return
+        val part = full.substring(from, to)
+        if (part.trim() != peOrig.trim()) return
+        from += part.indexOf(peOrig.trim()) - peOrig.indexOf(peOrig.trim()); to = from + peOrig.length     // 줄 사이의 빈칸이 어느 줄에 붙어 있든(1062)
+        if (from < 0 || to > full.length) return
         val all = styled(full, rs, p.optDouble("size"), p.optJSONArray("gaps"))
         val at = e.selectionStart; val end = e.selectionEnd
         val keep = s.getSpans(0, s.length, android.text.style.CharacterStyle::class.java).map { intArrayOf(s.getSpanStart(it), s.getSpanEnd(it)) to it }
@@ -727,6 +757,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             setText(styled(peOrig, runs, p0.optDouble("size"), gaps))
             paper = back
             cover = { coverRects(this) }
+            from = { firstChanged(this) }
             ink = colorOf(p0)
             includeFontPadding = false
             setPadding(0, 0, 0, 0)
