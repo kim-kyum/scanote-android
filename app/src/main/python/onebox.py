@@ -148,7 +148,7 @@ def dots(texts, gray):
             if len(tiny) == 2 and len(low) == 1:
                 a, b = sorted(tiny, key=lambda d: d[1])
                 # 흐린 'e'가 끊긴 두 조각도 쌍점처럼 보인다: 쌍점이면 그 세로줄에 다른 먹이 없다(1062, 'she: does')
-                free = not any(d[0] < max(a[2], b[2]) and d[2] > min(a[0], b[0]) and d not in tiny and d[3] > e["y"] - 0.8 * s
+                free = (i == len(t) or min(a[0], b[0]) > r - 0.05 * s) and not any(d[0] < max(a[2], b[2]) and d[2] > min(a[0], b[0]) - 0.05 * s and d not in tiny and d[3] > e["y"] - 0.8 * s
                                for d in [(x + x0, y + y0, x + w + x0, y + h + y0, a_) for x, y, w, h, a_ in st[1:]] if d[3] - d[1] > 0.15 * s)
                 if free and abs(a[0] - b[0]) < 0.06 * s and 0.2 * s < b[3] - a[3] < 0.5 * s:
                     mark = ":"

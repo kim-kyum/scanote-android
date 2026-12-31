@@ -702,6 +702,130 @@ def _tail(texts, b, c, whole, pools, W, H):
     return False
 
 
+CODE = re.compile(r"[A-Z]{1,3}\d{1,4}|\d{1,3}°")
+
+
+def relabel(texts, maths, pools, gray, W, H, read):
+    """그림 속 이름표를 스캔에서 그대로 한 번 더 읽는다(1062): 격자선을 떼며 획까지 떨어져 '견우성'을 '겨으서'로, 'M57'을 '45'와 조각으로 읽었다.
+    아는 말이 아닌 이름표와 옆에 글자 키의 조각이 남은 이름표만, 새로 읽은 것이 또렷하고(98%) 아는 말이거나 'M57' 꼴이고 스캔에 더 잘 겹칠 때 바꾼다"""
+    L, said = korean_lm.lexicon(), []
+    known = lambda w: bool(re.fullmatch("[가-힣]{2,7}", w)) and (L.known(w) or L.backed(w) or re.fullmatch("[가-힣]{1,5}(성|자리|별)", w) is not None)
+    use = {}
+    for e in texts:
+        if not e["face"].italic and e["face"].weight in (400, 500, 600, 700):
+            use.setdefault(id(e["face"]), [e["face"], 0])[1] += len(e["text"])
+    F = [f for f, _ in sorted(use.values(), key=lambda v: -v[1])[:6]]
+    sizes = np.percentile([e["size"] for e in texts] or [20], [5, 95])
+    for e in list(texts):
+        t, s = e["text"].strip(), e["size"]
+        if e.get("rot") or e.get("rise") or e.get("_rev") or " " in t or not re.fullmatch("[가-힣]{2,6}|[0-9A-Za-z]{1,4}", t) or known(t) or np.mean(e["bgr"]) > 170:
+            continue
+        x0, x1, y0, y1 = e["x"], edit._right(e), e["y"] - 0.85 * s, e["y"] + 0.16 * s
+        if any(q is not e and abs(q["y"] - e["y"]) < 0.4 * s and q["x"] < x1 + 1.2 * s and edit._right(q) > x0 - 1.2 * s for q in texts if not q.get("rot")):
+            continue                                       # 줄의 한 토막이다
+        P = []                                             # 옆에 남은 글자 키의 조각(별자리 선 묶음 속에 든 것도)
+        for z in pools[1:]:
+            for g in z:
+                for v in g["items"] if g.get("type") == "group" and "table" not in g else [g]:
+                    if v.get("type") in ("group", "path", "line", "polyline"):
+                        q = edit.bbox(v, W, H)
+                        if q[2] - q[0] < 1.6 * s and 0.45 * s < q[3] - q[1] < 1.15 * s and min(q[3], y1) - max(q[1], y0) > 0.7 * (q[3] - q[1]) and q[2] > x0 - 2.5 * s and q[0] < x1 + 2.5 * s:
+                            P.append(q)
+        ends = []
+        for side in (-1, 1):                               # 가까운 것부터 하나씩 늘려 본 왼쪽 끝·오른쪽 끝
+            at = [x0 if side < 0 else x1]
+            for q in sorted(P, key=lambda q: side * (q[0] + q[2])):
+                if side < 0 and x0 - 2.5 * s < q[0] < at[-1] - 0.1 * s and q[2] > at[-1] - 0.4 * s:
+                    at.append(q[0])
+                if side > 0 and x1 + 2.5 * s > q[2] > at[-1] + 0.1 * s and q[0] < at[-1] + 0.4 * s:
+                    at.append(q[2])
+            ends.append(at[:3])
+        best = None
+        for x0 in ends[0]:
+            for x1 in ends[1]:
+                if not re.search("[가-힣]", t) and len(ends[0]) == len(ends[1]) == 1:
+                    continue
+                b = (int(x0 - 0.06 * s), int(y0), int(x1 + 0.06 * s) + 1, int(y1) + 1)
+                if b[0] < 4 or b[1] < 4 or b[2] > W - 4 or b[3] > H - 4:
+                    continue
+                w, conf, low = _read3(gray, b, read)
+                w = re.sub(r"[\s,.|/\\'·-]+$|^[\s,.|/\\'·-]+", "", w).replace(" ", "")
+                if w == t or conf < 98 or low < 0.95 or not (known(w) or CODE.fullmatch(w)) or re.search("[가-힣]", t) and abs(len(w) - len(t)) > 1:
+                    continue
+                z = gray[b[1]:b[3], b[0]:b[2]]
+                dark = z < 0.5 * (float(np.percentile(z, 90)) + float(np.percentile(z, 2)))
+                ys, xs = np.nonzero(dark.sum(1) > 1)[0], np.nonzero(dark.sum(0) > 1)[0]
+                if len(ys) < 5 or len(xs) < 5:
+                    continue
+                k = (b[0] + int(xs[0]), b[1] + int(ys[0]), b[0] + int(xs[-1]) + 1, b[1] + int(ys[-1]) + 1)
+                mate = [q for q in texts if q is not e and CODE.fullmatch(q["text"].strip(" .,·")) and CODE.fullmatch(w)]
+                if len(mate) >= 2 and conf > 99.5 and low > 0.98:       # 'M57'은 'M56'·'M29'와 한 벌이다: 그 글꼴·크기로 폭이 맞으면 된다(위에 별이 걸쳐 겹침은 낮다)
+                    f = max((q["face"] for q in mate), key=lambda c: sum(c is q["face"] for q in mate))
+                    m_ = [q for q in mate if q["face"] is f]
+                    size, q = float(np.median([v["size"] for v in m_])), variables.tight(f, w)
+                    off = abs(np.log((q[2] - q[0]) / 200 * size / (k[2] - k[0]))) if q else 1
+                    if off < 0.15 and (best is None or 1 - off > best[0][0]):
+                        best = (1 - off, f, size, q, m_[0]["bgr"]), k, w, b
+                    continue
+                r, old = _seat(_soft(gray, k), k, w, F, sizes), _seat(_soft(gray, k), k, t, F, sizes)
+                if r is None or r[0] < 0.62 or old is not None and r[0] < old[0] + 0.02:
+                    continue
+                if best is None or r[0] > best[0][0]:
+                    best = r, k, w, b
+        if best is None:
+            continue
+        (m, f, size, q, _), k, w, b = best
+        if isinstance(_, np.ndarray):
+            e["bgr"] = np.array(_).copy()
+        e.update(text=w, face=f, size=float(size), fit=None, wsp=0.0, score=float(m), x=float((k[0] + k[2]) / 2 - (q[0] + q[2]) / 400 * size), y=float(k[3] - q[3] / 200 * size))
+        _drop(pools[1:], b, W, H)
+        said.append(f"{t} → {w}")
+    return said + _wide(texts, pools, gray, W, H, read, F, sizes, known)
+
+
+def _wide(texts, pools, gray, W, H, read, F, sizes, known):
+    """글자 사이를 넓게 벌린 이름표('은 하 수')가 조각으로 남은 것: 한 줄에 놓인 조각들을 함께 읽어 아는 말이면 벌린 채로 놓는다"""
+    s, said = float(np.median([e["size"] for e in texts] or [20])), []
+    T = [edit.bbox(e, W, H) for e in texts if not e.get("rot")]
+    P = []
+    for z in (pools[1], pools[3]) if len(pools) > 3 else ():
+        for g in z:
+            q = edit.bbox(g, W, H) if g.get("type") in ("group", "path") and "table" not in g else None
+            if q and 0.3 * s < q[2] - q[0] < 8 * s and 0.2 * s < q[3] - q[1] < 1.3 * s:
+                P.append(q)
+    P.sort(key=lambda q: -(q[3] - q[1]))
+    while P:
+        c, more = list(P.pop(0)), True
+        n = 1
+        while more:
+            more = [q for q in P if min(q[3], c[3]) - max(q[1], c[1]) > 0.6 * min(q[3] - q[1], c[3] - c[1]) and q[0] < c[2] + 1.6 * s and q[2] > c[0] - 1.6 * s]
+            P = [q for q in P if not any(q is v for v in more)]
+            for q in more:
+                c, n = [min(c[0], q[0]), min(c[1], q[1]), max(c[2], q[2]), max(c[3], q[3])], n + 1
+        b = (int(c[0]) - 1, int(c[1]) - 1, int(c[2]) + 2, int(c[3]) + 2)
+        if c[3] - c[1] < 0.6 * s or not 2.2 * s < c[2] - c[0] < 12 * s or b[0] < 4 or b[1] < 4 or b[2] > W - 4 or b[3] > H - 4 or any(q[0] < c[2] and q[2] > c[0] and q[1] < c[3] and q[3] > c[1] for q in T):
+            continue
+        w, conf, low = _read3(gray, b, read)
+        w = w.replace(" ", "")
+        if conf < 98 or low < 0.95 or not re.fullmatch("[가-힣]{2,5}", w) or not known(w) or c[2] - c[0] < 1.25 * len(w) * (c[3] - c[1]):
+            continue
+        t = " ".join(w)
+        r = _seat(_soft(gray, b), b, t, F, sizes)
+        if r is None or r[0] < 0.5:
+            continue
+        m, f, size, q, ws = r
+        e0 = min(texts, key=lambda e: abs(e["y"] - b[3]) + abs(e["x"] - b[0]))
+        d = _dark25(gray, b)
+        e = dict(e0, text=t, size=float(size), face=f, fit=None, score=float(m), wsp=float(ws), x=float(b[0] - q[0] / 200 * size), y=float(b[3] - q[3] / 200 * size))
+        for k in ("id", "blk", "role", "ul", "st", "hl", "alts", "ctx", "rot", "rise"):
+            e.pop(k, None)
+        e["bgr"] = np.array([int(np.clip((d or 0) - 40, 0, 140))] * 3, np.uint8)
+        texts.append(e)
+        _drop(pools[1:], b, W, H)
+        said.append(t)
+    return said
+
+
 def words(texts, maths, images, pools, gray, u, W, H, read, S):
     """놓은 글 목록"""
     e0 = leftovers._body(texts)

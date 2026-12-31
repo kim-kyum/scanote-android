@@ -66,7 +66,8 @@ def run(texts, maths, font=None, S=None):
     # α: 쪽의 다른 곳(식 포함)에는 α가 없고 a가 쓰였으면 a다
     n = sum(e["text"].count("α") for e in texts)
     tex = " ".join(str(m.get("latex", "")) for m in maths)
-    if n == 1 and not re.search(r"\\alpha|β|\\beta|θ", tex + " ".join(e["text"] for e in texts)):
+    # 여러 번이면 '상수 α'·'두 상수 α, b'처럼 문자를 소개하는 자리의 것만(두 문항에서 똑같이 잘못 읽었다)
+    if n and (n == 1 or n == sum(len(re.findall(r"(?:상수|실수|정수|자연수|미지수) ?α", e["text"])) for e in texts)) and not re.search(r"\\alpha|β|\\beta|θ", tex + " ".join(e["text"] for e in texts)):
         if re.search(r"(?<![A-Za-z\\])a(?![A-Za-z])", tex) or any(re.search(r"(?<![A-Za-z])a(?![A-Za-z])", e["text"]) for e in texts):
             for e in texts:
                 if "α" in e["text"] and e["face"].supports("a"):
