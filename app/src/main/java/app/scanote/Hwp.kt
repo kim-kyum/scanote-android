@@ -74,16 +74,33 @@ class PeEdit(ctx: android.content.Context) : EditText(ctx) {
             c.save(); c.clipRect(-1e6f, top, 1e6f, 1e6f)
             val f = Paint().apply { color = paper }
             for (r in cover()) c.drawRect(r, f)
-            layout?.let { l ->
-                val x0 = totalPaddingLeft.toFloat(); val y0 = totalPaddingTop.toFloat()
-                for (i in 0 until l.lineCount) if (l.getLineRight(i) > l.getLineLeft(i))
-                    c.drawRect(x0 + l.getLineLeft(i), y0 + l.getLineTop(i), x0 + l.getLineRight(i), y0 + l.getLineBottom(i), f)
-            }
+            for (r in pieces()) c.drawRect(r, f)
             c.restore()
         }
         quiet = true
         try { super.onDraw(c) } finally { quiet = false }
         if (live) { c.save(); c.clipRect(-1e6f, top, 1e6f, 1e6f); drawInk(c); c.restore() }
+    }
+
+    /** 글이 놓인 자리(이 칸의 좌표). 넓은 빈칸은 뺀다: 그 자리에는 이 글에 들지 않은 수식이 놓여 있곤 하다 */
+    fun pieces(): List<RectF> {
+        val l = layout ?: return emptyList()
+        val t = text ?: return emptyList()
+        val x0 = totalPaddingLeft.toFloat(); val y0 = totalPaddingTop.toFloat()
+        val out = ArrayList<RectF>()
+        for (i in 0 until l.lineCount) {
+            // getLineLeft는 첫 줄 들여쓰기를 빼고 0을 돌려준다: 그 자리에는 앞 글이나 수식이 있을 수 있어 첫 글자부터 센다
+            var a = maxOf(l.getLineLeft(i), l.getPrimaryHorizontal(l.getLineStart(i))); val end = l.getLineRight(i)
+            val top = y0 + l.getLineTop(i); val low = y0 + l.getLineBottom(i)
+            for (g in t.getSpans(l.getLineStart(i), l.getLineVisibleEnd(i), GapSpan::class.java).sortedBy { t.getSpanStart(it) }) {
+                val k = t.getSpanStart(g)
+                if (k < l.getLineStart(i) || k + 1 >= l.getLineVisibleEnd(i)) continue
+                val p = l.getPrimaryHorizontal(k); val q = l.getPrimaryHorizontal(k + 1)
+                if (q - p > 1.2f * textSize) { if (p > a) out += RectF(x0 + a, top, x0 + p, low); a = q }
+            }
+            if (end > a) out += RectF(x0 + a, top, x0 + end, low)
+        }
+        return out
     }
 
     private fun drawInk(c: Canvas) {
