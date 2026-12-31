@@ -396,7 +396,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         (progPanel.parent as? ViewGroup)?.removeView(progPanel)
         val nar = narrow()
         val m = Ui.dpi(ctx, 12)
-        if (!side && nar) bottomWrap?.addView(progPanel, 0, LinearLayout.LayoutParams(-1, -2).apply { setMargins(m, Ui.dpi(ctx, 8), m, 0) })
+        if (!side && nar) bottomWrap?.addView(progPanel, 0, LinearLayout.LayoutParams(-1, -2).apply { val e = Ui.dpi(ctx, 16); setMargins(e, Ui.dpi(ctx, 4), e, Ui.dpi(ctx, 8)) })
         else if (side) bottomSlot.addView(progPanel, FrameLayout.LayoutParams(-1, -2).apply { setMargins(m, 0, m, m) })
         else panel.addView(progPanel, 0, LinearLayout.LayoutParams(Ui.dpi(ctx, 300), -2).apply { marginEnd = m })
         placeStatus()
@@ -434,7 +434,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         progStop = Ui.text(ctx, "멈추기", 13f, Ui.DIM, bold = true).apply {
             setPadding(Ui.dpi(ctx, 12), Ui.dpi(ctx, 6), 0, Ui.dpi(ctx, 6))
             contentDescription = "변환 멈추기"
-            setOnClickListener { askStop() }
+            setOnClickListener { if (progFailed) statusTapped() else askStop() }
         }
         head.addView(progTitle, Ui.lp(0, -2, 1f)); head.addView(progPct); head.addView(progStop)
         progBar = Ui.bar(ctx)
@@ -458,6 +458,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         else -> "변환하고 있어요"
     }
 
+    private var progFailed = false
+
     private fun updateProgPanel() {
         if (!::progPanel.isInitialized) return
         val cur = current()
@@ -467,7 +469,25 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val waiting = doc.pages.count { it.status == Page.STATUS_QUEUED }
         // 아직 펴지도 않은 쪽에는 필기할 수 없으니 도구 대신 진행판만 보인다
         toolSlot.visibility = if (narrow() && cur != null && !(cur.scannable || cur.done)) View.GONE else View.VISIBLE
-        if (runP == null) { progPanel.visibility = View.GONE; return }
+        // 이 쪽이 멈췄거나 안 됐으면 쪽을 가리지 않게 같은 자리에서 알리고, 바로 다시 할 수 있게 한다
+        progFailed = cur?.status == Page.STATUS_FAILED && runP !== cur
+        progStop.text = if (progFailed) "다시 변환" else "멈추기"
+        progStop.contentDescription = if (progFailed) "다시 변환" else "변환 멈추기"
+        progStop.setTextColor(if (progFailed) Ui.KEY else Ui.DIM); progStop.textSize = if (progFailed) 15f else 13f
+        progBar.visibility = if (progFailed) View.GONE else View.VISIBLE
+        progPct.visibility = progBar.visibility
+        if (runP == null && !progFailed) { progPanel.visibility = View.GONE; return }
+        if (progFailed) {
+            progPanel.visibility = View.VISIBLE
+            progPage = null
+            progTitle.text = if ("멈췄" in cur!!.message || "멈춰" in cur.message) "변환이 멈췄어요" else "변환하지 못했어요"
+            val why = cur.message.substringBefore(" 쪽 메뉴의").trim()
+            progDetail.text = why
+            progDetail.visibility = if (why.isEmpty() || why == progTitle.text.toString()) View.GONE else View.VISIBLE
+            shapePanel(false)
+            return
+        }
+        if (runP == null) return
         val (frac, label) = Engine.progress(doc.id, runP.id)!!
         val explain = stepInfo(label)
         val k = doc.pages.indexOf(runP) + 1
@@ -485,6 +505,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val slim = runP !== cur
         if (slim) progTitle.text = "${k}쪽을 변환하고 있어요" + if (waiting > 0) ", 남은 쪽 $waiting" else ""
         progDetail.visibility = if (slim || progDetail.text.isEmpty()) View.GONE else View.VISIBLE
+        shapePanel(slim)
+    }
+
+    /** 진행 칸의 모양: 보고 있는 쪽이면 넉넉한 칸, 다른 쪽이면 얇은 한 줄 */
+    private fun shapePanel(slim: Boolean) {
         if (progPanel.tag != slim) {
             progPanel.tag = slim
             progPanel.background = if (slim) null else Ui.round(Ui.SURFACE, Ui.dp(this, 20f))
@@ -1087,6 +1112,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             p == null -> "아래 +를 눌러 쪽을 넣으세요"
             prog != null && !p.scannable -> ""   // 진행은 아래 진행판에 크게 보인다
             prog != null -> "변환하는 동안 스캔에 필기할 수 있어요"
+            p.status == Page.STATUS_FAILED -> ""   // 쪽 아래의 칸(updateProgPanel)에서 알린다
             p.status == Page.STATUS_DONE && pageView.tool == PageView.TOOL_SELECT ->
                 "글자나 도형을 누르면 고칠 수 있어요. 끌면 여러 글자를 골라요"
             p.status == Page.STATUS_DONE && pageView.mode == PageView.Mode.PHOTO -> "찍은 사진 그대로예요"
