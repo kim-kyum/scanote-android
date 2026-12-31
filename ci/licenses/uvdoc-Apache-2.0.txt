@@ -1,0 +1,7 @@
+ci/uw/unwarp.onnx: PaddlePaddle/UVDoc_onnx(https://huggingface.co/PaddlePaddle/UVDoc_onnx, Apache License 2.0)를 바꾼 것이다.
+바꾼 점: 그림 대신 격자가 나오도록 뒤를 잘랐고, 합성한 종이 사진으로 더 가르쳤다(Scanote, 2026-12).
+
+Derived from PaddlePaddle "korean_PP-OCRv5_mobile_rec_onnx" (Copyright (c) PaddlePaddle Authors), licensed under the Apache License, Version 2.0
+https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx
+http://www.apache.org/licenses/LICENSE-2.0
+Changes: output characters were added and the weights were further trained on synthetic text lines only (branch rec-train).
