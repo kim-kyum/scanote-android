@@ -54,6 +54,18 @@ check("테두리는 지워지고 글자는 남음", (g[375:432, 55:80].min(2) < 
 check("도형은 둥근 네모", len(badge.shapes(L)) == 8 and all(e["type"] == "rect" and e["rx"] > 15 for e in badge.shapes(L)))
 
 
+# 끝내 못 읽은 이름표는 칠한 도형이 조각을 덮지 않게 이름표째 스캔 그대로, 본디 빈 이름표는 그대로
+import evenly, edit                                                       # noqa: E401
+K, b = [dict(q) for q in L], A[0]
+im = dict(type="image", id="photo-1", x=int(b["cx"]) - 15, y=int(b["cy"]) - 10, bgr=np.zeros((20, 30, 3), np.uint8), alpha=np.full((20, 30), 255, np.uint8))
+I = [im]
+n = badge.unread_ones(K, [], I, ([], [], []), p, p.shape[1], p.shape[0])
+check("못 읽은 이름표는 스캔 그대로", n == 1 and len(K) == 7 and len(I) == 1 and I[0]["bgr"].shape[1] > b["w2"] and (I[0]["bgr"].min(2) > 200).sum() > 60)
+check("엉뚱한 띄어쓰기는 거름", not evenly._sensible("9.1 테러 희생자들을추 모하기위 해조 성든", ["9.1", "테러", "희생자들을추모하기위해조성든"])
+      and evenly._sensible("연구 과정에서 발생한 나노홀 제작상의 문제를", ["연구", "과정에서발생한나노홀제작상의문제를"])
+      and evenly._sensible("한 규모의 센트럴파크는 경기북과학고등학교 전", ["한규모의센트럴파크는경기북과학고등학교전"]))
+
+
 def other(d):
     d.text((80, 80), "송련소식 ㅇㅇㅇ 000 OOO DDD", font=F(90), fill=(40, 40, 40))          # 큰 글자의 'ㅇ'·0·O·D
     d.text((80, 560), "ㅇㅇ 0", font=F(64), fill=(120, 65, 70))                             # 이름표와 색·크기가 비슷한 글자

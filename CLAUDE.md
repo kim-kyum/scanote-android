@@ -715,6 +715,7 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
     · 빠진 것: `evenly.shouts`(줄 끝 느낌표), `closers`(첨자 L이 된 」), `circled(images)`(흐린 Q 네모를 ①로 읽은 것은 그림으로), `lastlook.tinted`(sweep이 남긴 조각은 잿빛이라 색을 돌려준다).
     · 굵기: `evenly.titles`(두 줄 제목), `heavier`(700은 잉크가 모자라고 800이 맞는 쪽만: 신문 +0.02, 프린트 -0.02~0).
 - `evenly.serifs`(한 단이 통째로 명조로 잡힌 고딕 본문: 고딕이 0.045 더 맞음, 진짜 명조는 -0.04~-0.12), `evenly.sizes`(띄어쓰기를 빠뜨려 혼자 큰 줄 → 단의 본문 크기, 이어서 `loose`가 띄움), `faces` 끝의 같은 꼴 소제목('첫째 날'…) 굵기.
+- **끝에서 한 번 더 보는 것들(1061)**: `evenly.labels`(짝은 굵은데 몇 개만 보통인 이름표 — 정해 둔 잉크 값이 아니라 같은 쪽의 굵은 짝과 견준다), `evenly.outside`(쪽 끝을 넘은 줄), `evenly._sensible`(띄운 자리를 한두 글자 옮겨 아는 낱말이 늘면 잘못 나눈 것), `badge.unread_ones`(못 읽은 이름표는 칠한 도형이 조각을 덮지 않게 통째로 스캔). 빌드 전에는 꼭 `dev/tests/strided.py`(폰에서만 죽는 계산 찾기)를 돌린다.
 - 마지막 단계(evenly·lastlook)는 `LineFit.inkmap`을 끄고 잰다: 켜져 있으면 잉크가 옅게 재져 800 굵기가 하나도 안 뽑혔다. **끝난 결과(elements.pkl)에만 돌려 본 규칙은 확인한 것이 아니다** — 처음부터 변환(`SCAN2SVG_DUMP=<앞머리>`로 들어온 값을 남길 수 있음)해서 기록에 찍히는지 볼 것. 로고(`lastlook.logos`)는 본문 여섯 배가 넘으면 획까지 맞는지 보고, 로고의 글상자에 덮여 빠진 옆 글은 스캔 그대로 되살린다.
     · 모양: `evenly.slanted`(세워 보아 0.18에서 세로획이 모이면 기울임 `sk`, 곧은 줄은 0~0.09), `ends`(줄의 두 끝), `faces`(이름표 굵기), `facefix.run`은 굵은 판이 없는 가족을 으뜸으로 고르지 않는다.
     · 그림: `lastlook.logos`(글꼴로 못 그리는 제호), `folio`(쪽 번호), `margins`(종이 끝 그늘), `inks`·`corners`(테두리 색·띠 모서리), `pictures._pair`·`_line`(옆 사진의 짝, 고른 간격의 상징 그림).

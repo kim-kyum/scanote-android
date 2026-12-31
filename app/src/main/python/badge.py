@@ -252,6 +252,28 @@ def crumbs(boxes, lists, W, H):
     return n
 
 
+def unread_ones(L, texts, images, pools, src, W, H):
+    """칠한 이름표 속의 글을 끝내 못 읽었으면 이름표째 스캔 조각으로 둔다(칠한 도형이 속에 붙인 스캔 조각을 덮어 빈 이름표가 됐다: '교조'). 그런 것의 수"""
+    import edit
+    n = 0
+    for b in [b for b in L if b["fill"] is not None]:
+        if any(inside(b, edit.bbox(e, W, H)) for e in texts):
+            continue
+        if not any(inside(b, edit.bbox(e, W, H)) for z in list(pools) + [images] for e in z if "table" not in e):
+            continue                                                     # 본디 빈 칸
+        x0, y0 = max(0, int(b["cx"] - b["w2"] / 2) - 4), max(0, int(b["cy"] - b["h2"] / 2) - 4)
+        x1, y1 = min(W, int(b["cx"] + b["w2"] / 2) + 5), min(H, int(b["cy"] + b["h2"] / 2) + 5)
+        im = src[y0:y1, x0:x1].copy()
+        if min(im.shape[:2]) < 8:
+            continue
+        for z in list(pools) + [images]:
+            z[:] = [e for e in z if "table" in e or not inside(b, edit.bbox(e, W, H))]
+        images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x0, y=y0, bgr=im, alpha=np.full(im.shape[:2], 255, np.uint8)))
+        L[:] = [q for q in L if q is not b]
+        n += 1
+    return n
+
+
 def finish(L, texts, unread, W, H, others=()):
     """속의 글: 칠한 이름표에서는 흰 글자로, 같은 벌은 한 글꼴·한 크기로 한가운데에. 맞춘 글의 수"""
     import edit

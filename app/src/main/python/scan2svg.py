@@ -12178,6 +12178,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         k_ = evenly.narrow(texts, maths, [images, shapes, unread, illus, rules, hand], gray_late, W, H)
         if k_:
             log(f"    폭이 눌린 단 {k_}줄의 너비를 맞춤")
+        k_ = evenly.outside(texts, W)
+        if k_:
+            log(f"    쪽 끝을 넘은 줄을 단의 끝에 맞춤: {', '.join(k_)[:120]}")
         k_ = evenly.loose(texts, gray_late, S_)            # 두 끝을 스캔에 맞추고 나서야 벌어진 것이 드러난 줄
         if k_:
             log(f"    너비를 맞춘 뒤 붙은 낱말을 띄움: {', '.join(k_)[:160]}")
@@ -12214,6 +12217,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    ! 제목 부스러기 지우기 실패({type(e).__name__}: {str(e)[:80]})")
     if pills:
         try:
+            n_ = badge.unread_ones(pills, texts, images, (shapes, illus, unread), pill_src, W, H)
+            if n_:
+                log(f"    글을 못 읽은 이름표 {n_}개는 스캔 그대로")
             n_ = badge.finish(pills, texts, unread, W, H, (shapes, illus))
             log(f"    이름표 속의 글 {n_}개를 한 글꼴·한 크기로")
         except Exception as e:

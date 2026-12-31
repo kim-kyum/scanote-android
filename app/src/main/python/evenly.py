@@ -846,6 +846,26 @@ def _deal(soft, ch, adv, s):
     return {j if j < n - 1 and ch[j] in ".,)]!?" else j - 1 for j in J[1:-1]}       # 부호 앞은 띄우지 않는다
 
 
+def _sensible(t, words):
+    """새로 띄운 자리가 말이 되는가: 한두 글자 옮겨 띄웠을 때 아는 낱말이 늘어나면 잘못 나눈 것이다('희생자들을추 모하기위' → '희생자들을 추모하기위').
+    모르는 낱말이 있다고 막으면 맞게 나눈 고유명사('센트럴파크는 경기북과학고등학교')까지 막힌다"""
+    try:
+        import korean_lm
+        L = korean_lm.lexicon()
+    except Exception:
+        return True
+    q = t.split()
+    for a, b in zip(q, q[1:]):
+        if a in words and b in words or not re.fullmatch("[가-힣]+", a) or not re.fullmatch("[가-힣]+", b):
+            continue
+        n = L.known(a) + L.known(b)
+        for k in (-2, -1, 1, 2):
+            m = len(a) + k
+            if 2 <= m <= len(a + b) - 2 and L.known((a + b)[:m]) + L.known((a + b)[m:]) > n:
+                return False
+    return True
+
+
 def loose(texts, gray, S):
     """낱말 사이가 터무니없이 벌어진 줄('등   미국동부의여러도시를')은 붙여 읽은 것이다: 스캔의 빈틈에 글자를 나눠 맞춰 띄어쓰기를 다시 정한다. 고친 글"""
     H, W = gray.shape[:2]
@@ -872,7 +892,7 @@ def loose(texts, gray, S):
         t = "".join(q + (" " if i in sp else "") for i, q in enumerate(ch)).strip()
         if old - sp or any(re.fullmatch("[가-힣]", q) and q not in "등한그이수것더및또두세네내제첫각몇때곳뒤약총전후중앞옆안밖위날말일못안꼭잘큰" and q not in words for q in t.split()):
             continue                                        # 있던 띄어쓰기가 사라지거나('저 희는') 한 글자가 떨어져 나오면('내려다보 니') 글자를 잘못 나눈 것이다
-        if t.count(" ") <= e["text"].strip().count(" "):
+        if t.count(" ") <= e["text"].strip().count(" ") or not _sensible(t, words):
             continue
         q = dict(e, text=t, wsp=0.0, fit=None)
         k = (r - edit._right(q)) / t.count(" ")
@@ -921,6 +941,35 @@ def narrow(texts, maths, pools, gray, W, H):
             e.update(size=size, x=q["x"], wsp=q["wsp"], fit=None)
             n += 1
     return n
+
+
+def outside(texts, W):
+    """단의 다른 줄들보다 오른쪽으로 튀어나와 쪽 끝을 넘거나 닿은 줄(짧은 앞 토막 '지나갔다.' 뒤에 따로 놓여 narrow에서 빠진 '사진이나 멀리…'):
+    단의 오른쪽 끝에 맞춰 띄어쓰기와 크기를 줄인다. 같은 줄의 앞 토막도 같은 크기로. 고친 글"""
+    L = [e for e in texts if _flat(e) and HAN.search(e["text"])]
+    out = []
+    for e in L:
+        s, r = e["size"], edit._right(e)
+        if r < W - 1.2 * s or _n(e) < 6:
+            continue
+        m = [edit._right(q) for q in L if q is not e and _n(q) >= 8 and abs(q["y"] - e["y"]) < 45 * s and abs(q["size"] / s - 1) < 0.2
+             and min(r, edit._right(q)) - max(e["x"], q["x"]) > 0.6 * (r - e["x"]) and edit._right(q) < W - 4]
+        if len(m) < 5:
+            continue
+        to = float(np.percentile(m, 75))
+        if r < to + 0.3 * s or to - e["x"] < 0.75 * (r - e["x"]):
+            continue
+        q = dict(e, wsp=0.0, fit=None)
+        k, z = e["text"].strip().count(" "), 1.0
+        if k:
+            q["wsp"] = min(float(e.get("wsp") or 0), max(-0.1 * s, (to - edit._right(q)) / k))
+        z = float(np.clip((to - e["x"]) / (edit._right(q) - e["x"]), 0.82, 1.0))
+        for p in L:                                         # 같은 줄에 나란히 놓인 토막
+            if p is not e and abs(p["y"] - e["y"]) < 0.3 * s and abs(p["size"] / s - 1) < 0.03 and 0 < e["x"] - edit._right(p) < s and z < 0.97:
+                p.update(size=p["size"] * z, wsp=float(p.get("wsp") or 0) * z, fit=None)
+        e.update(size=s * z, wsp=q["wsp"] * z, fit=None)
+        out.append(e["text"][:16])
+    return out
 
 
 def ends(texts, maths, pools, gray, W, H):
