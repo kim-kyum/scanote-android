@@ -477,14 +477,28 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     /** 지금 글 칸의 줄들이 쪽에서 차지하는 자리 */
     private fun rowsOnPage(): List<RectF> {
-        val e = pe ?: return emptyList()
-        val l = e.layout ?: return emptyList()
-        val x = e.left + e.translationX + e.totalPaddingLeft; val y = e.top + e.translationY + e.totalPaddingTop
-        return (0 until l.lineCount).filter { l.getLineRight(it) > l.getLineLeft(it) }.map {
-            val p = pageView.toPagePoint(x + l.getLineLeft(it), y + l.getLineTop(it)); val q = pageView.toPagePoint(x + l.getLineRight(it), y + l.getLineBottom(it))
+        val e = pe as? PeEdit ?: return emptyList()
+        val x = e.left + e.translationX; val y = e.top + e.translationY
+        return e.pieces().map {
+            val p = pageView.toPagePoint(x + it.left, y + it.top); val q = pageView.toPagePoint(x + it.right, y + it.bottom)
             RectF(p[0], p[1], q[0], q[1])
         }
     }
+
+    /** 미리 보기를 다시 그린 쪽에서 이 글이 실제로 놓인 자리. 엔진과 글 칸은 줄을 바꾸는 자리가 다를 수 있어,
+     *  글 칸의 줄로 짐작하면 옛 글자가 남는다(1062). 이 글의 조각과, 고치면서 새로 생긴 조각을 쪽의 목록에서 찾는다 */
+    private fun drawnOnPage(f: File, mine: Set<String>, known: Set<String>): List<RectF>? = try {
+        val o = JSONObject(f.readText())
+        val out = ArrayList<RectF>()
+        fun put(b: JSONArray?) { if (b != null && b.length() == 4) out += RectF(b.optDouble(0).toFloat(), b.optDouble(1).toFloat(), b.optDouble(2).toFloat(), b.optDouble(3).toFloat()) }
+        val its = o.getJSONArray("items")
+        for (i in 0 until its.length()) its.getJSONObject(i).let { t ->
+            val id = t.optString("id")
+            if (id in mine || (id !in known && t.optString("kind") == "text")) put(t.optJSONArray("bbox"))
+        }
+        o.optJSONObject("inl")?.let { q -> for (k in mine) q.optJSONObject(k)?.let { put(it.optJSONArray("bbox")) } }
+        out
+    } catch (_: Exception) { null }
 
     /** 쪽과 달라진 첫 줄. 줄이 바뀌는 자리까지 쪽과 같은 윗줄만 건너뛴다 */
     private fun firstChanged(e: PeEdit): Int {
@@ -883,9 +897,18 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
         previewing = true
         previewApplied = dirty(txt)
-        val rows = if (previewApplied) rowsOnPage() else null
+        val shown = previewApplied
+        val guess = if (shown) rowsOnPage() else null
+        val mine = HashSet<String>()
+        for (o in if (peMode == "para") peParas else listOf(peTarget)) o.optJSONArray("ids")?.let { q -> for (i in 0 until q.length()) mine += q.getString(i) }
+        val known = items.mapTo(HashSet()) { it.optString("id") }
+        val index = indexFile()
         val my = seq
-        Engine.background({ Pipeline.applyEdits(a, p.dir(d), list) }) { _ ->
+        Engine.background({
+            Pipeline.applyEdits(a, p.dir(d), list)
+            listOf(if (shown && mine.isNotEmpty() && index != null) drawnOnPage(index, mine, known) else null)
+        }) { q ->
+            val rows = if (shown) q[0]?.takeIf { it.isNotEmpty() } ?: guess else null
             previewing = false
             if (page !== p || my != seq) return@background   // 그 사이 확정된 작업이 있으면 그쪽 그림이 맞다
             if (pe != null) { pageView.reload(); onPage = rows; pe?.invalidate() }
