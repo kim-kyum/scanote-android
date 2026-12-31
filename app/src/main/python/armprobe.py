@@ -21,6 +21,10 @@ def _nohyp():
 
 
 def run(op, path):
+    if op.startswith("guard"):
+        import armguard
+        i, n = op[5:].split("/")
+        return armguard.run(os.path.join(os.path.dirname(path), "guard.json"), int(i), int(n))
     im, lab = _lab(path)
     h, w = im.shape[:2]
     gx, gy = np.meshgrid(np.linspace(0.1 * w, 0.9 * w, 31), np.linspace(0.1 * h, 0.9 * h, 45))
