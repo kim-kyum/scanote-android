@@ -174,17 +174,15 @@ class LibraryActivity : Activity(), Engine.Listener {
 
         // 고르기 막대: 문서를 꾹 누르면 아래에 떠오르고, 고른 개수에 따라 할 수 있는 일이 바뀐다
         selBar = Ui.row(ctx).apply {
-            Ui.floating(this)
-            setPadding(Ui.dpi(ctx, 8), Ui.dpi(ctx, 8), Ui.dpi(ctx, 16), Ui.dpi(ctx, 8))
+            setPadding(Ui.dpi(ctx, 6), Ui.dpi(ctx, 8), Ui.dpi(ctx, 8), Ui.dpi(ctx, 8))
         }
         selWrap = android.widget.HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            val p = Ui.dpi(ctx, 16); setPadding(p, p, p, p)
+            Ui.floating(this); clipToOutline = true      // 옆으로 밀어도 양 끝이 둥근 칸 안에 있다
             addView(selBar)
             visibility = View.GONE
         }
-        frame.addView(selWrap, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        frame.addView(selWrap, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { Ui.dpi(ctx, 16).let { setMargins(it, it, it, it) } })
         setContentView(frame)
     }
 
@@ -300,10 +298,10 @@ class LibraryActivity : Activity(), Engine.Listener {
         if (docs.isEmpty()) { selWrap.visibility = View.GONE; return }
         selWrap.visibility = View.VISIBLE
         selBar.addView(Ui.icon(this, R.drawable.ic_close, "고르기 그만") { clearSel() })
-        selBar.addView(Ui.text(this, "${docs.size}개 고름", 16f, bold = true).apply { setPadding(Ui.dpi(context, 4), 0, Ui.dpi(context, 14), 0) })
+        selBar.addView(Ui.text(this, "${docs.size}개 고름", 16f, bold = true).apply { setPadding(Ui.dpi(context, 4), 0, Ui.dpi(context, 8), 0) })
         fun chip(t: String, f: () -> Unit) = selBar.addView(Ui.button(this, t, 2) { f() }.apply {
             setTextColor(if (t == "삭제") Ui.DANGER else Ui.ON)
-            val ph = Ui.dpi(context, 11); val pv = Ui.dpi(context, 10); setPadding(ph, pv, ph, pv)
+            val ph = Ui.dpi(context, 9); val pv = Ui.dpi(context, 10); setPadding(ph, pv, ph, pv)
         }, Ui.lp())
         if (docs.size == 1) {
             val d = docs[0]
@@ -316,7 +314,7 @@ class LibraryActivity : Activity(), Engine.Listener {
             chip("PDF 하나로 합치기") { Saver.exportDocs(this, docs, merged = true) }
             chip("삭제") { confirmDelete(docs) }
         }
-        if (docs.size < adapter.docs.size) chip("모두 고르기") {
+        if (docs.size < adapter.docs.size) chip("모두") {
             adapter.docs.forEach { selected.add(it.id) }; updateSelBar(); adapter.notifyDataSetChanged()
         }
     }
