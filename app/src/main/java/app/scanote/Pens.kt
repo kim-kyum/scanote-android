@@ -234,7 +234,7 @@ object ColorPicker {
         btns.addView(Ui.button(a, ok, 0) { use(done) })
         box.addView(btns, Ui.lp(-1, -2))
         dlg.setContentView(android.widget.ScrollView(a).apply {
-            background = Ui.FoldBox(Ui.SURFACE, Ui.dp(a, 26f), Ui.FOLD); isVerticalScrollBarEnabled = false; addView(box)
+            background = Ui.round(Ui.SURFACE, Ui.dp(a, 28f)); isVerticalScrollBarEnabled = false; addView(box)
         })
         dlg.window?.apply {
             setGravity(Gravity.CENTER)
@@ -341,7 +341,7 @@ object PenBox {
             box.addView(head(a, "즐겨찾기", if (fav.isEmpty()) "+를 누르면 지금 펜을 넣어요" else "길게 누르면 빼요"), LinearLayout.LayoutParams(w304, -2))
             val fr = Ui.row(a)
             for ((i, f) in fav.withIndex()) fr.addView(Ui.press(PenSample(a, f, 10f)).apply {
-                background = Ui.FoldBox(if (f == pen) Ui.DIM_ACCENT else Ui.SURFACE2, Ui.dp(a, 7f))
+                background = Ui.round(if (f == pen) Ui.KEY_PALE else Ui.SURFACE2, Ui.dp(a, 12f))
                 contentDescription = "즐겨찾기 ${i + 1}: ${PenStore.name(f.type)} ${PenStore.hex(f.color)}"
                 setOnClickListener { set(f); pw?.dismiss() }
                 setOnLongClickListener {
@@ -364,7 +364,7 @@ object PenBox {
                         val on = t == pen.type
                         val cell = Ui.press(Ui.col(a)).apply {
                             gravity = Gravity.CENTER
-                            background = Ui.FoldBox(if (on) Ui.DIM_ACCENT else Ui.SURFACE2, Ui.dp(a, 8f))
+                            background = Ui.round(if (on) Ui.KEY_PALE else Ui.SURFACE2, Ui.dp(a, 12f))
                             addView(PenSample(a, Pen(t, if (pen.color or 0xFF000000.toInt() == -1) Ui.DIM else pen.color, PenStore.width(a, t)), 8f), LinearLayout.LayoutParams(-1, Ui.dpi(a, 26)))
                             addView(Ui.text(a, name, 12f, bold = on).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, Ui.dpi(a, 4)) })
                             contentDescription = name; isSelected = on

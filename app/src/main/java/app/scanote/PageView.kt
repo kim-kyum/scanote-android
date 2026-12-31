@@ -339,7 +339,7 @@ class PageView(ctx: Context) : View(ctx) {
 
     private val paperPaint = Paint().apply { color = Color.WHITE }
     private val coverPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE }   // ALPHA_8 그림을 종이색으로
-    private val shadowPaint = Paint().apply { color = 0x22000000 }
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x07000000 }
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = Ui.SELECT; strokeWidth = 2f
@@ -1239,11 +1239,12 @@ class PageView(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
-        // 쪽 둘레는 비워 둔다(뒤에 깔린 바탕 그물이 보인다)
         val page = RectF(0f, 0f, viewW, viewH)
         val vr = RectF(page)
         m.mapRect(vr)
-        c.drawRect(vr.left + 4, vr.top + 6, vr.right + 4, vr.bottom + 6, shadowPaint)
+        // 둘레로 번지는 옅은 그림자(빛은 위에서)
+        val u = Ui.dp(context, 1f)
+        for (k in 1..6) { val q = k * 1.4f * u; c.drawRoundRect(vr.left - q, vr.top - q + 2 * u, vr.right + q, vr.bottom + q + 2 * u, q, q, shadowPaint) }
         drawPageContent(c)
         if (mode == Mode.PHOTO) return
 
@@ -1294,9 +1295,9 @@ class PageView(ctx: Context) : View(ctx) {
         c.restore()
         sizeCenter()?.let { (hx, hy) ->
             val r = Ui.dp(context, 11f)
-            handlePaint.color = Ui.ACCENT
+            handlePaint.color = Ui.SELECT
             c.drawCircle(hx, hy, r, handlePaint)
-            handleLine.color = Ui.ON_ACCENT; handleLine.strokeWidth = Ui.dp(context, 2f)
+            handleLine.color = Color.WHITE; handleLine.strokeWidth = Ui.dp(context, 2f)
             val a = r * 0.45f; val h = r * 0.55f
             c.drawLine(hx - a, hy - a, hx + a, hy + a, handleLine)
             c.drawLine(hx + a, hy + a, hx + a - h, hy + a, handleLine); c.drawLine(hx + a, hy + a, hx + a, hy + a - h, handleLine)
@@ -1305,10 +1306,10 @@ class PageView(ctx: Context) : View(ctx) {
         drawGuides(c)
         // 옮기기 손잡이(✥): 이것을 눌러 끌어야 옮겨진다
         handleCenter()?.let { (hx, hy) ->
-            val r = Ui.dp(context, 17f)
-            handlePaint.color = Ui.ACCENT
+            val r = Ui.dp(context, 15f)
+            handlePaint.color = Ui.SELECT
             c.drawCircle(hx, hy, r, handlePaint)
-            handleLine.color = Ui.ON_ACCENT; handleLine.strokeWidth = Ui.dp(context, 2f)
+            handleLine.color = Color.WHITE; handleLine.strokeWidth = Ui.dp(context, 2f)
             val a = r * 0.62f; val h = r * 0.22f
             c.drawLine(hx - a, hy, hx + a, hy, handleLine); c.drawLine(hx, hy - a, hx, hy + a, handleLine)
             for ((dx, dy) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) {   // 네 방향 화살촉

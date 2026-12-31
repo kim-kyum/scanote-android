@@ -24,8 +24,8 @@ import java.io.File
 
 /** 화면을 코드로 짜기 위한 작은 도구들(색, 단추, 공유). */
 object Ui {
-    // 앱 아이콘(dev/make_icon.py)과 같은 색: 낮에는 밝은 종이 + 잉크, 다크 모드에서는 짙은 회색 + 베이지.
-    // 1049부터 테두리 없이: 칸은 색 면으로만 나누고, 로고 종이처럼 오른쪽 아래 귀퉁이만 접는다(FoldBox). 바탕에는 그물(NetView).
+    // 3차 화면(1063). 기준은 'dev/예쁜 화면 기준.md': 바탕에 무늬 없음, 진하게 채운 단추는 한 화면에 하나,
+    // 강조색(KEY)은 고른 것과 하는 중인 것에만, 모서리는 둥글게(접힌 귀퉁이는 로고 그림에만).
     @JvmField var BG = 0xFFF4EFE4.toInt()        // 바탕
     @JvmField var SURFACE = 0xFFFBF8F2.toInt()   // 떠 있는 창
     @JvmField var SURFACE2 = 0xFFE6DDC9.toInt()  // 단추·칸
@@ -35,11 +35,13 @@ object Ui {
     @JvmField var ON_ACCENT = 0xFFFBF8F2.toInt() // 켜진 것 위의 글자
     @JvmField var DIM_ACCENT = 0xFFC9BFA9.toInt()// 켜진 것 위의 흐린 글자
     @JvmField var DANGER = 0xFF9A2F24.toInt()
+    @JvmField var DANGER_PALE = 0xFFF7E1DC.toInt()
     /** 고른 것을 두르는 선(쪽은 늘 흰 종이라 낮·밤이 같다). 바탕은 옅게 */
     const val SELECT = 0xFF1F7A6B.toInt()
     const val SELECT_PALE = 0x381F7A6B
-    @JvmField var LINE = 0x331A1A1A              // 가는 구분선
-    @JvmField var FOLD = 0xFF8D877B.toInt()      // 잉크 칸의 접힌 귀퉁이
+    @JvmField var KEY = 0xFF1F7A6B.toInt()       // 고른 것·하는 중
+    @JvmField var KEY_PALE = 0xFFDCEBE6.toInt()  // 고른 것의 바탕
+    @JvmField var LINE = 0x1F1A1A1A              // 가는 구분선
     @JvmField var NIGHT = false
 
     fun isNight(ctx: Context) =
@@ -50,54 +52,53 @@ object Ui {
     fun applyTheme(ctx: Context) {
         NIGHT = isNight(ctx)
         if (NIGHT) {
-            BG = 0xFF161616.toInt(); SURFACE = 0xFF24221F.toInt(); SURFACE2 = 0xFF322F2A.toInt()
-            ON = 0xFFE8DDC7.toInt(); DIM = 0xFFA89F8D.toInt(); ACCENT = 0xFFE8DDC7.toInt(); ON_ACCENT = 0xFF1A1A1A.toInt()
-            DIM_ACCENT = 0xFF5F584B.toInt(); DANGER = 0xFFE09A8C.toInt(); LINE = 0x33E8DDC7; FOLD = 0xFF8D877B.toInt()
+            BG = 0xFF151514.toInt(); SURFACE = 0xFF242321.toInt(); SURFACE2 = 0xFF34322E.toInt()
+            KEY = 0xFF7FCDBC.toInt(); KEY_PALE = 0xFF25423C.toInt()
+            ON = 0xFFECE8E0.toInt(); DIM = 0xFFA8A297.toInt(); ACCENT = 0xFFECE8E0.toInt(); ON_ACCENT = 0xFF1A1A1A.toInt()
+            DIM_ACCENT = 0xFF5F584B.toInt(); DANGER = 0xFFE09A8C.toInt(); DANGER_PALE = 0xFF4A2B26.toInt(); LINE = 0x26ECE8E0
         } else {
-            BG = 0xFFF4EFE4.toInt(); SURFACE = 0xFFFBF8F2.toInt(); SURFACE2 = 0xFFE6DDC9.toInt()
-            ON = 0xFF1A1A1A.toInt(); DIM = 0xFF6B6253.toInt(); ACCENT = 0xFF1A1A1A.toInt(); ON_ACCENT = 0xFFFBF8F2.toInt()
-            DIM_ACCENT = 0xFFC9BFA9.toInt(); DANGER = 0xFF9A2F24.toInt(); LINE = 0x331A1A1A; FOLD = 0xFF8D877B.toInt()
+            BG = 0xFFF4F2ED.toInt(); SURFACE = 0xFFFFFFFF.toInt(); SURFACE2 = 0xFFE9E6DE.toInt()
+            KEY = 0xFF1F7A6B.toInt(); KEY_PALE = 0xFFDCEBE6.toInt()
+            ON = 0xFF1A1A1A.toInt(); DIM = 0xFF6A655B.toInt(); ACCENT = 0xFF1A1A1A.toInt(); ON_ACCENT = 0xFFFBF8F2.toInt()
+            DIM_ACCENT = 0xFFC9BFA9.toInt(); DANGER = 0xFF9A2F24.toInt(); DANGER_PALE = 0xFFF7E1DC.toInt(); LINE = 0x1F1A1A1A
         }
     }
 
     /**
-     * 로고 종이처럼 오른쪽 아래 귀퉁이가 접힌 네모 칸. [cut]은 접힌 길이(px), [fold]가 0이 아니면 접힌 면을 그 색으로 그린다.
+     * 모서리가 둥근 칸. [cut]은 모서리 반지름(px).
      */
-    class FoldBox(private val fill: Int, private val cut: Float, private val fold: Int = 0,
+    class Box(private val fill: Int, private val cut: Float,
                   private val stroke: Int = 0, private val strokeW: Float = 0f) : android.graphics.drawable.Drawable() {
         private val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill }
-        private val foldPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fold }
         private val pen = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = stroke; style = android.graphics.Paint.Style.STROKE; strokeWidth = strokeW
         }
         private var outline = android.graphics.Path()
-        private var flap = android.graphics.Path()
+        private var rad = 0f
 
         override fun onBoundsChange(b: android.graphics.Rect) {
             super.onBoundsChange(b)
             val s = strokeW / 2
             val l = b.left + s; val t = b.top + s; val r = b.right - s; val bt = b.bottom - s
-            val c = minOf(cut, (r - l) * 0.4f, (bt - t) * 0.4f).coerceAtLeast(0f)
-            outline = foldPath(l, t, r, bt, c)
-            flap = android.graphics.Path().apply { moveTo(r - c, bt - c); lineTo(r, bt - c); lineTo(r - c, bt); close() }
+            val c = minOf(cut, (r - l) / 2, (bt - t) / 2).coerceAtLeast(0f)
+            outline = android.graphics.Path().apply { addRoundRect(l, t, r, bt, c, c, android.graphics.Path.Direction.CW) }
+            rad = c
         }
         override fun draw(cv: android.graphics.Canvas) {
             if (Color.alpha(fill) > 0) cv.drawPath(outline, fillPaint)
-            if (fold != 0) cv.drawPath(flap, foldPaint)
             if (strokeW > 0) cv.drawPath(outline, pen)
         }
         /** 그림자(elevation)가 접힌 모양을 따라가게 */
         override fun getOutline(o: android.graphics.Outline) {
             if (outline.isEmpty || Color.alpha(fill) == 0) return
-            if (android.os.Build.VERSION.SDK_INT >= 30) o.setPath(outline)
-            else @Suppress("DEPRECATION") o.setConvexPath(outline)
+            o.setRoundRect(bounds, rad)
         }
         override fun setAlpha(alpha: Int) {
-            fillPaint.alpha = Color.alpha(fill) * alpha / 255; foldPaint.alpha = Color.alpha(fold) * alpha / 255
+            fillPaint.alpha = Color.alpha(fill) * alpha / 255
             pen.alpha = Color.alpha(stroke) * alpha / 255; invalidateSelf()
         }
         override fun setColorFilter(cf: android.graphics.ColorFilter?) {
-            fillPaint.colorFilter = cf; foldPaint.colorFilter = cf; pen.colorFilter = cf
+            fillPaint.colorFilter = cf; pen.colorFilter = cf
         }
         @Deprecated("Deprecated in Java")
         override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
@@ -109,16 +110,19 @@ object Ui {
 
     /** 누르는 동안 살짝 어두워지게 */
     fun <T : View> press(v: T): T = v.apply {
-        foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x30808080), null,
-            android.graphics.drawable.ColorDrawable(Color.WHITE))
+        foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x24808080), null, Box(Color.WHITE, dp(context, 12f)))
+        post { if (background is Box) clipToOutline = true }      // 물결이 칸의 둥근 모서리를 따라간다
     }
 
     fun dp(ctx: Context, v: Float) = v * ctx.resources.displayMetrics.density
     fun dpi(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
 
-    /** 칸 바탕: 귀퉁이가 접힌 네모(FoldBox). radius는 접는 크기의 기준. */
+    /** 굵은 글자: 아주 굵은 것(700)보다 한 단계 가벼운 굵기로 */
+    val STRONG: Typeface = if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT_BOLD
+
+    /** 칸 바탕: 모서리가 둥근 칸 */
     fun round(color: Int, radius: Float, stroke: Int = 0, strokeW: Int = 0): android.graphics.drawable.Drawable =
-        FoldBox(color, radius * 0.5f, 0, stroke, strokeW.toFloat())
+        Box(color, radius, stroke, strokeW.toFloat())
 
     /** 한글 낱말 가운데서 줄이 바뀌지 않게 글자 사이에 보이지 않는 이음표(U+2060)를 넣는다. 화면에 보이는 글에만 쓴다 */
     fun whole(s: CharSequence): String = s.toString().replace(JOIN, "\u2060")
@@ -129,7 +133,7 @@ object Ui {
 
     fun text(ctx: Context, s: String, size: Float = 15f, color: Int = ON, bold: Boolean = false) = TextView(ctx).apply {
         filters = wholeWords; text = s; textSize = size; setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
+        if (bold) typeface = STRONG
     }
 
     /** kind: 0 채움(강조), 1 옅은 채움, 2 글자만 */
@@ -139,8 +143,8 @@ object Ui {
         textSize = 14f
         stateListAnimator = null
         minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-        val r = dp(ctx, 18f)
-        typeface = Typeface.DEFAULT_BOLD
+        val r = dp(ctx, 14f)
+        typeface = STRONG
         val (bg, fg) = when (kind) {
             0 -> ACCENT to ON_ACCENT
             1 -> SURFACE2 to ON
@@ -164,26 +168,17 @@ object Ui {
     fun setActive(b: View, on: Boolean) {
         val ctx = b.context
         (b as? Button)?.let {
-            it.background = round(if (on) ACCENT else SURFACE2, dp(ctx, 16f))
-            it.setTextColor(if (on) ON_ACCENT else ON)
+            it.background = round(if (on) KEY_PALE else SURFACE2, dp(ctx, 12f))
+            it.setTextColor(if (on) KEY else ON)
         }
         (b as? ImageButton)?.let {
-            val ink = (it as? IconBtn)?.onInk == true      // 잉크 막대 위에서는 색이 뒤집힌다
-            it.background = round(if (!on) Color.TRANSPARENT else if (ink) ON_ACCENT else ACCENT, dp(ctx, 12f))
-            it.imageTintList = ColorStateList.valueOf(if (on != ink) ON_ACCENT else ACCENT)
+            it.background = round(if (on) KEY_PALE else Color.TRANSPARENT, dp(ctx, 14f))
+            it.imageTintList = ColorStateList.valueOf(if (on) KEY else ON)
         }
-    }
-
-    /** 아이콘 단추. onInk: 잉크로 칠한 막대 위에 놓임 */
-    class IconBtn(ctx: Context) : ImageButton(ctx) { var onInk = false }
-
-    /** 잉크 막대 위에 놓을 아이콘으로 바꾼다 */
-    fun <T : View> ink(v: T): T = v.apply {
-        (this as? IconBtn)?.let { it.onInk = true; it.imageTintList = ColorStateList.valueOf(ON_ACCENT) }
     }
 
     /** 아이콘 단추. 길게 누르면(또는 펜을 올리면) 이름이 뜬다. */
-    fun icon(ctx: Context, res: Int, desc: String, size: Int = 44, onClick: (View) -> Unit): ImageButton = IconBtn(ctx).apply {
+    fun icon(ctx: Context, res: Int, desc: String, size: Int = 44, onClick: (View) -> Unit): ImageButton = ImageButton(ctx).apply {
         setImageResource(res)
         imageTintList = ColorStateList.valueOf(ON)
         background = round(Color.TRANSPARENT, dp(ctx, 12f))
@@ -214,9 +209,9 @@ object Ui {
     fun setTileOn(t: LinearLayout, on: Boolean) {
         val ctx = t.context
         t.isSelected = on
-        t.background = round(if (on) ACCENT else SURFACE2, dp(ctx, 20f))
-        (t.getChildAt(0) as? ImageView)?.imageTintList = ColorStateList.valueOf(if (on) ON_ACCENT else ON)
-        (t.getChildAt(1) as? TextView)?.setTextColor(if (on) ON_ACCENT else ON)
+        t.background = round(if (on) KEY_PALE else SURFACE2, dp(ctx, 16f))
+        (t.getChildAt(0) as? ImageView)?.imageTintList = ColorStateList.valueOf(if (on) KEY else ON)
+        (t.getChildAt(1) as? TextView)?.setTextColor(if (on) KEY else ON)
     }
 
     /**
@@ -268,7 +263,7 @@ object Ui {
         val d = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(color)
-            setStroke(dpi(ctx, if (selected) 3 else 1), if (selected) FOLD else LINE)
+            setStroke(dpi(ctx, if (selected) 3 else 1), if (selected) KEY else LINE)
         }
         background = d
         contentDescription = String.format("#%06X", color and 0xFFFFFF)
@@ -279,11 +274,11 @@ object Ui {
     /** 굵기 점(실제 굵기를 그림으로 보여 준다) */
     fun widthDot(ctx: Context, px: Float, color: Int, selected: Boolean, onClick: (View) -> Unit): View = LinearLayout(ctx).apply {
         gravity = Gravity.CENTER
-        background = round(if (selected) ACCENT else Color.TRANSPARENT, dp(ctx, 12f))
+        background = round(if (selected) KEY_PALE else Color.TRANSPARENT, dp(ctx, 12f))
         layoutParams = LinearLayout.LayoutParams(dpi(ctx, 44), dpi(ctx, 44)).apply { setMargins(dpi(ctx, 2), 0, dpi(ctx, 2), 0) }
         val d = (dp(ctx, 4f) + px * dp(ctx, 1.6f)).toInt().coerceAtMost(dpi(ctx, 34))
         addView(View(ctx).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (selected) ON_ACCENT else color) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
             layoutParams = LinearLayout.LayoutParams(d, d)
         })
         setOnClickListener(onClick)
@@ -292,8 +287,10 @@ object Ui {
     /** 아래에서 올라오는 메뉴: 아이콘 + 이름 한 줄씩 */
     fun sheet(a: Activity, title: String, entries: List<Triple<Int, String, () -> Unit>>) {
         val dlg = android.app.Dialog(a, R.style.Scanote_Sheet)
-        val list = col(a).apply { setPadding(0, dpi(a, 18), 0, dpi(a, 14)) }
-        list.addView(text(a, title, 18f, bold = true).apply { setPadding(dpi(a, 24), 0, dpi(a, 24), dpi(a, 8)) })
+        val list = col(a).apply { setPadding(0, dpi(a, 10), 0, dpi(a, 16)) }
+        list.addView(View(a).apply { background = Box(LINE, dp(a, 2f)) },       // 끌어 내릴 수 있다는 손잡이
+            LinearLayout.LayoutParams(dpi(a, 36), dpi(a, 4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dpi(a, 14) })
+        list.addView(text(a, title, 20f, bold = true).apply { setPadding(dpi(a, 24), 0, dpi(a, 24), dpi(a, 8)) })
         for ((res, label, act) in entries) list.addView(press(row(a)).apply {
             setPadding(dpi(a, 24), 0, dpi(a, 24), 0)
             val c = if (res == R.drawable.ic_delete) DANGER else ON
@@ -302,9 +299,11 @@ object Ui {
             addView(text(a, label, 16f, c))
             contentDescription = label
             setOnClickListener { dlg.dismiss(); act() }
-        }, LinearLayout.LayoutParams(-1, dpi(a, 50)))
+        }, LinearLayout.LayoutParams(-1, dpi(a, 52)))
         dlg.setContentView(android.widget.ScrollView(a).apply {
-            background = FoldBox(SURFACE, dp(a, 26f), FOLD)
+            // 위쪽 모서리만 둥글다(아래는 화면 끝에 붙는다)
+            val q = dp(a, 28f)
+            background = GradientDrawable().apply { setColor(SURFACE); cornerRadii = floatArrayOf(q, q, q, q, 0f, 0f, 0f, 0f) }
             isVerticalScrollBarEnabled = false
             addView(list)
         })
@@ -328,7 +327,7 @@ object Ui {
             private set
         init {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = FoldBox(Ui.SURFACE2, Ui.dp(ctx, 8f))
+            background = Box(Ui.SURFACE2, Ui.dp(ctx, 14f))
             val p = Ui.dpi(ctx, 3); setPadding(p, p, p, p)
             for ((k, it) in items.withIndex()) {
                 val (res, label) = it
@@ -348,22 +347,23 @@ object Ui {
             index = i
             for ((k, c) in cells.withIndex()) {
                 val on = k == i
-                c.background = if (on) FoldBox(Ui.ACCENT, Ui.dp(context, 6f)) else null
-                (c.getChildAt(0) as? ImageView)?.imageTintList = ColorStateList.valueOf(if (on) Ui.ON_ACCENT else Ui.ON)
-                (c.getChildAt(c.childCount - 1) as? TextView)?.setTextColor(if (on) Ui.ON_ACCENT else Ui.ON)
+                c.background = if (on) Box(Ui.SURFACE, Ui.dp(context, 11f)) else null
+                c.elevation = if (on) Ui.dp(context, 1f) else 0f
+                (c.getChildAt(0) as? ImageView)?.imageTintList = ColorStateList.valueOf(if (on) Ui.KEY else Ui.DIM)
+                (c.getChildAt(c.childCount - 1) as? TextView)?.setTextColor(if (on) Ui.ON else Ui.DIM)
             }
         }
     }
 
     /** 도구 묶음 칸(펜·형광펜·지우개… 를 한 칸에 모아 보이게) */
     fun group(ctx: Context) = row(ctx).apply {
-        background = FoldBox(ACCENT, dp(ctx, 10f), FOLD)
+        floating(this)
         val p = dpi(ctx, 6); setPadding(p, p, p, p)
     }
 
     /** 가장 중요한 단추(저장 등): 잉크로 칠한 칸 + 아이콘 + 이름 */
     fun primary(ctx: Context, res: Int, label: String, onClick: (View) -> Unit) = row(ctx, Gravity.CENTER).apply {
-        background = FoldBox(ACCENT, dp(ctx, 10f), FOLD)
+        background = Box(ACCENT, dp(ctx, 14f))
         press(this)
         setPadding(dpi(ctx, 14), 0, dpi(ctx, 18), 0)
         addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ON_ACCENT) },
@@ -391,32 +391,31 @@ object Ui {
     }
 
     /** 가는 진행 막대 */
-    fun bar(ctx: Context, onInk: Boolean = false) = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+    fun bar(ctx: Context) = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
-        progressDrawable = barDrawable(onInk)
+        progressDrawable = barDrawable(ctx)
         minimumHeight = 0
     }
 
-    fun barDrawable(onInk: Boolean): android.graphics.drawable.Drawable {
-        val c = if (onInk) ON_ACCENT else ACCENT
-        return android.graphics.drawable.LayerDrawable(arrayOf(
-            android.graphics.drawable.ColorDrawable((c and 0x00FFFFFF) or 0x33000000),
-            android.graphics.drawable.ClipDrawable(android.graphics.drawable.ColorDrawable(c), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)
+    fun barDrawable(ctx: Context): android.graphics.drawable.Drawable {
+        val r = dp(ctx, 3f)
+        return android.graphics.drawable.LayerDrawable(arrayOf(Box(SURFACE2, r),
+            android.graphics.drawable.ClipDrawable(Box(KEY, r), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL)
         )).apply { setId(0, android.R.id.background); setId(1, android.R.id.progress) }
     }
 
-    /** 켜고 끄는 네모 스위치(귀퉁이가 접힌 칸 안에서 종이 조각이 움직인다) */
+    /** 켜고 끄는 스위치 */
     class Toggle(ctx: Context) : android.widget.CompoundButton(ctx) {
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         init { isClickable = true; isFocusable = true }
-        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(Ui.dpi(context, 46), Ui.dpi(context, 26))
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(Ui.dpi(context, 48), Ui.dpi(context, 28))
         override fun onDraw(c: android.graphics.Canvas) {
             val d = Ui.dp(context, 1f); val h = height.toFloat(); val w = width.toFloat(); val k = 4 * d
-            p.color = if (isChecked) Ui.ACCENT else Ui.SURFACE2
-            c.drawPath(Ui.foldPath(0f, 0f, w, h, 7 * d), p)
-            p.color = if (isChecked) Ui.ON_ACCENT else Ui.DIM
-            val s = h - 2 * k; val x = if (isChecked) w - k - s else k
-            c.drawPath(Ui.foldPath(x, k, x + s, k + s, 5 * d), p)
+            p.color = if (isChecked) Ui.KEY else Ui.SURFACE2
+            c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
+            p.color = if (isChecked) Ui.SURFACE else Ui.DIM
+            val s = h - 2 * k
+            c.drawCircle(if (isChecked) w - k - s / 2 else k + s / 2, h / 2, s / 2, p)
         }
         override fun setChecked(v: Boolean) { super.setChecked(v); invalidate() }
         override fun getAccessibilityClassName(): CharSequence = android.widget.Switch::class.java.name
@@ -425,8 +424,9 @@ object Ui {
     /** 쪽 위에 떠 있는 칸(고치기 막대·알림): 밝은 칸 + 그림자 */
     fun floating(v: View, fill: Int = SURFACE) {
         val ctx = v.context
-        v.background = round(fill, dp(ctx, 20f), if (NIGHT && fill == SURFACE) LINE else 0, if (NIGHT && fill == SURFACE) dpi(ctx, 1) else 0)
-        v.elevation = dp(ctx, 8f)
+        v.background = round(fill, dp(ctx, 22f), if (NIGHT && fill == SURFACE) LINE else 0, if (NIGHT && fill == SURFACE) dpi(ctx, 1) else 0)
+        v.elevation = dp(ctx, 6f)
+        if (android.os.Build.VERSION.SDK_INT >= 28) { v.outlineSpotShadowColor = 0x66000000; v.outlineAmbientShadowColor = 0x33000000 }
     }
 
     /** 칩(작은 켜고 끄는 단추) */

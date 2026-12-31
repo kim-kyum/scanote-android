@@ -92,13 +92,16 @@ class ScanCameraActivity : ComponentActivity() {
             if (!part) addView(autoBtn, LinearLayout.LayoutParams(-2, -2))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val shutter = View(this).apply {
-            // 셔터: 로고 종이처럼 귀퉁이가 접힌 밝은 종이
-            background = Ui.FoldBox(CAM_INK, Ui.dp(context, 20f), 0xFF8D877B.toInt())
+            // 셔터: 카메라 앱에서 늘 보던 고리와 동그라미
+            fun oval(f: android.graphics.drawable.GradientDrawable.() -> Unit) = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; f() }
+            background = android.graphics.drawable.LayerDrawable(arrayOf(oval { setColor(0); setStroke(Ui.dpi(context, 3), CAM_INK) }, oval { setColor(CAM_INK) })).apply {
+                val q = Ui.dpi(context, 7); setLayerInset(1, q, q, q, q)
+            }
             Ui.press(this)
             contentDescription = "찍기"
             setOnClickListener { shoot() }
         }
-        bottom.addView(shutter, LinearLayout.LayoutParams(Ui.dpi(this, 64), Ui.dpi(this, 72)))
+        bottom.addView(shutter, LinearLayout.LayoutParams(Ui.dpi(this, 72), Ui.dpi(this, 72)))
         countView = Ui.text(this, "", 15f, CAM_INK, bold = true).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(Ui.dpi(context, 12), Ui.dpi(context, 10), Ui.dpi(context, 12), Ui.dpi(context, 10))
@@ -140,7 +143,7 @@ class ScanCameraActivity : ComponentActivity() {
     private fun showAuto() {
         autoBtn.text = if (auto) "자동으로 찍기" else "직접 찍기"
         autoBtn.setTextColor(if (auto) 0xFF1C1C1C.toInt() else CAM_INK)
-        autoBtn.background = Ui.round(if (auto) CAM_INK else 0x33E8DDC7, Ui.dp(this, 18f))
+        autoBtn.background = Ui.round(if (auto) CAM_INK else 0x33F7F5F0, Ui.dp(this, 18f))
     }
 
     private fun updateCount() { countView.text = if (shots.isEmpty()) "닫기" else "${shots.size}장 끝내기" }
@@ -563,7 +566,7 @@ class ScanCameraActivity : ComponentActivity() {
             val p = if (e != null && e.size % 8 == 0 && e.size >= 24) curvedPath(e) else Path().apply {
                 moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close()
             }
-            val col = if (steady) CAM_INK else 0xFFA79F90.toInt()   // 찾는 중엔 흐린 베이지, 멈추면 밝은 베이지 펜
+            val col = if (steady) CAM_INK else 0xFFA79F90.toInt()   // 찾는 중엔 흐린 베이지, 멈추면 밝은 흰색
             fill.color = (col and 0x00FFFFFF) or 0x33000000
             c.drawPath(p, fill)
             // 그물처럼: 가는 선에 꼭짓점마다 점. 종이가 멈추면 선이 굵어지고 점이 은은하게 번진다
@@ -579,7 +582,7 @@ class ScanCameraActivity : ComponentActivity() {
 
     companion object {
         /** 카메라 화면은 늘 어둡게: 아이콘 다크 모드판처럼 짙은 회색 + 베이지 펜 */
-        val CAM_INK = 0xFFE8DDC7.toInt()
+        val CAM_INK = 0xFFF7F5F0.toInt()
         const val EXTRA_FILES = "files"
         /** 있으면 한 부분만 다시 찍기: 그 부분의 지금 모습(그림 파일) */
         const val EXTRA_PART = "part"

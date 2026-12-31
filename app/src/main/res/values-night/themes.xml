@@ -2,30 +2,30 @@
 <resources>
     <!-- 다크 모드: 아주 짙은 회색 바탕 + 베이지 펜(아이콘의 다크 모드판과 같은 색). Ui.kt applyTheme의 NIGHT 색과 맞출 것. -->
     <style name="Theme.Scan2svg" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#E8DDC7</item>
-        <item name="android:colorPrimary">#24221F</item>
-        <item name="android:colorPrimaryDark">#161616</item>
-        <item name="android:colorBackground">#161616</item>
-        <item name="android:windowBackground">#161616</item>
-        <item name="android:statusBarColor">#161616</item>
-        <item name="android:navigationBarColor">#161616</item>
+        <item name="android:colorAccent">#ECE8E0</item>
+        <item name="android:colorPrimary">#242321</item>
+        <item name="android:colorPrimaryDark">#151514</item>
+        <item name="android:colorBackground">#151514</item>
+        <item name="android:windowBackground">#151514</item>
+        <item name="android:statusBarColor">#151514</item>
+        <item name="android:navigationBarColor">#151514</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:textColorPrimary">#E8DDC7</item>
-        <item name="android:textColorSecondary">#A89F8D</item>
-        <item name="android:colorControlNormal">#A89F8D</item>
-        <item name="android:colorControlActivated">#E8DDC7</item>
-        <item name="android:colorControlHighlight">#22E8DDC7</item>
+        <item name="android:textColorPrimary">#ECE8E0</item>
+        <item name="android:textColorSecondary">#A8A297</item>
+        <item name="android:colorControlNormal">#A8A297</item>
+        <item name="android:colorControlActivated">#ECE8E0</item>
+        <item name="android:colorControlHighlight">#22ECE8E0</item>
         <item name="android:alertDialogTheme">@style/Scanote.Dialog</item>
     </style>
 
     <style name="Scanote.Dialog" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">#E8DDC7</item>
-        <item name="android:colorBackground">#24221F</item>
-        <item name="android:textColorPrimary">#E8DDC7</item>
-        <item name="android:textColorSecondary">#A89F8D</item>
-        <item name="android:colorControlNormal">#A89F8D</item>
-        <item name="android:colorControlActivated">#E8DDC7</item>
+        <item name="android:colorAccent">#ECE8E0</item>
+        <item name="android:colorBackground">#242321</item>
+        <item name="android:textColorPrimary">#ECE8E0</item>
+        <item name="android:textColorSecondary">#A8A297</item>
+        <item name="android:colorControlNormal">#A8A297</item>
+        <item name="android:colorControlActivated">#ECE8E0</item>
         <item name="android:windowBackground">@drawable/dialog_bg</item>
     </style>
 
@@ -38,6 +38,6 @@
         <item name="android:windowMinWidthMinor">0%</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:colorBackground">#24221F</item>
+        <item name="android:colorBackground">#242321</item>
     </style>
 </resources>

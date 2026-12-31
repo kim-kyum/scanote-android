@@ -240,6 +240,7 @@ object Fmt {
             textSize = 15f
             contentDescription = desc
             isFocusable = false
+            if (!on) background = Ui.round(Color.TRANSPARENT, Ui.dp(a, 12f))
         }
     }
 }

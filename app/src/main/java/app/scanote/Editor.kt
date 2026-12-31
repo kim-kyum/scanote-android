@@ -1427,7 +1427,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     /** 표의 칸을 고른 때의 막대 */
     private fun cellBar(s: JSONObject) {
         val n = selCells().size
-        fun chip(t: String, f: (View) -> Unit) = bar.addView(Ui.chip(a, t, false, f), Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
+        fun chip(t: String, f: (View) -> Unit) = bar.addView(plain(Ui.chip(a, t, false, f)), Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
         bar.addView(Ui.text(a, "칸 ${n}개", 14f, bold = true).apply { setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 10), 0) })
         if (n == 1) chip("글 쓰기") { selCells().firstOrNull()?.let { switchTo("cell", it, it.optString("text").length) } }
         chip("줄") { menu(it, listOf(null to listOf("위에 넣기" to { tableOp("row") { o -> o.put("where", "above") } }, "아래에 넣기" to { tableOp("row") { o -> o.put("where", "below") } }), null to listOf("줄 지우기" to { tableOp("delrow") }, "높이 같게" to { tableOp("even", true) { o -> o.put("axis", "row") } }))) }
@@ -1848,12 +1848,15 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     // ───────────── 막대 ─────────────
 
+    /** 막대 안의 단추는 칸 없이 글자만(켠 것만 바탕이 있다): 상자가 줄지어 서지 않게 */
+    private fun plain(b: android.widget.Button) = b.apply { if (currentTextColor == Ui.ON) background = Ui.round(Color.TRANSPARENT, Ui.dp(a, 12f)) }
+
     private fun buildBar() {
         bar.removeAllViews()
         if (pe != null) {   // 글 고치는 중
             bar.visibility = View.VISIBLE
-            fun chip(t: String, on: Boolean, f: () -> Unit) = bar.addView(Ui.chip(a, t, on) { f() }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
-            chip("완료", true) { finishPara(true) }
+            fun chip(t: String, on: Boolean, f: () -> Unit) = bar.addView(plain(Ui.chip(a, t, on) { f() }), Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
+            bar.addView(Ui.button(a, "완료", 0) { finishPara(true) }, Ui.lp().apply { marginEnd = Ui.dpi(a, 8) })
             fmtBar(::curFmt, ::putFmt, true)
             chip("문단 모양", false) { paraPopup(bar.findViewWithTag<View>("para") ?: bar, peMode == "cell", ::curPara, ::putPara) }
             bar.getChildAt(bar.childCount - 1).tag = "para"
@@ -1901,7 +1904,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             setPadding(Ui.dpi(a, 6), 0, Ui.dpi(a, 10), 0)
         })
         fun chip(t: String, on: Boolean, f: () -> Unit) =
-            bar.addView(Ui.chip(a, t, on) { f() }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
+            bar.addView(plain(Ui.chip(a, t, on) { f() }), Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
         var divided = false
         // 아이콘 단추: 넓은 화면은 아이콘 아래에 짧은 이름(글 고치기·글꼴…), 좁은 화면은 아이콘만
         fun icon(res: Int, d: String, f: (View) -> Unit) {

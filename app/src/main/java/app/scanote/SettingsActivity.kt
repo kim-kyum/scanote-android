@@ -25,11 +25,18 @@ class SettingsActivity : Activity() {
         val a = this
         val pad = Ui.dpi(a, 20)
         val box = Ui.col(a).apply { setPadding(pad, 0, pad, Ui.dpi(a, 40)) }
-        fun head(s: String) = box.addView(Ui.text(a, s, 18f, bold = true).apply { setPadding(0, Ui.dpi(a, 24), 0, Ui.dpi(a, 4)) })
-        fun row(title: String, desc: String, end: View?, act: () -> Unit) = box.addView(Ui.press(Ui.row(a)).apply {
-            setPadding(0, Ui.dpi(a, 11), 0, Ui.dpi(a, 11))
+        // 갈래마다 흰 칸 하나: 이름과 한 줄 설명은 칸 밖에, 켜고 끄는 줄은 칸 안에
+        lateinit var card: LinearLayout
+        fun head(s: String, note: String = "") {
+            box.addView(Ui.text(a, s, 16f, bold = true).apply { setPadding(Ui.dpi(a, 4), Ui.dpi(a, 28), 0, 0) })
+            if (note.isNotEmpty()) box.addView(Ui.text(a, note, 13f, Ui.DIM).apply { setPadding(Ui.dpi(a, 4), Ui.dpi(a, 4), 0, 0) })
+            card = Ui.col(a).apply { background = Ui.round(Ui.SURFACE, Ui.dp(a, 20f)); clipToOutline = true; setPadding(0, Ui.dpi(a, 4), 0, Ui.dpi(a, 4)) }
+            box.addView(card, Ui.lp(-1, -2).apply { topMargin = Ui.dpi(a, 12) })
+        }
+        fun row(title: String, desc: String, end: View?, act: () -> Unit) = card.addView(Ui.press(Ui.row(a)).apply {
+            setPadding(Ui.dpi(a, 16), Ui.dpi(a, 12), Ui.dpi(a, 16), Ui.dpi(a, 12))
             addView(Ui.col(a).apply {
-                addView(Ui.text(a, title, 16f, bold = true))
+                addView(Ui.text(a, title, 16f))
                 if (desc.isNotEmpty()) addView(Ui.text(a, desc, 13f, Ui.DIM).apply { setPadding(0, Ui.dpi(a, 2), 0, 0) })
             }, LinearLayout.LayoutParams(0, -2, 1f))
             end?.let { addView(it, Ui.lp().apply { marginStart = Ui.dpi(a, 16) }) }
@@ -43,8 +50,7 @@ class SettingsActivity : Activity() {
         switch("자동으로 찍기", "종이가 가만히 잡히면 찍어요", Settings.autoShoot(a)) { Settings.setAutoShoot(a, it) }
         switch("소리 없이 찍기", "끄면 글자가 더 선명하지만 셔터 소리가 나요", Settings.silentShot(a)) { Settings.setSilentShot(a, it) }
         switch("이어 찍기", "앞 장은 뒤에서 변환하고 바로 다음 장을 찍어요", Settings.cameraLoop(a)) { Settings.setCameraLoop(a, it) }
-        head("변환")
-        box.addView(Ui.text(a, "바꾸면 다음에 변환하는 쪽부터 달라져요", 13f, Ui.DIM))
+        head("변환", "바꾸면 다음에 변환하는 쪽부터 달라져요")
         switch("A4 비율로 펴기", "영수증이나 카드처럼 A4와 먼 종이는 제 비율로 펴요", Settings.paperA4(a)) { Settings.setPaperA4(a, it) }
         switch("틀린 낱말 고치기", "사전에 없는 낱말을 모양이 비슷한 낱말로 바꿔요(목묘일 → 목요일)", Settings.contextCheck(a)) { Settings.setContextCheck(a, it) }
         switch("맞는 글꼴이 없으면 기본 글꼴로", "끄면 그런 줄은 원래 모양 그대로 남겨요", Settings.fallbackFont(a)) { Settings.setFallbackFont(a, it) }
@@ -79,19 +85,15 @@ class SettingsActivity : Activity() {
         val top = Ui.row(a).apply {
             setPadding(Ui.dpi(a, 8), Ui.dpi(a, 6), pad, 0)
             addView(Ui.icon(a, R.drawable.ic_arrow_back, "뒤로") { finish() })
-            addView(Ui.text(a, "설정", 18f, bold = true).apply { setPadding(Ui.dpi(a, 8), 0, 0, 0) })
+            addView(Ui.text(a, "설정", 20f, bold = true).apply { setPadding(Ui.dpi(a, 8), 0, 0, 0) })
         }
-        val net = NetView(a, 11)
-        net.quiet = { listOf(0f to minOf(sc.top + box.height.toFloat() - Ui.dp(a, 40f), 1e6f)) }
         val col = Ui.col(a).apply { addView(top, Ui.lp(-1, -2)); addView(sc, Ui.lp(-1, 0, 1f)) }
         // 넓은 화면에서는 줄이 너무 길어지지 않게
         val wide = resources.configuration.screenWidthDp > 640
         setContentView(FrameLayout(a).apply {
             setBackgroundColor(Ui.BG)
-            addView(net, FrameLayout.LayoutParams(-1, -1))
             addView(col, FrameLayout.LayoutParams(if (wide) Ui.dpi(a, 640) else -1, -1))
         })
-        sc.post { net.invalidate() }
     }
 
     override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); build() }

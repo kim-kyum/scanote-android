@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 대화 상자 바탕: 둥근 모서리 없이 네모난 종이 -->
+<!-- 대화 상자 바탕: 모서리가 둥근 칸 -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="20dp">
     <shape android:shape="rectangle">
         <solid android:color="?android:attr/colorBackground" />
-        <corners android:radius="2dp" />
+        <corners android:radius="24dp" />
     </shape>
 </inset>
