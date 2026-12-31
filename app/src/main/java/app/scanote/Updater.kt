@@ -54,6 +54,11 @@ object Updater {
         else -> "업데이트"
     }
 
+    /** 깔린 버전. BuildConfig.VERSION_CODE는 상수라 코틀린이 쓰는 곳마다 값을 박아 넣어, 번호만 바꿔 지으면 옛 번호가 남는다
+     *  (1061을 깔아도 1060이라며 계속 업데이트하라고 했다). 그래서 폰에 깔린 것을 직접 읽는다 */
+    @Suppress("DEPRECATION")
+    fun installed(ctx: Context): Int = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionCode
+
     private fun dir(ctx: Context) = File(ctx.cacheDir, "updates").apply { mkdirs() }
 
     private fun open(path: String) = (URL(base + path).openConnection() as HttpURLConnection).apply {
@@ -77,7 +82,7 @@ object Updater {
                     else {
                         val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                         val i = Info(o.getInt("versionCode"), o.getString("versionName"), o.getLong("size"), o.getString("sha256"))
-                        if (i.code > BuildConfig.VERSION_CODE) true to i else false to null
+                        if (i.code > installed(app)) true to i else false to null
                     }
                 } finally { c.disconnect() }
             } catch (e: Exception) {

@@ -62,7 +62,7 @@ class SettingsActivity : Activity() {
         row("저장 위치", Saver.WHERE, null) {}
         if (Updater.available) {
             val t = Ui.text(a, "업데이트 확인", 14f, bold = true)
-            row("버전 ${BuildConfig.VERSION_CODE}", "", t) {
+            row("버전 ${Updater.installed(a)}", "", t) {
                 t.text = "확인하고 있어요"
                 Updater.check(a, force = true) { r ->
                     t.text = "업데이트 확인"
@@ -73,7 +73,7 @@ class SettingsActivity : Activity() {
                     })
                 }
             }
-        } else row("버전 ${BuildConfig.VERSION_CODE}", "", null) {}
+        } else row("버전 ${Updater.installed(a)}", "", null) {}
 
         val sc = android.widget.ScrollView(a).apply { isVerticalScrollBarEnabled = false; addView(box) }
         val top = Ui.row(a).apply {

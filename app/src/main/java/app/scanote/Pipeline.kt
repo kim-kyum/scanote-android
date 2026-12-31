@@ -321,8 +321,9 @@ object Engine {
         resumed = true
         // 업데이트를 설치하면 변환하던 앱이 꺼진다. 그건 멈춘 것이 아니므로 새 버전으로 처음 켰을 때는 세지 않는다
         val pref = ctx.getSharedPreferences("engine", Context.MODE_PRIVATE)
-        val updated = pref.getInt("version", 0) != BuildConfig.VERSION_CODE
-        if (updated) pref.edit().putInt("version", BuildConfig.VERSION_CODE).putInt("quick_bad", 0).apply()
+        val code = Updater.installed(ctx)
+        val updated = pref.getInt("version", 0) != code
+        if (updated) pref.edit().putInt("version", code).putInt("quick_bad", 0).apply()
         // 바로 스캔을 하다 앱이 꺼졌다면 표시가 남아 있다. 거듭되면 이 기기에서는 바로 스캔을 쓰지 않는다(변환 때 나오는 스캔으로 본다)
         val left = quickMark(ctx)
         if (left.exists()) {

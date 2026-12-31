@@ -720,6 +720,8 @@ gradle assembleDebug -Pabis=arm64-v8a -PbuildNumber=<번호> $(cat wheels.txt)
     · 모양: `evenly.slanted`(세워 보아 0.18에서 세로획이 모이면 기울임 `sk`, 곧은 줄은 0~0.09), `ends`(줄의 두 끝), `faces`(이름표 굵기), `facefix.run`은 굵은 판이 없는 가족을 으뜸으로 고르지 않는다.
     · 그림: `lastlook.logos`(글꼴로 못 그리는 제호), `folio`(쪽 번호), `margins`(종이 끝 그늘), `inks`·`corners`(테두리 색·띠 모서리), `pictures._pair`·`_line`(옆 사진의 짝, 고른 간격의 상징 그림).
     · 줄 찾기: `headline.unpole`은 옆의 세로줄에 묶여 한 덩어리가 된 두 줄을 나눈다(Q와 A를 잇는 줄 때문에 질문이 통째로 빠졌다).
+- 2026-12-31 (1062, 버전 번호만): 1061을 깔아도 앱이 1060이라며 계속 업데이트하라고 했다. `BuildConfig.VERSION_CODE`는 상수라 코틀린이 값을 박아 넣는데,
+  번호만 바꿔 지으면 그 파일을 다시 짓지 않는다. 이제 `Updater.installed()`가 폰에 깔린 번호를 읽는다. 코틀린에서 `BuildConfig.VERSION_*`를 쓰지 말 것(`dev/tests/version_inline.py`가 확인).
 - **폰에서만 꺼지는 계산(1061)**: 폰용 OpenCV 4.5.1의 `dilate`·`erode`는 폭 1칸짜리 uint8 그림에서, 폰용 numpy 1.26의 한 항 계산(`-x`·`abs`·`**2`·`floor`·`sin` …)은 띄엄띄엄 놓인 배열에서
   읽으면 안 되는 자리를 읽어 앱이 통째로 꺼진다. `armsafe.py`가 `cv2.*`와 `np.*`, 기호(`np.set_numeric_ops`)까지 한꺼번에 바꿔 막는다. 엔진 파일보다 먼저 불러야 한다(`scan2svg.py` 맨 위).
   · 우연에 맡기지 않는 시험: `arm-guard` 가지의 `armguard.py`가 배열 바로 뒤에 읽으면 꺼지는 쪽을 두고 엔진이 쓰는 계산을 하나씩 돌린다(깃허브 arm64 번역 에뮬레이터). numpy·OpenCV 판을 바꾸면 다시 돌린다.
