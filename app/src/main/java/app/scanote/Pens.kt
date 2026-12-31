@@ -143,6 +143,10 @@ class PenSample(ctx: Context, var pen: Pen, private val maxW: Float = 14f) : Vie
             }
             Stroke(pen.type, pen.color, w, pts, if (hl) 0.55f else 1f).also { cache = it }
         }
+        if (Ui.NIGHT) {      // 펜은 흰 종이에 쓰는 것: 어두운 화면에서도 종이 위에 그은 모습으로 보인다
+            val m = 5 * d
+            c.drawRoundRect(m, m, width - m, height - m, 8 * d, 8 * d, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF1EEE7.toInt() })
+        }
         Ink.draw(c, s)
     }
 }

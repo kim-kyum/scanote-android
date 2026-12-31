@@ -923,7 +923,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         while (v.parent !== host) v = v.parent as? View ?: return
         val e = pe
         if (e == null) { v.translationY = 0f; pageView.give(0f); return }
-        val floor = keyboardTop(host)
+        val floor = keyboardTop(host) - Ui.dpi(a, 8)
         if (floor != lastFloor) { lastFloor = floor; reveal = true }
         v.translationY = (floor - v.height - v.top).toFloat()
         pageView.give(maxOf(0f, (pageView.bottom - (floor - v.height)).toFloat()))

@@ -67,7 +67,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val g = (if (down) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
         if (lp.gravity != g) {
             lp.gravity = g
-            lp.bottomMargin = if (down) Ui.dpi(this, 48) else 0
+            lp.bottomMargin = if (down) Ui.dpi(this, 60) else 0
             editWrap.layoutParams = lp
         }
     }
@@ -223,13 +223,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
         }.apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            Ui.floating(this)
-            setPadding(Ui.dpi(ctx, 10), Ui.dpi(ctx, 4), Ui.dpi(ctx, 6), Ui.dpi(ctx, 4))
+            setPadding(Ui.dpi(ctx, 6), Ui.dpi(ctx, 4), Ui.dpi(ctx, 6), Ui.dpi(ctx, 4))
         }
         editWrap = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            val q = Ui.dpi(ctx, 12); setPadding(q, q, q, q)   // 그림자가 잘리지 않게
+            Ui.floating(this); clipToOutline = true      // 막대가 길어 옆으로 밀어도 양 끝이 둥근 칸 안에 있다
             addView(editBar)
             visibility = View.GONE
         }
@@ -237,7 +235,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
         // 선택 막대(올가미로 필기를 고른 뒤): 같은 모양으로 떠 있다
         selBar = Ui.row(ctx).apply {
-            Ui.floating(this)
             setPadding(Ui.dpi(ctx, 4), Ui.dpi(ctx, 4), Ui.dpi(ctx, 6), Ui.dpi(ctx, 4))
         }
         selLabel = Ui.text(ctx, "", 14f, bold = true).apply { setPadding(0, 0, Ui.dpi(ctx, 10), 0) }
@@ -255,8 +252,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
         selWrap = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            val q = Ui.dpi(ctx, 12); setPadding(q, q, q, q)
+            Ui.floating(this); clipToOutline = true
             addView(selBar)
             visibility = View.GONE
         }
@@ -265,20 +261,21 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val frame = FrameLayout(ctx)
         pageView = PageView(ctx).also { it.callback = this }
         frame.addView(pageView, FrameLayout.LayoutParams(-1, -1))
-        frame.addView(editWrap, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        frame.addView(selWrap, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        for (w in listOf(editWrap, selWrap)) frame.addView(w, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            val q = Ui.dpi(ctx, 14); setMargins(q, Ui.dpi(ctx, 10), q, 0)
+        })
         editor = Editor(this, pageView, editBar) { msg -> busyMsg = msg; updateStatus(); updateUndo() }
         editor.pickImage = {
             startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), "넣을 그림 고르기"), REQ_INSERT)
         }
         statusBox = Ui.col(ctx).apply {
-            Ui.floating(this)
+            Ui.floating(this, Ui.ACCENT)      // 흰 종이 위에 뜨는 알림: 종이와 섞이지 않게 잉크색
             setPadding(Ui.dpi(ctx, 16), Ui.dpi(ctx, 8), Ui.dpi(ctx, 16), Ui.dpi(ctx, 8))
         }
-        status = Ui.text(ctx, "", 13f)
+        status = Ui.text(ctx, "", 13f, Ui.ON_ACCENT)
         statusBox.addView(status)
         frame.addView(statusBox, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = Ui.dpi(ctx, 10)
+            bottomMargin = Ui.dpi(ctx, 14); leftMargin = Ui.dpi(ctx, 28); rightMargin = Ui.dpi(ctx, 28)
         })
         // 변환이 끝났다는 알림: 확인을 눌러야 변환한 쪽으로 넘어간다(쓰던 획이 끊기지 않게 창 대신 띠로)
         moveBar = Ui.row(ctx).apply {
@@ -503,7 +500,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val lp = statusBox.layoutParams as? FrameLayout.LayoutParams ?: return
         val h = when (statusSide) { -1 -> Gravity.START; 1 -> Gravity.END; else -> Gravity.CENTER_HORIZONTAL }
         lp.gravity = Gravity.BOTTOM or h
-        lp.marginStart = Ui.dpi(this, 10); lp.marginEnd = Ui.dpi(this, 10)
+        lp.marginStart = Ui.dpi(this, 28); lp.marginEnd = Ui.dpi(this, 28)
         statusBox.layoutParams = lp
     }
 
@@ -579,9 +576,10 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun pickMode(anchor: View) {
         val row = Ui.row(this)
         var pw: android.widget.PopupWindow? = null
-        for ((m, res, label) in MODES) row.addView(Ui.icon(this, res, label) { pw?.dismiss(); setViewMode(m) }.also {
-            Ui.setActive(it, m == pageView.mode)
-        })
+        for ((m, res, label) in MODES) row.addView(Ui.tile(this, res, label.removeSuffix(" 보기"), m == pageView.mode) { pw?.dismiss(); setViewMode(m) }.also {
+            it.contentDescription = label
+            if (m != pageView.mode) it.background = null      // 고른 것만 칠한다
+        }, LinearLayout.LayoutParams(Ui.dpi(this, 80), -2).apply { if (row.childCount > 0) marginStart = Ui.dpi(this@DocActivity, 4) })
         pw = Ui.popup(anchor, row)
     }
 

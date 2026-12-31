@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 대화 상자의 가장 중요한 단추(저장·확인): 잉크로 칠한 칸 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#40808080">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="?android:attr/colorAccent" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
+</ripple>

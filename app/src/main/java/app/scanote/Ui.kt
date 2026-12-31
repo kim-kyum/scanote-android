@@ -90,8 +90,9 @@ object Ui {
         }
         /** 그림자(elevation)가 접힌 모양을 따라가게 */
         override fun getOutline(o: android.graphics.Outline) {
-            if (outline.isEmpty || Color.alpha(fill) == 0) return
+            if (outline.isEmpty) return
             o.setRoundRect(bounds, rad)
+            if (Color.alpha(fill) == 0) o.alpha = 0f      // 모양은 알려 준다. 비워 두면 물결을 자를 때 안의 아이콘까지 통째로 잘린다
         }
         override fun setAlpha(alpha: Int) {
             fillPaint.alpha = Color.alpha(fill) * alpha / 255
@@ -381,7 +382,7 @@ object Ui {
         val col = if (danger) DANGER else ON
         addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(col) },
             LinearLayout.LayoutParams(dpi(ctx, 24), dpi(ctx, 24)))
-        addView(text(ctx, label, 11f, if (danger) DANGER else DIM).apply { isSingleLine = true; setPadding(0, dpi(ctx, 2), 0, 0) })
+        addView(text(ctx, label, 11f, if (danger) DANGER else DIM).apply { isSingleLine = true; gravity = Gravity.CENTER; setPadding(0, dpi(ctx, 2), 0, 0) })
         setPadding(dpi(ctx, 8), dpi(ctx, 6), dpi(ctx, 8), dpi(ctx, 4))
         minimumWidth = dpi(ctx, 52)
         press(this)

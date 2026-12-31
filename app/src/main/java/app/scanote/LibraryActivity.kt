@@ -406,8 +406,8 @@ class LibraryActivity : Activity(), Engine.Listener {
             val first = d.pages.firstOrNull()
             // 첫 쪽에 필기를 더하거나 지웠으면 그림을 다시 만든다
             val inkAt = first?.ink(d)?.lastModified() ?: 0L
-            if (thumbs.containsKey(d.id) && thumbInk[d.id] == inkAt) { paper.bmp = thumbs[d.id]; return }
-            paper.bmp = null
+            if (thumbs.containsKey(d.id) && thumbInk[d.id] == inkAt) { paper.empty = first == null; paper.bmp = thumbs[d.id]; return }
+            paper.bmp = null; paper.empty = first == null
             if (first == null) return
             thumbInk[d.id] = inkAt
             thumbs[d.id] = null
@@ -427,6 +427,10 @@ class LibraryActivity : Activity(), Engine.Listener {
     class Paper(ctx: android.content.Context) : View(ctx) {
         var bmp: Bitmap? = null
             set(v) { field = v; invalidate() }
+        /** 쪽이 없는 문서: 그냥 흰 칸이면 그림이 안 뜬 것처럼 보여, 가운데에 옅은 그림을 둔다 */
+        var empty = false
+            set(v) { if (field != v) { field = v; invalidate() } }
+        private val blank = ctx.getDrawable(R.drawable.ic_description)!!.mutate()
         private var on = false
         private var frac = -1f
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
@@ -445,6 +449,11 @@ class LibraryActivity : Activity(), Engine.Listener {
             if (h <= 0) return
             p.style = android.graphics.Paint.Style.FILL; p.color = Color.WHITE
             bmp?.let { b -> c.drawBitmap(b, null, android.graphics.RectF(0f, 0f, w, b.height * w / b.width), p) }
+            if (empty) {
+                val s = 40 * u
+                blank.setTint(0xFFCFC9BC.toInt())
+                blank.setBounds(((w - s) / 2).toInt(), ((h - s) / 2).toInt(), ((w + s) / 2).toInt(), ((h + s) / 2).toInt()); blank.draw(c)
+            }
             if (Ui.NIGHT) { p.color = 0x1F000000; c.drawRect(0f, 0f, w, h, p) }     // 어두운 화면에서 흰 종이가 눈부시지 않게
             if (frac >= 0) {
                 val m = 12 * u; val y = h - 14 * u; val r = 2.5f * u
