@@ -11,6 +11,7 @@ FIX = [
     (re.compile(r"(?<![\w)\]′'])[/∫ſ](?=[′']{0,2} ?\((?:[a-z]|[−-]?\d{1,2})\))"), "f"),
     (re.compile(r"(^|\d\. ?)[A-Za-z0-9] ?음(?=(?:은|과|의|을)? ?(?:그림|글|함수|표|중|물음|빈칸|설명|대화|조건|자료|식|곡선|수|두|어느|실험))"), r"\1다음"),
     (re.compile(r"\(단[.·]\s*(?=$|\S)"), "(단, "),
+    (re.compile(r"(?<![A-Za-z])([a-z]) (?=[′']{1,2} ?\((?:[a-z]|[−-]?\d{1,2})\))"), r"\1"),      # 'f ′(x)'는 식으로 안 보여 본문 글꼴로 남았다
     (re.compile(r"\b([A-X])[−–-]([C-Z])(?=(?:는|은|에 대한|의|가|를)? ?(?:각각|자료|원소|물질|중|에 대한))"), lambda m: m[1] + "~" + m[2] if ord(m[2]) - ord(m[1]) > 1 else m[0]),
     (re.compile(r"^[+][+−-](?=\d+°)"), "+"),
     (re.compile(r"^([−-])[+−-](?=\d+°)"), r"\1"),
@@ -53,10 +54,10 @@ def run(texts, maths, font=None, S=None):
             e["x"] = edit.char_layout(e)[0][m.end()][0]
             e["text"] = e["text"][m.end():]
             said.append("표식 " + e["text"][:10])
-    said += picks(texts, maths) + heads(texts, maths, font, S)
+    said += picks(texts, maths) + heads(texts, maths, font, S) + points(texts, maths, font, S)
     # 부등호 뒤에서 갈라진 수: 'f(0)f(1) <' | '0이면 …'
     for e in T:
-        if re.search(FUN + r" ?[<>≤≥=]$", e["text"].strip()):
+        if re.search("(?:" + FUN + r" ?[<>≤≥=]|(?<![A-Za-z])[a-z] ?=)$", e["text"].strip()):      # '일 때, t =' | '0에서 …'도
             b = min((q for q in T if q["x"] > e["x"] and _same_line(q, e)), key=lambda q: q["x"], default=None)
             m = b is not None and re.match(r"([−-]?\d{1,2})(?=[가-힣])", b["text"])
             if m and b["x"] - edit._right(e) < 1.2 * e["size"]:
@@ -145,6 +146,26 @@ def picks(texts, maths=()):
             q.update(face=mate["face"], size=mate["size"], wsp=0.0)
         q.update(text=q["text"][:at] + c[:-1] + d + q["text"][at + len(c):], fit=None)
         said.append(f"{CIRC[odd[0] - 1]} {c} → {d}")
+    return said
+
+
+def points(texts, maths, font=None, S=None):
+    """식이 있는 쪽에 따로 놓인 순서쌍 '(0, 1)'은 수식으로: 본문 글꼴로 그리면 폭이 남아 뒤의 말과 겹친다. 고친 자리들"""
+    if S is None or len(maths) < 3:
+        return []
+    import formula
+    said, k = [], formula.scale(maths, texts, font)
+    body = [e["size"] for e in texts if len(e["text"]) > 7]
+    for e in list(texts):
+        t = e["text"].strip()
+        if e.get("rot") or e.get("rise") or not body or not formula.PAIR.fullmatch(t):
+            continue
+        x0, x1 = e["x"], edit._right(e)
+        r = formula.make(formula.latex(t), x0 + 0.06 * e["size"], e["y"], float(np.median(body)) * k, font, e["bgr"], S)
+        if r and 0.7 < (r[1] - x0) / (x1 - x0) < 1.25:
+            maths.append(r[0])
+            texts[:] = [q for q in texts if q is not e]
+            said.append(t)
     return said
 
 
