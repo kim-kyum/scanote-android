@@ -10,7 +10,7 @@ cp models-src/mfd.onnx "$D"/ 2>/dev/null
 cp models-src/q/mfr_encoder.onnx models-src/q/mfr_decoder.onnx "$D"/ 2>/dev/null
 cp models-src/*.json "$D"/ 2>/dev/null
 cp ci/rec/ko_rec.onnx ci/rec/ko_rec_blur.onnx ci/rec/ko_rec_dict.txt "$D"/   # 둘째 읽기(한국어 PP-OCRv5를 합성 줄로 더 가르친 것, rec-train 가지)와 초점이 나간 줄용
-cp models-src/unwarp.onnx "$D"/ 2>/dev/null   # 휜·구겨진 종이 펴기(UVDoc)
+cp ci/uw/unwarp.onnx "$D"/   # 휜·구겨진 종이 펴기(UVDoc을 합성 사진으로 더 가르친 것, uw-train 가지)
 cp ci/hand/hand.onnx "$D"/   # 손글씨 찾기(우리가 합성 시험지로 학습한 것, hand-train 가지)
 ls -la "$D"
 du -sh "$D"
