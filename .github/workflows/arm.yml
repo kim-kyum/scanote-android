@@ -1,14 +1,14 @@
-name: arm
+name: arm-guard
 
 on:
   push:
-    branches: [arm-test]
+    branches: [arm-guard]
 
 permissions:
   contents: write
 
 concurrency:
-  group: arm
+  group: arm-guard
   cancel-in-progress: true
 
 jobs:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ver: ["01", "02", "03", "04", "05", "06", "07", "08"]
+        ver: ["0/4", "1/4", "2/4", "3/4"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,4 +78,4 @@ jobs:
       - if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash ci/push_results.sh ci-arm-${{ strategy.job-index }} ci-out
+        run: bash ci/push_results.sh ci-guard-${{ strategy.job-index }} ci-out
