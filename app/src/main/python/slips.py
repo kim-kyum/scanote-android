@@ -1,0 +1,132 @@
+"""흔한 잘못 읽기(1062): 멀리서 찍은 시험지에서 되풀이된 것들. 앞뒤 글만 보고 하나로 정해지는 것만 고친다.
+
+'/(x)' → 'f(x)', 'C 음은' → '다음은', '(단.' → '(단,', 'ㄴ. · f(0)' → 'ㄴ. f(0)', '상수 α' → '상수 a'(쪽에 다른 α가 없을 때), '++50°' → '+50°'"""
+import re
+
+import numpy as np
+
+import edit
+
+FIX = [
+    (re.compile(r"(?<![\w)\]′'])[/∫ſ](?=[′']{0,2} ?\((?:[a-z]|[−-]?\d{1,2})\))"), "f"),
+    (re.compile(r"(^|\d\. ?)[A-Za-z0-9] ?음(?=(?:은|과|의|을)? ?(?:그림|글|함수|표|중|물음|빈칸|설명|대화|조건|자료|식|곡선|수|두|어느|실험))"), r"\1다음"),
+    (re.compile(r"\(단[.·]\s*(?=$|\S)"), "(단, "),
+    (re.compile(r"\b([A-X])[−–-]([C-Z])(?=(?:는|은|에 대한|의|가|를)? ?(?:각각|자료|원소|물질|중|에 대한))"), lambda m: m[1] + "~" + m[2] if ord(m[2]) - ord(m[1]) > 1 else m[0]),
+    (re.compile(r"^[+][+−-](?=\d+°)"), "+"),
+    (re.compile(r"^([−-])[+−-](?=\d+°)"), r"\1"),
+]
+FUN = r"[a-z][′']{0,2}\((?:[a-z]|[−-]?\d{1,2})\)"
+
+
+def _same_line(a, b):
+    return abs(a["y"] - b["y"]) < 0.35 * max(a["size"], b["size"])
+
+
+def run(texts, maths, font=None, S=None):
+    """고친 자리들"""
+    said = []
+    for e in texts:
+        t = e["text"]
+        for r, to in FIX:
+            t = r.sub(to, t)
+        t = t.rstrip() if not e["text"].endswith(" ") else t
+        if t != e["text"] and all(e["face"].supports(c) for c in t if c != " "):
+            said.append(f"{e['text'][:12]} → {t[:12]}")
+            e["text"] = t
+    T = [e for e in texts if not e.get("rot")]
+    # 보기 번호 뒤에 한 번 더 읽힌 점: 'ㄴ.' '· f(0)f(1) <'
+    for e in T:
+        if not re.match(r"[·.•] ?\S", e["text"]):
+            continue
+        a = max((q for q in T if q is not e and q["x"] < e["x"] + 0.6 * e["size"] and _same_line(q, e)), key=lambda q: q["x"], default=None)
+        if a is not None and re.fullmatch(r"\s*[ㄱ-ㅎ]\.?\s*", a["text"]) and e["x"] - edit._right(a) < 1.2 * e["size"]:
+            k = len(e["text"]) - len(e["text"][1:].lstrip())
+            e["x"] = edit.char_layout(e)[0][k][0]
+            e["text"] = e["text"][k:]
+            if not a["text"].strip().endswith("."):
+                a["text"] = a["text"].strip() + "."
+            said.append(f"{a['text']} {e['text'][:10]}")
+    # 표식(동그라미·점)을 이름 앞의 글자로 읽은 것: '·M56', '° 알비레오'
+    for e in T:
+        m = re.match(r"[·°•○∘] ?(?=[A-Z]\d)|[°○∘] ?(?=[가-힣]{2,6}$)", e["text"])
+        if m and len(e["text"]) < 12 and e.get("rest") is None:
+            e["x"] = edit.char_layout(e)[0][m.end()][0]
+            e["text"] = e["text"][m.end():]
+            said.append("표식 " + e["text"][:10])
+    # 부등호 뒤에서 갈라진 수: 'f(0)f(1) <' | '0이면 …'
+    for e in T:
+        if re.search(FUN + r" ?[<>≤≥=]$", e["text"].strip()):
+            b = min((q for q in T if q["x"] > e["x"] and _same_line(q, e)), key=lambda q: q["x"], default=None)
+            m = b is not None and re.match(r"([−-]?\d{1,2})(?=[가-힣])", b["text"])
+            if m and b["x"] - edit._right(e) < 1.2 * e["size"]:
+                e["text"] = e["text"].rstrip() + " " + m.group(1)
+                b["x"] = edit.char_layout(b)[0][m.end()][0]
+                b["text"] = b["text"][m.end():]
+                said.append(e["text"][-14:])
+    # α: 쪽의 다른 곳(식 포함)에는 α가 없고 a가 쓰였으면 a다
+    n = sum(e["text"].count("α") for e in texts)
+    tex = " ".join(str(m.get("latex", "")) for m in maths)
+    if n == 1 and not re.search(r"\\alpha|β|\\beta|θ", tex + " ".join(e["text"] for e in texts)):
+        if re.search(r"(?<![A-Za-z\\])a(?![A-Za-z])", tex) or any(re.search(r"(?<![A-Za-z])a(?![A-Za-z])", e["text"]) for e in texts):
+            for e in texts:
+                if "α" in e["text"] and e["face"].supports("a"):
+                    e["text"] = e["text"].replace("α", "a")
+                    said.append("α → a")
+    lone = [m for m in maths if str(m.get("latex", "")).strip() == "\\alpha"]
+    if n + len(lone) == 1 and lone and S is not None:
+        rest = " ".join(str(m.get("latex", "")) for m in maths if m is not lone[0]) + " ".join(e["text"] for e in texts)
+        if not re.search(r"\\(alpha|beta|theta|gamma)|[αβθγ]", rest) and len(re.findall(r"(?<![A-Za-z\\])a(?![A-Za-z])", rest)) >= 1:
+            import formula
+            m, p = lone[0], np.vstack(lone[0]["polys"])
+            q = formula.make("a", m["tx"] + float(p[:, 0].min()) * m["s"], m["ty"], m["s"] * 100, font or m.get("font"), m["bgr"], S)
+            if q:
+                m.update(q[0])
+                said.append("α → a")
+    return said
+
+
+def numbers(texts):
+    """문항 번호('5.')의 글꼴·굵기·크기는 한 쪽에서 하나다: 셋 가운데 둘 넘게 같으면 나머지도 그것으로. 고친 수"""
+    N = [e for e in texts if re.fullmatch(r"\d{1,2}\.", e["text"].strip()) and not e.get("rot")]
+    use = {}
+    for e in N:
+        use.setdefault(id(e["face"]), []).append(e)
+    if len(N) < 3:
+        return 0
+    G = max(use.values(), key=len)
+    if len(G) < 2 or len(G) < 0.6 * len(N):
+        return 0
+    s, col, n = float(np.median([e["size"] for e in G])), {round(e["x"] / G[0]["size"]) for e in G}, 0
+    for e in N:
+        if e["face"] is not G[0]["face"] and any(abs(round(e["x"] / G[0]["size"]) - c) <= 1 for c in col) and abs(np.log(e["size"] / s)) < 0.25:
+            x0, x1 = e["x"], edit._right(e)
+            e.update(face=G[0]["face"], size=s, bgr=G[0]["bgr"], wsp=0.0, fit=None)
+            e["x"] = x1 - (edit._right(e) - x0) if abs(edit._right(e) - x1) < 0.4 * s else x0
+            n += 1
+    return n
+
+
+def level(texts):
+    """한 줄, 한 글꼴의 글은 크기도 하나다: 본문의 으뜸 크기와 6% 안에서 다른 것은 으뜸 크기로, 줄의 폭은 띄어쓰기로 지킨다. 고친 수"""
+    use = {}
+    for e in texts:
+        if not e.get("rot") and not e.get("rise") and re.search("[가-힣]", e["text"]):
+            d = use.setdefault((id(e["face"]), tuple(np.round(e["bgr"]))), {})
+            d[round(e["size"], 1)] = d.get(round(e["size"], 1), 0) + len(e["text"])
+    n = 0
+    for e in texts:
+        d = use.get((id(e["face"]), tuple(np.round(e["bgr"]))))
+        if not d or e.get("rot") or e.get("rise"):
+            continue
+        top = max(d, key=d.get)
+        if d[top] < 0.4 * sum(d.values()) or d[top] < 60 or e["size"] == top or abs(e["size"] / top - 1) > 0.06:
+            continue
+        x1, k = edit._right(e), e["text"].strip().count(" ")
+        e["size"] = top
+        if k:
+            w = (x1 - edit._right(e)) / k
+            if abs(w) < 0.15 * top:
+                e["wsp"] = e.get("wsp", 0.0) + w
+        e["fit"] = None
+        n += 1
+    return n

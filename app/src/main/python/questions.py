@@ -1,0 +1,595 @@
+"""문항 묶기(1062, 사용자: "글상자가 문제번호+문제+점수로 구성되어있을 때 … 하나로 되면 좋겠음",
+"단답형 오지선다는 하나로 그룹화되어 간격이 동일하도록", "7번 같은 수식은 글상자에서 서식이 바뀐 수식으로 인식").
+
+글상자(find_blocks)는 글을 읽기 전에 줄 상자의 자리만 보고 묶는다. 수식이 낀 줄은 토막토막 다른 글상자가 되고,
+문제 번호·점수·가운데 놓인 수식은 따로 남는다. 여기서는 다 읽고 난 요소로 다시 묶는다. 모양은 그대로 두고
+글상자 목록만 고친다(선지의 자리만 고르게 옮긴다).
+- 수식을 사이에 두고 이어지는 줄, '8.' 바로 오른쪽 글, 줄 끝의 '[4점]' → 한 글상자. 글꼴·크기·굵기는 저마다 그대로다
+- 문제 글 사이에 따로 놓인 수식(f(x) = { …) → 글처럼 놓인 수식(inl)으로 그 글상자에
+- ①~⑤ → 한 글상자(choices). 거의 같은 간격이면 똑같은 간격으로
+신문처럼 단 사이가 좁은 쪽에서 옆 단을 잇지 않도록, 글과 글만 이어진 자리는 건드리지 않는다."""
+import re
+
+import numpy as np
+
+import edit
+
+NUM = re.compile(r"^\s*(?:\d{1,2}[.)]|\[?서답형\s?\d+\]?\.?)(?=\s|$)")
+ONLY_NUM = re.compile(r"^\s*\d{1,2}[.)]\s*$")
+ONLY_ITEM = re.compile(r"^\s*[ㄱ-ㅎ][.)]\s*$")
+POINTS = re.compile(r"^\s*[\[(]\s?\d{1,2}(?:\.\d)?\s?점\s?[\])]\s*[.,]?$")
+CIRC = "①②③④⑤⑥⑦⑧⑨⑩"
+ITEM = re.compile(r"^\s*([ㄱ-ㅎ][.)]|[①-⑳]|[-•·▪◦*]\s|\(?[가-하][.)])")
+
+
+def _live(page, name):
+    return [e for lid, _, L in page["layers"] if lid == name for e in L if not e.get("deleted")]
+
+
+def _plain(e):
+    return e["type"] == "text" and not e.get("rot") and not e.get("rise") and e["text"].strip()
+
+
+class _Join:
+    """글상자 번호 묶기(합집합 찾기)"""
+
+    def __init__(self):
+        self.up = {}
+
+    def root(self, a):
+        while self.up.get(a, a) != a:
+            a = self.up[a]
+        return a
+
+    def join(self, a, b):
+        a, b = self.root(a), self.root(b)
+        if a != b:
+            self.up[b] = a
+
+
+def _figures(page, em):
+    """그림 자리(그 안의 이름표는 문항 글이 아니다)"""
+    W, H = page["W"], page["H"]
+    out = []
+    for e in _live(page, "illustrations"):
+        b = edit.bbox(e, W, H)
+        if b[2] - b[0] > 4 * em and b[3] - b[1] > 4 * em:
+            out.append(b)
+    return out
+
+
+def _inside(b, boxes, pad=0.0):
+    cx, cy = 0.5 * (b[0] + b[2]), 0.5 * (b[1] + b[3])
+    return any(q[0] - pad < cx < q[2] + pad and q[1] - pad < cy < q[3] + pad for q in boxes)
+
+
+def _row_box(e):
+    if e["type"] == "obj":
+        return (e["x"], e["y"] - e["up"], edit._right(e), e["y"] + e["down"])
+    return (e["x"], e["y"] - 0.88 * e["size"], edit._right(e), e["y"] + 0.22 * e["size"])
+
+
+def gather(page):
+    """page의 글상자를 문항에 맞게 다시 묶는다. (이은 글상자 수, 넣은 수식 수)"""
+    W, H = page["W"], page["H"]
+    T = [e for e in _live(page, "text") if _plain(e)]
+    if len(T) < 2:
+        return 0, 0
+    em = float(np.median([e["size"] for e in T]))
+    fig = _figures(page, em)
+    blocks = page.get("blocks") or []
+    by = {B["id"]: B for B in blocks}
+    home = {edit._base(m): B["id"] for B in blocks for m in B["members"]}
+    frame = {B["id"]: (B.get("frame"), tuple(B["cell"]) if B.get("cell") else None) for B in blocks}
+    J, new = _Join(), {}
+
+    def of(e):
+        """요소의 글상자 번호. 없으면 제 이름으로 임시 번호"""
+        k = e.get("blk") if e["type"] == "obj" else home.get(edit._base(e["id"]))
+        if k is None and e["type"] != "obj":
+            k = "+" + e["id"]
+            new[k] = e
+            frame.setdefault(k, None)
+        return k
+
+    def same(a, b):
+        """같은 테두리 안인가(임시 글상자는 옆 글을 따른다)"""
+        fa, fb = frame.get(a), frame.get(b)
+        return fa is None or fb is None or fa == fb
+
+    objs = [o for o in edit.inline(page) if o["blk"] and not _inside(_row_box(o), fig)]
+    E = [e for e in T if not _inside(_row_box(e), fig)] + objs
+    if not E:
+        return 0, 0
+    top = np.float64([e["y"] - (e["up"] - 0.25 * (e["up"] + e["down"])) if e["type"] == "obj" else np.nan for e in E])
+    low = np.float64([e["y"] + e["down"] + 0.35 * e["size"] if e["type"] == "obj" else np.nan for e in E])
+    X, R, Y, S = (np.float64(v) for v in zip(*((e["x"], edit._right(e), e["y"], e["size"]) for e in E)))
+    walls = [b for b in (edit.bbox(e, W, H) for n in ("shapes", "rules", "illustrations") for e in _live(page, n)) if b[2] - b[0] < 0.4 * em and b[3] - b[1] > 1.5 * em]
+
+    # 가) 한 줄로 이어진 것
+    for i, a in enumerate(E):
+        gap = X - R[i]
+        level = (np.abs(Y - Y[i]) < 0.35 * np.maximum(S, S[i])) | (top < Y[i]) & (Y[i] < low) | (top[i] < Y) & (Y < low[i])
+        near = np.flatnonzero(level & (X > X[i]) & (gap > -S[i]) & (gap < 2.6 * S[i]))
+        if not len(near):
+            continue
+        k = int(near[np.argmin(X[near])])
+        b, g, sz = E[k], gap[k], max(S[i], S[k])
+        ta, tb = ("" if q["type"] == "obj" else q["text"].strip() for q in (a, b))
+        if tb[:1] and tb[0] in CIRC or ONLY_NUM.match(tb):
+            continue                                        # 다음 선지·다음 문항
+        lim = 2.2 if (ONLY_NUM.match(ta) or ONLY_ITEM.match(ta)) and a["x"] < b["x"] else 2.6 if POINTS.match(tb) else 1.3 if "obj" in (a["type"], b["type"]) else 0.0
+        if g > lim * sz or lim == 0.0:
+            continue
+        if any(R[i] - 2 < 0.5 * (w[0] + w[2]) < X[k] + 2 and w[1] < Y[i] < w[3] for w in walls):
+            continue
+        p, q = of(a), of(b)
+        if p and q and same(J.root(p), J.root(q)):
+            J.join(p, q)
+
+    def rows(ids):
+        """글상자(이은 것)의 줄들"""
+        return edit._line_groups([e for e in E if J.root(of(e) or "") in ids])
+
+    # 나) 문제 글 사이에 따로 놓인 수식 → 글처럼 놓인 수식으로
+    held = {id(r) for o in edit.inline(page) for r in o["refs"]}
+    lone = [(edit.bbox(m, W, H), m) for m in _live(page, "math") if id(m) not in held]
+    lone = [(b, m) for b, m in lone if not _inside(b, fig, 0.6 * em) and not _inside(b, [B["cell"] for B in blocks if B.get("cell")])]
+    tabs = [edit.bbox(g, W, H) for g in _live(page, "shapes") if g["type"] == "group" and isinstance(g.get("table"), dict)]
+    lone = [(b, m) for b, m in lone if not _inside(b, tabs)]            # 표의 칸에 든 수식은 표의 것
+    lone.sort(key=lambda q: q[0][1])
+    groups = {}
+    for e in E:
+        k = of(e)
+        if k:
+            groups.setdefault(J.root(k), []).append(e)
+
+    def head(k):
+        L = edit._line_groups(groups[k])
+        return " ".join(e["text"] for e in L[0] if e["type"] != "obj")
+
+    def body_left(k):
+        """번호를 뺀 글의 왼쪽 끝"""
+        L = edit._line_groups(groups[k])
+        xs = [r[0]["x"] for r in L[1:]] + [e["x"] for e in L[0] if not (e["type"] != "obj" and ONLY_NUM.match(e["text"]))][:1]
+        return min(xs) if xs else L[0][0]["x"]
+
+    def span(k):
+        q = [_row_box(e) for e in groups[k]]
+        return min(b[0] for b in q), min(b[1] for b in q), max(b[2] for b in q), max(b[3] for b in q)
+
+    def choice(k):
+        return any(e["type"] != "obj" and e["text"].strip()[:1] in CIRC for e in groups[k] if e["type"] == "obj" or e["text"].strip())
+
+    n_math = 0
+    for b, m in lone:
+        up = dn = None
+        for k in groups:
+            s = span(k)
+            if choice(k) or frame.get(k) and frame[k][1]:
+                continue
+            if -0.4 * em < b[1] - s[3] < 1.7 * em and s[0] - em < b[0] and (up is None or s[3] > up[0]) and (NUM.match(head(k)) and b[0] < s[0] + 22 * em or b[0] < s[2]):
+                up = (s[3], k)
+            if -0.4 * em < s[1] - b[3] < 1.7 * em and s[0] - em < b[0] < s[2] and (dn is None or s[1] < dn[0]):
+                dn = (s[1], k)
+        if up is None:
+            continue
+        k = up[1]
+        q = dn[1] if dn is not None else None
+        if q is not None and (NUM.match(head(q)) or ITEM.match(head(q)) or not same(k, q) or abs(body_left(q) - body_left(k)) > 1.2 * em):
+            q = None
+        if not NUM.match(head(k)) and q is None:
+            continue
+        m["inl"] = m["id"]
+        m["inl_up"] = 0.5 * (b[3] - b[1]) + 0.33 * em
+        n_math += 1
+        groups[k].append(dict(type="obj", id="@" + m["id"], text=edit.OBJ, x=b[0], y=b[1] + m["inl_up"], w=b[2] - b[0], up=m["inl_up"], down=b[3] - b[1] - m["inl_up"], size=em,
+                              refs=[m], blk=k))
+        if q is not None and q != k:
+            J.join(k, q)
+            r = J.root(k)
+            groups[r] = groups.pop(k) + groups.pop(q)
+
+    # 다) 문제 글이 줄 높이 때문에 위아래로 끊긴 것, <보기> 상자 속의 ㄱ. ㄴ. ㄷ.
+    again = True
+    while again:
+        again = False
+        for k in sorted(groups, key=lambda k: span(k)[1]):
+            if choice(k) or frame.get(k) and frame[k][1]:
+                continue
+            boxed = frame.get(k) and frame[k][0] and re.match(r"^\s*[ㄱ-ㅎ][.)]", head(k))
+            if not (NUM.match(head(k)) or boxed):
+                continue
+            s, xl = span(k), body_left(k)
+            for q in sorted(groups, key=lambda q: span(q)[1]):
+                if q == k or choice(q) or NUM.match(head(q)) or not same(k, q) or (ITEM.match(head(q)) and not boxed) or frame.get(q) and frame[q][1]:
+                    continue
+                z = span(q)
+                first = edit._line_groups(groups[q])[0]
+                last = edit._line_groups(groups[k])[-1]
+                sz = edit._word(first)["size"]
+                if not (0 < first[0]["y"] - last[0]["y"] < 2.0 * em + edit._extra(first)[0] + edit._extra(last)[1]) or abs(sz / edit._word(last)["size"] - 1) > 0.15:
+                    continue
+                if abs(z[0] - (s[0] if boxed else xl)) > (3.0 if boxed else 0.8) * em or any(s[3] - 2 < 0.5 * (w[1] + w[3]) < z[1] + 2 and w[0] < z[0] + em and w[2] > z[0]
+                                                                                            for w in _bars(page, em)):
+                    continue
+                J.join(k, q)
+                r = J.root(k)
+                groups[r] = groups.pop(k) + groups.pop(q)
+                again = True
+                break
+            if again:
+                break
+
+    # 목록을 새로: 맨 위 왼쪽 조각의 글상자 이름으로
+    n = 0
+    for r, L in groups.items():
+        mem = {B["id"] for B in blocks if J.root(B["id"]) == r}
+        ids = [e["id"] for e in L]
+        if not mem:
+            continue
+        if len(mem) == 1 and all(edit._base(i) in home and home[edit._base(i)] in mem for i in ids if not i.startswith("@")) and not any(i.startswith("@") and L[k]["refs"][0].get("inl") for k, i in enumerate(ids)):
+            continue
+        top = min((e for e in L if e["type"] != "obj" and home.get(edit._base(e["id"])) in mem), key=lambda e: (round(e["y"] / em), e["x"]))
+        B = by[home[edit._base(top["id"])]]
+        old = [m for b in blocks if b["id"] in mem for m in b["members"]]
+        more = [i for i, e in zip(ids, L) if i not in old and (not i.startswith("@") or e["refs"][0].get("inl"))]
+        B["members"] = old + more
+        n += len(mem) - 1 + len([i for i in more if not i.startswith("@")])
+        for b in blocks:
+            if b["id"] in mem and b is not B:
+                b["members"] = []
+    blocks[:] = [b for b in blocks if b["members"]]
+    return n, n_math
+
+
+def _bars(page, em):
+    if "_bars" not in page:
+        W, H = page["W"], page["H"]
+        page["_bars"] = [b for b in (edit.bbox(e, W, H) for n in ("shapes", "rules") for e in _live(page, n)) if b[3] - b[1] < 0.4 * em and b[2] - b[0] > 3 * em]
+    return page["_bars"]
+
+
+# ───────────────────────── 선지 ─────────────────────────
+def _move(e, dx, dy):
+    if e["type"] == "text":
+        e["x"] += dx
+        e["y"] += dy
+    elif e["type"] == "math":
+        e["tx"] += dx
+        e["ty"] += dy
+    else:
+        e["xf"] = edit._mul((1, 0, 0, 1, dx, dy), e.get("xf") or (1, 0, 0, 1, 0, 0))
+
+
+class Item:
+    """선지 하나: 번호 조각부터 다음 번호 앞까지"""
+
+    def __init__(self, n, els):
+        self.n, self.els = n, els
+
+    x = property(lambda s: s.els[0]["x"])
+    y = property(lambda s: s.els[0]["y"])
+    size = property(lambda s: s.els[0]["size"])
+    right = property(lambda s: max(edit._right(e) for e in s.els))
+
+    def move(self, dx, dy=0.0):
+        for e in self.els:
+            for r in e["refs"] if e["type"] == "obj" else ():
+                _move(r, dx, dy)
+            e["x"] += dx
+            e["y"] += dy
+
+
+def choice_rows(page, only=None):
+    """선지 묶음들: 묶음마다 줄 목록, 줄마다 Item들. only: 이 글상자의 것만"""
+    T = [e for e in _live(page, "text") if _plain(e)]
+    objs = edit.inline(page)
+    held = {id(r) for o in objs for r in o["refs"]}
+    E = [e for e in T if id(e) not in held] + objs
+    if only is not None:
+        E = [e for e in E if (e["blk"] if e["type"] == "obj" else edit._block_of(page, e["id"])) == only]
+    heads = [e for e in E if e["type"] != "obj" and e["text"].strip()[:1] in CIRC and e["text"].strip()]
+    if not heads or any(len(re.findall("[" + CIRC + "]", e["text"])) > 1 for e in heads):
+        heads = [e for e in heads if len(re.findall("[" + CIRC + "]", e["text"])) == 1]
+    if len(heads) < 3:
+        return []
+    items = []
+    for h in heads:
+        row = sorted((e for e in E if abs(e["y"] - h["y"]) < 0.35 * h["size"] and e["x"] >= h["x"]), key=lambda e: e["x"])
+        mine = [h]
+        for e in row:
+            if e is h:
+                continue
+            if e["type"] != "obj" and e["text"].strip()[:1] in CIRC or e["x"] - edit._right(mine[-1]) > 1.8 * h["size"]:
+                break
+            mine.append(e)
+        items.append(Item(CIRC.index(h["text"].strip()[0]) + 1, mine))
+    items.sort(key=lambda i: (i.y, i.x))
+    used, out = set(), []
+    for a in items:
+        if a.n != 1 or id(a) in used:
+            continue
+        rows, last = [[a]], a
+        while True:
+            want = last.n + 1
+            sz = a.size
+            c = [i for i in items if i.n == want and id(i) not in used and (
+                abs(i.y - last.y) < 0.35 * sz and i.x > last.x and (0 if only is None else -60 * sz) < i.x - last.right < 9 * sz or
+                0.8 * sz < i.y - rows[-1][0].y < 3.6 * sz and abs(i.x - a.x) < 0.8 * sz)]
+            if not c:
+                break
+            i = min(c, key=lambda i: abs(i.y - last.y))
+            if abs(i.y - last.y) < 0.35 * sz:
+                rows[-1].append(i)
+            else:
+                rows.append([i])
+            last = i
+        got = [i for r in rows for i in r]
+        if len(got) >= 3:
+            used |= {id(i) for i in got}
+            out.append(rows)
+    return out
+
+
+def _grid(rows):
+    """줄들에 공통인 첫 자리와 간격 (a, d, 가장 큰 어긋남). 한 줄에 하나씩이면 d=0"""
+    k = np.concatenate([np.arange(len(r)) for r in rows]).astype(float)
+    x = np.float64([i.x for r in rows for i in r])
+    if k.max() == 0:
+        a = float(np.median(x))
+        return a, 0.0, float(np.abs(x - a).max())
+    A = np.stack([np.ones_like(k), k], 1)
+    (a, d), *_ = np.linalg.lstsq(A, x, rcond=None)
+    return float(a), float(d), float(np.abs(A @ (a, d) - x).max())
+
+
+def choices(page):
+    """①~⑤를 한 글상자로 묶고 간격을 똑같이. 돌려주는 값: (묶음 수, 옮긴 선지 수)"""
+    sets = choice_rows(page)
+    if not sets:
+        return 0, 0
+    blocks = page.setdefault("blocks", [])
+    moved = 0
+    # 같은 단에서 한 줄에 같은 수로 놓인 묶음들은 같은 자리에 선다
+    sets.sort(key=lambda s: (s[0][0].x, len(s[0])))
+    fam = []
+    for s in sets:
+        for F in fam:
+            a, b = F[0], s
+            if len(a[0]) == len(b[0]) > 1 and abs(a[0][0].x - b[0][0].x) < 0.5 * a[0][0].size and abs(a[0][1].x - b[0][1].x) < 0.5 * a[0][0].size:
+                F.append(s)
+                break
+        else:
+            fam.append([s])
+    for F in fam:
+        rows = [r for s in F for r in s]
+        sz = F[0][0][0].size
+        a, d, err = _grid(rows)
+        if err < 0.35 * sz:
+            for r in rows:
+                y = float(np.median([i.y for i in r]))
+                for k, i in enumerate(r):
+                    dx, dy = a + k * d - i.x, y - i.y
+                    dy = dy if abs(dy) < 0.12 * sz else 0.0
+                    if abs(dx) > 0.05 or abs(dy) > 0.05:
+                        i.move(dx, dy)
+                        moved += 1
+        # 번호와 값 사이의 빈칸도 고르게
+        near = [(i, i.els[1]["x"] - edit._right(i.els[0])) for r in rows for i in r if len(i.els) > 1 and i.els[0]["text"].strip() in CIRC]
+        if len(near) > 2:
+            g = float(np.median([v for _, v in near]))
+            for i, v in near:
+                if 0.02 * sz < abs(v - g) < 0.3 * sz:
+                    Item(0, i.els[1:]).move(g - v)
+        one = [i.els[0] for r in rows for i in r if len(i.els) == 1 and i.els[0]["text"].count(" ") == 1]
+        if len(one) > 2:
+            w = float(np.median([e.get("wsp", 0.0) for e in one]))
+            for e in one:
+                if abs(e.get("wsp", 0.0) - w) < 0.3 * sz:
+                    e["wsp"] = w
+    home = {edit._base(m): B for B in blocks for m in B["members"]}
+    for s in sets:
+        ids = [e["id"] for r in s for i in r for e in i.els if e["type"] != "obj"]
+        old = []
+        for m in ids:
+            B = home.get(edit._base(m))
+            if B is not None and B not in old:
+                old.append(B)
+        if any(B.get("cell") for B in old):
+            continue
+        frame = old[0].get("frame") if old else None
+        for B in old:
+            B["members"] = [m for m in B["members"] if m not in ids]
+        blocks.append(dict(id="c" + ids[0], members=ids, frame=frame, cell=None, choices=max(len(r) for r in s)))
+    blocks[:] = [b for b in blocks if b["members"]]
+    return len(sets), moved
+
+
+def respace(page, bid, limit):
+    """앱에서 선지를 고친 뒤: 가장 긴 선지가 들어가게 간격을 똑같이 다시 잡는다. limit: 오른쪽 끝"""
+    sets = choice_rows(page, bid)
+    for rows in sets:
+        a, d, err = _grid(rows)
+        if d <= 0:
+            continue
+        sz = rows[0][0].size
+        n = max(len(r) for r in rows)
+        need = max((i.right - i.x + 0.9 * sz for r in rows for i in r[:-1]), default=d)
+        base = getattr(rows[0][0], "_d", d)
+        step = max(base, need)
+        tail = max(i.right - i.x for r in rows if len(r) == n for i in r[-1:])
+        if n > 1 and a + (n - 1) * step + tail > limit:
+            step = max(min(step, (limit - tail - a) / (n - 1)), 0.0)
+            if step < need - 0.6 * sz:          # 그래도 겹치면 제자리에 둔다
+                continue
+        for r in rows:
+            for k, i in enumerate(r):
+                i.move(a + k * step - i.x)
+
+
+# ───────────────────────── 번호·짝 맞추기 ─────────────────────────
+PAIR = re.compile(r"^\s*(\(([가나다라마바])\)|([ㄱㄴㄷㄹㅁ])\.|\[([가나다라마바])\]|([가나다라마바])\.)(?=\s|$)")
+ORDER = {**{c: i for i, c in enumerate("가나다라마바")}, **{c: i for i, c in enumerate("ㄱㄴㄷㄹㅁ")}}
+
+
+def _lines_of(page, B, E):
+    ids = {edit._base(m) for m in B["members"]}
+    return edit._line_groups([e for e in E if (e["type"] == "obj" and (e["blk"] == B["id"])) or (e["type"] != "obj" and edit._base(e["id"]) in ids)])
+
+
+def _near(v, tol):
+    """가까운 값끼리의 가운데값"""
+    out = {}
+    o = sorted(range(len(v)), key=lambda i: v[i])
+    while o:
+        g = [i for i in o if v[i] - v[o[0]] <= tol]
+        for i in g:
+            out[i] = (float(np.median([v[j] for j in g])), len(g))
+        o = [i for i in o if i not in g]
+    return out
+
+
+def unify(page):
+    """한 문항의 글은 한 글꼴이다(사용자: "하나의 글상자는 거의 동일한 글꼴"). 문항 글의 셋 중 둘이 넘는 글꼴과 크기를, 튀는 긴 토막에 입힌다.
+    짧은 낱말(굵게·밑줄로 강조한 것)과 점수는 두고, '3. 그림은'처럼 번호가 붙은 토막은 번호를 떼어 다른 번호의 모양으로. 고친 수"""
+    T = {edit._base(e["id"]): e for e in _live(page, "text") if _plain(e)}
+    nums = {}
+    for e in T.values():
+        if ONLY_NUM.match(e["text"]) and "." in e["text"]:
+            nums.setdefault(id(e["face"]), []).append(e)
+    num = max(nums.values(), key=len)[0] if nums and max(map(len, nums.values())) > 1 else None
+    layer = next(L for lid, _, L in page["layers"] if lid == "text")
+    body, n = {}, 0
+    for e in T.values():
+        body[id(e["face"])] = body.get(id(e["face"]), 0) + len(e["text"])
+    for B in page.get("blocks") or []:
+        if B.get("cell") or B.get("choices"):
+            continue
+        E = [T[b] for b in dict.fromkeys(edit._base(m) for m in B["members"]) if b in T]
+        if not E or not any(NUM.match(e["text"]) for e in E):
+            continue
+        W = [e for e in E if not ONLY_NUM.match(e["text"]) and not POINTS.match(e["text"])]
+        use = {}
+        for e in W:
+            use[id(e["face"])] = use.get(id(e["face"]), 0) + len(e["text"])
+        if not use:
+            continue
+        top = max(use, key=use.get)
+        if use[top] < 0.55 * sum(use.values()) or body[top] < 0.3 * sum(body.values()):
+            continue
+        ref = max((e for e in W if id(e["face"]) == top), key=lambda e: len(e["text"]))
+        for e in W:
+            t = e["text"].strip()
+            if id(e["face"]) == top or len(t) < 8 or abs(e["size"] / ref["size"] - 1) > 0.15 or not all(ref["face"].supports(c) for c in t if c != " "):
+                continue
+            m = re.match(r"\s*(\d{1,2}\.)\s+", e["text"])
+            if m and num is not None:
+                x = edit.char_layout(e)[0][m.end()][0]
+                r = edit._right(e)
+                h = dict(num, id=e["id"] + ":n", text=m.group(1), x=e["x"], y=e["y"], wsp=0.0, fit=None)
+                layer.insert(next(i for i, q in enumerate(layer) if q is e), h)
+                B["members"].append(h["id"])
+                e["text"], e["x"] = e["text"][m.end():], x
+            r = edit._right(e)
+            e.update(face=ref["face"], size=ref["size"], bgr=ref["bgr"], wsp=0.0, fit=None)
+            k = e["text"].strip().count(" ")
+            if k and abs(r - edit._right(e)) / k < 0.3 * e["size"]:
+                e["wsp"] = (r - edit._right(e)) / k
+            n += 1
+    return n
+
+
+def align(page):
+    """같은 단의 1. 2. 3.: 번호의 왼쪽 끝끼리, 본문의 왼쪽 끝끼리 똑같이(사용자: "번호가 확실히 나오는 글상자들끼리 위치 정렬"). 옮긴 줄 수"""
+    T = [e for e in _live(page, "text") if _plain(e)]
+    objs = edit.inline(page)
+    held = {id(r) for o in objs for r in o["refs"]}
+    E = [e for e in T if id(e) not in held] + objs
+    Q = []
+    for B in page.get("blocks") or []:
+        if B.get("cell") or B.get("choices"):
+            continue
+        L = _lines_of(page, B, E)
+        if not L or L[0][0]["type"] == "obj" or not re.match(r"^\s*\d{1,2}\.(\s|$)", L[0][0]["text"]):
+            continue
+        Q.append((B, L))
+    if len(Q) < 2:
+        return 0
+    em = float(np.median([L[0][0]["size"] for _, L in Q]))
+    n = 0
+
+    def put(items, tol):
+        """[(지금 x, 옮길 요소들)] → 가까운 것끼리 한 x로"""
+        nonlocal n
+        for i, (x, k) in _near([q[0] for q in items], tol).items():
+            if k > 1 and 0.05 < abs(x - items[i][0]):
+                Item(0, items[i][1]).move(x - items[i][0])
+                n += 1
+    put([(L[0][0]["x"], [L[0][0]]) for _, L in Q], 0.5 * em)
+    body = []
+    for _, L in Q:
+        if ONLY_NUM.match(L[0][0]["text"]) and len(L[0]) > 1:
+            body.append((L[0][1]["x"], L[0][1:]))
+            body += [(r[0]["x"], r) for r in L[1:] if r[0]["type"] != "obj" and abs(r[0]["x"] - L[0][1]["x"]) < 0.5 * em]
+    put(body, 0.5 * em)
+    return n
+
+
+def pairs(page):
+    """서로 대응되는 (가)·(나), ㄱ.·ㄴ.·ㄷ.의 글꼴·굵기·크기를 하나로, 나란한 것은 줄도 맞춘다. 고친 수.
+    크기가 12% 넘게 다르거나 색이 다르면 일부러 달리 찍은 것일 수 있으므로 그대로 둔다. 글 내용은 손대지 않는다"""
+    T = [e for e in _live(page, "text") if _plain(e)]
+    if not T:
+        return 0
+    use = {}
+    for e in T:
+        use[id(e["face"])] = use.get(id(e["face"]), 0) + len(e["text"])
+    A = []
+    for e in T:
+        m = PAIR.match(e["text"])
+        if m:
+            c = next(g for g in m.groups()[1:] if g)
+            A.append((ORDER[c], re.sub("[가-힣ㄱ-ㅎ]", "@", m.group(1)), len(e["text"].strip()) == len(m.group(1)), e))
+    A.sort(key=lambda a: (a[3]["y"], a[3]["x"]))
+    done, n = set(), 0
+    for k, a in enumerate(A):
+        if a[0] != 0 or id(a[3]) in done:
+            continue
+        g = [a]
+        for b in A[k + 1:] + A[:k]:
+            s = a[3]["size"]
+            p = g[-1][3]
+            if b[0] == len(g) and b[1:3] == a[1:3] and id(b[3]) not in done and b[3]["y"] > a[3]["y"] - 0.6 * s and \
+                    (abs(b[3]["y"] - p["y"]) < 0.6 * s or abs(b[3]["x"] - p["x"]) < 1.2 * s and b[3]["y"] - p["y"] < 14 * s):
+                g.append(b)
+        if len(g) < 2:
+            continue
+        L = [q[3] for q in g]
+        done |= {id(e) for e in L}
+        s = float(np.median([e["size"] for e in L]))
+        if max(abs(e["size"] / s - 1) for e in L) > 0.12 or max(float(np.abs(np.asarray(e["bgr"], float) - np.asarray(L[0]["bgr"], float)).max()) for e in L) > 60:
+            continue
+        votes = {}
+        for e in L:
+            votes[id(e["face"])] = votes.get(id(e["face"]), 0) + 1
+        face = max((e["face"] for e in L), key=lambda f: (votes[id(f)], use[id(f)]))
+        for e in L:
+            if (e["face"] is face and abs(e["size"] - s) < 0.01) or not all(face.supports(c) for c in e["text"] if c != " "):
+                continue
+            r = edit._right(e)
+            e["face"], e["size"] = face, s
+            w = e["text"].strip().count(" ")
+            d = (r - edit._right(e)) / w if w else 0.0
+            if w and abs(d) < 0.15 * s:
+                e["wsp"] = e.get("wsp", 0.0) + d
+            e["fit"] = None
+            n += 1
+        for key, other in (("y", "x"), ("x", "y")):
+            v = [e[key] for e in L]
+            if np.ptp(v) < 0.4 * s and np.ptp(v) > 0.05:
+                m = float(np.median(v))
+                for e in L:
+                    e[key] = m
+                n += 1
+    return n

@@ -89,6 +89,12 @@ def run(texts, maths, images, pools, gray, u, W, H, read, S):
             if not v or v["conf"] < 82:
                 continue
             t = re.sub(r"\s+", " ", " ".join(v["words"])).strip()
+            head = min(E, key=lambda e: e["x"])["text"].lstrip()[:1]
+            if head and head in ranked.CIRC and t[0] not in ranked.CIRC:      # 선지 번호는 줄 읽기가 자주 빠뜨린다('⑤ ㄱ, ㄴ, ㄷ')
+                if E[0]["face"].supports(head) and old["face"].supports(head):
+                    t = head + " " + re.sub(r"^[0-9@©®OQ(]{1,2}\)? (?=\S)", "", t)
+                else:
+                    continue
             a, n = [flat(e["text"]) for e in sorted(E, key=lambda e: e["x"])], flat(t)
             if len(n) < 2 or not sweep.GOOD.fullmatch(t) or not all(old["face"].supports(c) for c in t if c != " "):
                 continue

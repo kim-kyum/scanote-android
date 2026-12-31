@@ -41,6 +41,7 @@ class Page(
     var onQuick: Boolean = false,         // 지금 스캔 보기와 필기가 빠른 스캔의 좌표다(다듬은 스캔으로 아직 옮기지 않음)
     var inkOnScan: Boolean = false,       // 변환이 끝난 뒤에도 스캔 보기에 필기를 보인다(더 보기에서 켠다)
     var quickTried: Boolean = false,      // 바로 스캔을 시작했는데 끝을 못 봤다(그 사이 앱이 꺼졌다) → 다시 돌리지 않는다
+    var turn: Long = 0,                   // 이 쪽이 든 문서의 변환을 시작한 때(대기 차례). 다 변환하면 0
     var flat: Boolean = false,            // 이미 편 그림(두 쪽 나누기로 생긴 반쪽): 다시 종이를 찾아 펴지 않는다(안쪽 상자를 종이로 잡아 바깥이 잘리던 것)
 ) {
     /** 변환하지 않고 그대로 쓰는 쪽(불러온 PDF, 빈 노트) */
@@ -70,7 +71,7 @@ class Page(
         .put("id", id).put("status", status).put("bg", bg).put("message", message)
         .put("w", widthPx).put("h", heightPx).put("sec", seconds).put("lines", textLines).put("tries", tries).put("scan", scanReady)
         .put("kind", kind).put("paper", paper).put("pdf", pdfName).put("pi", pdfIndex)
-        .put("spread", spread).put("spreadAsked", spreadAsked).put("flat", flat)
+        .put("spread", spread).put("spreadAsked", spreadAsked).put("flat", flat).put("turn", turn)
         .put("qw", quickW).put("qh", quickH).put("onQuick", onQuick).put("inkOnScan", inkOnScan).put("qt", quickTried)
 
     companion object {
@@ -91,7 +92,7 @@ class Page(
             o.optString("message"), o.optInt("w"), o.optInt("h"), o.optDouble("sec", 0.0), o.optInt("lines"), o.optInt("tries"), o.optBoolean("scan"),
             o.optString("kind", KIND_PHOTO), o.optString("paper"), o.optString("pdf"), o.optInt("pi"),
             o.optDouble("spread", 0.0), o.optBoolean("spreadAsked"),
-            o.optInt("qw"), o.optInt("qh"), o.optBoolean("onQuick"), o.optBoolean("inkOnScan"), o.optBoolean("qt"), o.optBoolean("flat"),
+            o.optInt("qw"), o.optInt("qh"), o.optBoolean("onQuick"), o.optBoolean("inkOnScan"), o.optBoolean("qt"), o.optLong("turn"), o.optBoolean("flat"),
         )
     }
 }

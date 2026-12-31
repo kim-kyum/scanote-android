@@ -30,9 +30,109 @@ import org.json.JSONObject
 const val OBJ_CHAR = '\uFFFC'
 
 /** 커서가 움직이면 알려 주는 글 칸(막대의 굵게·기울임 표시를 맞춘다) */
+/** 쪽 위에 바로 고치는 글 칸(1062, 사용자: "회색으로 생기게 하지 말고, 그냥 진짜 편집을").
+ *  고치기 전에는 커서만 보이고 글은 쪽의 것이 그대로 비친다. 고치기 시작하면 쪽과 같은 자리·글꼴·색으로 글자의 윤곽을 직접 그린다
+ *  (글 칸이 그리는 글씨는 기기에 따라 옅은 회색이 되었다) */
 class PeEdit(ctx: android.content.Context) : EditText(ctx) {
     var onCursor: (() -> Unit)? = null
+    var ink = Color.BLACK
+    var paper = Color.WHITE
+
+    /** 글을 고쳤다: 이제부터 쪽의 글을 덮고 새 글을 그린다 */
+    var live = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+
+    /** 이 글이 본디 놓여 있던 자리(이 칸의 좌표): 새 글을 그리기 전에 종이색으로 덮는다. 칸 전체를 덮으면 옆의 다른 글·수식까지 가려진다 */
+    var cover: () -> List<RectF> = { emptyList() }
+
+    init {
+        background = null
+        // 줄은 낱말 사이에서만 바뀐다(한글 낱말 가운데서 끊기지 않게)
+        if (android.os.Build.VERSION.SDK_INT >= 33) setLineBreakWordStyle(android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE)
+        paintFlags = paintFlags or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
+        setTextColor(Color.TRANSPARENT)
+        highlightColor = (Ui.SELECT_PALE and 0xFFFFFF) or 0x70000000
+    }
+
+    /** 첫 줄의 기준선이 놓일 자리(부모 좌표). 키 큰 수식이 끼어 줄이 높아져도 쪽의 글과 어긋나지 않게 맞춘다 */
+    var baseAt = Float.NaN
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        val q = layout ?: return
+        if (!baseAt.isNaN()) translationY = baseAt - t - totalPaddingTop - q.getLineBaseline(0)
+    }
+
     override fun onSelectionChanged(a: Int, b: Int) { super.onSelectionChanged(a, b); onCursor?.invoke() }
+
+    override fun onDraw(c: Canvas) {
+        if (live) {
+            val f = Paint().apply { color = paper }
+            for (r in cover()) c.drawRect(r, f)
+            layout?.let { l ->
+                val x0 = totalPaddingLeft.toFloat(); val y0 = totalPaddingTop.toFloat()
+                for (i in 0 until l.lineCount) if (l.getLineRight(i) > l.getLineLeft(i))
+                    c.drawRect(x0 + l.getLineLeft(i), y0 + l.getLineTop(i), x0 + l.getLineRight(i), y0 + l.getLineBottom(i), f)
+            }
+        }
+        quiet = true
+        try { super.onDraw(c) } finally { quiet = false }
+        if (live) drawInk(c)
+    }
+
+    private fun drawInk(c: Canvas) {
+        val l = layout ?: return
+        val t = text ?: return
+        c.save()
+        c.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        val p = TextPaint()
+        val path = android.graphics.Path()
+        for (ln in 0 until l.lineCount) {
+            val y = l.getLineBaseline(ln)
+            var i = l.getLineStart(ln)
+            val end = l.getLineVisibleEnd(ln)
+            while (i < end) {
+                val j = t.nextSpanTransition(i, end, android.text.style.CharacterStyle::class.java)
+                val x = l.getPrimaryHorizontal(i)
+                p.set(paint); p.color = ink; p.bgColor = 0; p.baselineShift = 0
+                var obj: ReplacementSpan? = null
+                for (s in t.getSpans(i, j, android.text.style.CharacterStyle::class.java)) {
+                    if (t.getSpanStart(s) >= j || t.getSpanEnd(s) <= i) continue
+                    if (s is ReplacementSpan) obj = s else if (s !is android.text.style.UnderlineSpan) s.updateDrawState(p)
+                }
+                if (obj != null) obj.draw(c, t, i, j, x, l.getLineTop(ln), y, l.getLineBottom(ln), p)
+                else {
+                    val str = t.subSequence(i, j).toString()
+                    val w = p.measureText(str)
+                    val base = (y + p.baselineShift).toFloat()
+                    if (p.bgColor != 0) c.drawRect(x, y - 0.88f * p.textSize, x + w, y + 0.22f * p.textSize, Paint().apply { color = p.bgColor })
+                    p.getTextPath(str, 0, str.length, x, base, path)
+                    val f = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.color; style = Paint.Style.FILL }
+                    c.drawPath(path, f)
+                    val line = maxOf(1f, 0.05f * p.textSize)
+                    if (p.isUnderlineText) c.drawRect(x, base + 0.12f * p.textSize, x + w, base + 0.12f * p.textSize + line, f)
+                    if (p.isStrikeThruText) c.drawRect(x, base - 0.3f * p.textSize, x + w, base - 0.3f * p.textSize + line, f)
+                }
+                i = j
+            }
+        }
+        c.restore()
+    }
+
+    companion object {
+        /** 글 칸이 스스로 그리는 동안: 글자는 보이지 않게 하고 커서와 고른 자리만 그리게 한다 */
+        var quiet = false
+    }
+}
+
+/** 쪽에 찍힌 빈칸 너비(쪽 좌표) 그대로: 글 칸을 열어도 글자가 옆으로 움직이지 않는다 */
+class GapSpan(private val w: Float, private val px: () -> Float) : MetricAffectingSpan() {
+    override fun updateMeasureState(p: TextPaint) {
+        p.textScaleX = 1f
+        val a = p.measureText(" ")
+        if (a > 0f) p.textScaleX = (w * px() / a).coerceIn(0.02f, 40f)
+    }
+    override fun updateDrawState(p: TextPaint) = updateMeasureState(p)
 }
 
 /** 고치면서 바꾼 글자 모양 하나(굵게, 색, 크기 …). px: 쪽 좌표 1이 화면 몇 px인지 */
@@ -61,6 +161,7 @@ class FmtSpan(val key: String, val value: Any?, private val face: Typeface?, pri
             "st" -> p.isStrikeThruText = value == true
             "hl" -> p.bgColor = (value as? String)?.let { Color.parseColor(it) } ?: 0
         }
+        if (PeEdit.quiet) { p.color = Color.TRANSPARENT; p.bgColor = 0; p.isUnderlineText = false; p.isStrikeThruText = false }
     }
 }
 
@@ -69,15 +170,19 @@ class ObjSpan(private val bmp: Bitmap?, private val w: Float, private val up: Fl
     override fun getSize(p: Paint, t: CharSequence?, a: Int, b: Int, fm: Paint.FontMetricsInt?): Int {
         val k = px()
         fm?.let { it.ascent = minOf(it.ascent, (-up * k).toInt()); it.top = it.ascent; it.descent = maxOf(it.descent, (down * k).toInt()); it.bottom = it.descent }
-        return (w * k).toInt()
+        return Math.round(w * k)
     }
 
     override fun draw(c: Canvas, t: CharSequence?, a: Int, b: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+        if (PeEdit.quiet) return
         val k = px()
-        val r = RectF(x, y - up * k, x + w * k, y + down * k)
-        if (bmp != null) c.drawBitmap(bmp, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
+        val r = RectF(x - PAD * k, y - (up + PAD) * k, x + (w + PAD) * k, y + (down + PAD) * k)
+        // 가장자리가 잘리지 않게 조금 넓게 오려 와 곱해 그린다(흰 바탕이 옆 글자를 가리지 않는다)
+        if (bmp != null) c.drawBitmap(bmp, null, r, Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY) })
         else c.drawRect(r, Paint().apply { color = Ui.SELECT_PALE })
     }
+
+    companion object { const val PAD = 2.5f }
 }
 
 object Fmt {

@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 import edit
 import formula
 
-FORMULA = re.compile(r"[a-z]{1,2}|[a-z][′']{0,2}\((?:[a-z]|\d{1,2})\)|[a-z]\s*=\s*[−-]?\s*\d*[a-z]?[²³]?(?:\s*[+−-]\s*\d*[a-z]?[²³]?){0,3}|[A-Z]")      # 한글 없는 짧은 식: ab, f′(x), x = 1, 원점 O
+FORMULA = re.compile(r"(?:[a-z][′']{0,2}\((?:[a-z]|[−-]?\d{1,2})\)){1,3}\s*[<>=≤≥]\s*[−-]?\s*\d{1,2}|[a-z][²³]|[a-z]\s*=\s*[a-z][′']{0,2}\([a-z]\)|[a-z]{1,2}|[a-z][′']{0,2}\((?:[a-z]|\d{1,2})\)|[a-z]\s*=\s*[−-]?\s*\d*[a-z]?[²³]?(?:\s*[+−-]\s*\d*[a-z]?[²³]?){0,3}|[A-Z]")      # 한글 없는 짧은 식: ab, f′(x), x = 1, 원점 O
 TWO = re.compile(r"[A-Za-zα-ω]")
 ONE = re.compile(r"(?<![A-Za-z.'’/·])[A-Za-zα-ω](?![A-Za-z'’/])|(?<![A-Za-z.'’/·0-9])[a-z](?=[a-z](?![A-Za-z'’/]))|(?<=[a-z])(?<![A-Za-z.'’/·0-9][a-z])[a-z](?![A-Za-z'’/])")      # 홀로 선 글자와 두 글자 곱(ab)
 

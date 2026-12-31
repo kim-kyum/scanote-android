@@ -89,4 +89,16 @@ def other(d):
 p = page(other)
 L, g, at = badge.find(p, 1.0, p)
 check("글자·번호·네모·타원·막대는 그대로", sorted(b["x"] // 100 for b in L) == [8, 10] and (g[:540] == p[:540]).all(), str([(b["x"], b["y"], b["w"], b["h"], b["fill"] is not None) for b in L]))
+
+
+def digits(d):                                                                            # 흐릿한 보고서의 숫자들(1061이 둥근 네모로 읽은 것)
+    for i, t in enumerate(("250 mL", "300번", "60 °C, 80 °C", "80 °C의", "동안", "0.80 g", "(60)", "800 m")):
+        d.text((90 + 380 * (i % 4), 120 + 90 * (i // 4)), t, font=F(34), fill=(40, 40, 40))
+        d.text((90 + 380 * (i % 4), 420 + 90 * (i // 4)), t, font=F(28), fill=(70, 70, 70))
+
+
+for blur in (1.2, 2.2, 3.0):
+    p = page(digits, blur)
+    L, g, at = badge.find(p, 1.0, p)
+    check(f"흐린 숫자는 이름표가 아님({blur})", not L and (g == p).all(), str([(b["x"], b["y"], b["w"], b["h"]) for b in L]))
 sys.exit(bad > 0)

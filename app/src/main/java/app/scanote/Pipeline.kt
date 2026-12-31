@@ -300,7 +300,8 @@ object Engine {
         page.message = why
         Store.save(doc)
         notify(doc, page)
-        if (runKey == key) side.execute { if (runKey == key) Pipeline.stop(app) }
+        val run = runStart
+        if (runKey == key) side.execute { if (runKey == key && runStart == run) Pipeline.stop(app) }   // 그 사이 다시 시작한 변환은 멈추지 않는다
     }
 
     /** 대기 중인 쪽 수(문서 전체) */
@@ -330,8 +331,8 @@ object Engine {
             left.delete()
             if (!updated) pref.edit().putInt("quick_bad", pref.getInt("quick_bad", 0) + 1).apply()
         }
-        // 변환하다 끊긴 쪽(시작한 적이 있는 쪽)은 맨 뒤로: 그 쪽이 문제였다면 나머지부터 끝낸다
-        val rest = Store.all(ctx).flatMap { d -> d.pages.map { d to it } }.sortedBy { (_, p) -> if (p.tries > 0) 1 else 0 }
+        // 변환하다 끊긴 쪽도 제 차례 그대로 이어 간다. 다만 두 번째로 끊긴 것이면 아래에서 그만둔다
+        val rest = Store.all(ctx).sortedWith(compareBy({ d -> d.pages.filter { it.turn > 0 && it.status != Page.STATUS_FAILED }.minOfOrNull { it.turn } ?: Long.MAX_VALUE }, { it.created })).flatMap { d -> d.pages.map { d to it } }
         for ((d, p) in rest) {
             if (p.status != Page.STATUS_QUEUED && p.status != Page.STATUS_RUNNING) continue
             if (updated) { p.tries = 0; p.quickTried = false }
@@ -383,13 +384,38 @@ object Engine {
         }
     }
 
-    // 기다리는 변환 일. 일꾼은 차례가 올 때 이 줄의 맨 앞 것을 꺼내 한다 → front로 넣은 쪽이 다음 차례가 된다
-    private val order = java.util.ArrayDeque<() -> Unit>()
+    // 기다리는 변환 일. 일꾼은 차례가 올 때마다 여기서 가장 앞선 것을 고른다(1062): 먼저 시작한 문서가 먼저, 문서 안에서는 쪽 차례대로.
+    // 멈췄다 다시 변환한 쪽, 두 쪽으로 나눈 쪽도 제 문서의 제자리로 돌아간다(줄 끝에 서거나 남의 문서 앞으로 끼어들지 않는다)
+    private class Wait(val doc: Doc, val page: Page, val job: () -> Unit)
+    private val order = ArrayList<Wait>()
+    private val again = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()      // 멈추는 중에 다시 변환을 누른 쪽
 
-    /** front: 대기 줄 맨 앞에(지금 변환 중인 쪽 바로 다음). 두 쪽 나누기로 생긴 쪽 등 사용자가 지금 보는 쪽 */
-    fun enqueue(ctx: Context, doc: Doc, page: Page, manual: Boolean = true, front: Boolean = false) {
+    private fun next(): Wait? = synchronized(order) {
+        order.minWithOrNull(compareBy<Wait>({ it.page.turn }, { it.doc.created }, { it.doc.id }, { it.doc.pages.indexOf(it.page) }))?.also { order.remove(it) }
+    }
+
+    /** 문서가 변환을 시작한 때를 쪽마다 적어 둔다. 아직 끝나지 않은 쪽이 있는 문서에 더한 쪽은 그 문서의 차례를 따른다 */
+    private fun turn(doc: Doc, page: Page) {
+        if (page.turn > 0) return
+        val busy = doc.pages.filter { it !== page && it.turn > 0 && (it.status == Page.STATUS_QUEUED || it.status == Page.STATUS_RUNNING || it.status == Page.STATUS_ASK) }
+        page.turn = busy.minOfOrNull { it.turn } ?: System.currentTimeMillis()
+    }
+
+    fun enqueue(ctx: Context, doc: Doc, page: Page, manual: Boolean = true) {
         val key = doc.id + "/" + page.id
-        if (!synchronized(queued) { queued.add(key) }) {
+        turn(doc, page)
+        val (fresh, late) = synchronized(queued) {
+            if (queued.add(key)) true to false
+            else false to (runKey == key && stopped.containsKey(key)).also { if (it) again.add(key) }
+        }
+        if (!fresh) {
+            if (late) {       // 아직 멈추는 중이다: 다 멈추면 제 차례에 다시
+                page.status = Page.STATUS_QUEUED
+                page.message = "변환 대기 중"
+                Store.save(doc)
+                notify(doc, page)
+                return
+            }
             if (runKey != key && (stopped.remove(key) != null || page.status == Page.STATUS_ASK)) {   // 기다리다 멈춘 쪽, 나눌지 답한 쪽: 줄에는 아직 서 있다
                 page.status = Page.STATUS_QUEUED
                 page.message = "변환 대기 중"
@@ -480,13 +506,22 @@ object Engine {
                 page.message = FAILED
                 note(page.dir(doc), android.util.Log.getStackTraceString(e))
             } finally {
-                if (runKey == key) runKey = null
                 synchronized(progressMap) { progressMap.remove(key) }
                 stopped[key]?.let { if (page.status != Page.STATUS_DONE) { page.status = Page.STATUS_FAILED; page.message = it } }
                 page.tries = 0
                 CrashLog.context = ""
                 CrashLog.mark(app, null)
-                synchronized(queued) { queued.remove(key) }
+                if (page.status == Page.STATUS_DONE) page.turn = 0
+                val redo = synchronized(queued) {
+                    if (runKey == key) runKey = null
+                    queued.remove(key)
+                    again.remove(key)
+                }
+                // 멈추는 중에(또는 줄에서 빠지는 바로 그때) 다시 변환을 누른 쪽: 제 차례에 다시 선다
+                if ((redo || page.status == Page.STATUS_QUEUED) && page.status != Page.STATUS_DONE && Store.get(app, doc.id)?.page(page.id) != null) {
+                    held = true
+                    enqueue(app, doc, page)
+                }
                 if (Store.get(app, doc.id)?.page(page.id) != null) {
                     Store.save(doc)
                     if (!held) Outbox.add(app, doc, page)   // 인식 고치기용 자료(설정에서 끌 수 있음)
@@ -495,8 +530,8 @@ object Engine {
                 main.post { ConvertService.sync(app) }
             }
         }
-        synchronized(order) { if (front) order.addFirst(job) else order.addLast(job) }
-        worker.execute { synchronized(order) { order.pollFirst() }?.invoke() }
+        synchronized(order) { order.add(Wait(doc, page, job)) }
+        worker.execute { next()?.job?.invoke() }
     }
 
     /** 백그라운드에서 일을 하고 결과를 메인 스레드로 돌려준다(내보내기 등). 변환과 같은 줄에 서지 않도록 따로 돈다. */

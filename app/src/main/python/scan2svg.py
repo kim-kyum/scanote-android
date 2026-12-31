@@ -12023,6 +12023,16 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 뒷토막 잇기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
+        import slips
+        n_ = slips.run(texts, maths, font_, sys.modules[__name__])
+        if n_:
+            log(f"    흔한 잘못 읽기를 고침: {' · '.join(n_)[:200]}")
+        n_ = slips.numbers(texts), slips.level(texts)
+        if any(n_):
+            log(f"    문항 번호 {n_[0]}개의 글꼴과 {n_[1]}토막의 크기를 쪽의 것으로")
+    except Exception as e:
+        log(f"    ! 잘못 읽기 고치기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
         import variables
         light_ = bool(maths) and "latinmodern" in str(maths[0].get("font", "")).lower()
         if font_:
@@ -12274,6 +12284,28 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                        frame=tb2id.get(B["table"]) if B.get("table") is not None else fk2id.get(B["frame"]),
                        cell=B.get("cell"))
                   for bi, B in enumerate(blocks) if mem[bi]]
+    # 문항을 한 글상자로, ①~⑤는 한 묶음·같은 간격으로, 닮은 네모·원은 줄과 간격을 맞춰(1062)
+    try:
+        import questions
+        import stations
+        pg_ = dict(W=W, H=H, layers=layers, blocks=blocks_out)
+        n_ = stations.settle(pg_)
+        if n_[1]:
+            log(f"    닮은 도형 {n_[0]}묶음의 줄과 간격을 맞춤({n_[1]}개)")
+        n_ = questions.choices(pg_)
+        if n_[0]:
+            log(f"    선지 {n_[0]}묶음, 간격 맞춘 선지 {n_[1]}개")
+        n_ = questions.gather(pg_)
+        if any(n_):
+            log(f"    나뉘어 있던 문항 글 {n_[0]}조각과 따로 놓인 수식 {n_[1]}개를 제 글상자로")
+        n_ = questions.unify(pg_)
+        if n_:
+            log(f"    한 문항 안에서 글꼴이 튀던 {n_}토막을 그 문항의 글꼴로")
+        n_ = questions.align(pg_), questions.pairs(pg_)
+        if any(n_):
+            log(f"    번호 있는 글상자 {n_[0]}줄을 나란히, 짝인 (가)·(나)·ㄱ·ㄴ {n_[1]}곳을 한 모양으로")
+    except Exception as e:
+        log(f"    ! 문항 묶기 실패({type(e).__name__}: {str(e)[:80]})")
     stats["blocks"] = len(blocks_out)
     if pic_at is not None:
         flat = np.where(pic_at[..., None], pic_src, flat)

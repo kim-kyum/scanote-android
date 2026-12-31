@@ -707,7 +707,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun keepWhole(p: Page) {
         p.spreadAsked = true
-        if (p.status == Page.STATUS_ASK) Engine.enqueue(this, doc, p, front = p === current()) else Store.save(doc)
+        if (p.status == Page.STATUS_ASK) Engine.enqueue(this, doc, p) else Store.save(doc)
         main.post { askNext() }
     }
 
@@ -999,14 +999,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             files.forEach { it.delete() }
             shownPage = null
             Store.deletePage(doc, p)
-            // 보고 있던 쪽이면 나눈 두 쪽을 대기 줄 맨 앞에(왼쪽 → 오른쪽 차례). 앞에 넣으므로 오른쪽을 먼저 넣는다
-            if (mine) {
-                Engine.enqueue(this, doc, b, front = true)
-                Engine.enqueue(this, doc, a, front = true)
-            } else {
-                Engine.enqueue(this, doc, a)
-                Engine.enqueue(this, doc, b)
-            }
+            a.turn = p.turn; b.turn = p.turn      // 나누기 전 쪽의 차례를 그대로 물려받는다
+            Engine.enqueue(this, doc, a)
+            Engine.enqueue(this, doc, b)
             refreshStrip()
             showPage(if (mine) at else doc.pages.indexOfFirst { it.id == seen }.coerceAtLeast(0))
             if (mine) Ui.toast(this, "두 쪽으로 나눴어요. 변환은 뒤에서 이어져요")
@@ -1033,7 +1028,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                     saveInkNow()
                     val a = Store.addPage(doc, out, at + 1)
                     a.flat = true   // 이미 편 스캔이다
-                    Engine.enqueue(this, doc, a, front = true)
+                    Engine.enqueue(this, doc, a)
                     refreshStrip()
                     showPage(at + 1)
                     Ui.toast(this, "손글씨를 지운 쪽을 바로 뒤에 만들었어요. 원래 쪽은 그대로 있어요")

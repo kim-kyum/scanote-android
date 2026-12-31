@@ -8,6 +8,7 @@ import numpy as np
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "app", "src", "main", "python"))
+import edit
 import joints
 import lastlook
 import nodes
@@ -102,6 +103,17 @@ g = draw(e)
 e[0]["text"] = "distance. the longer"
 onebox.colons(e, g)
 ok("쌍점", e[0]["text"] == "distance: the longer" and e[1]["text"] == "the end. A new")
+e = [T("distance: the longer", 100, 200), T("flowers, she does not", 100, 300)]
+g = draw(e)
+r_ = edit._right(e[0])
+e[0]["text"] = "distance the longer"
+e[0]["wsp"] = (r_ - edit._right(e[0])) / 2               # 다시 읽은 줄은 폭을 띄어쓰기가 떠안는다
+k_ = edit.char_layout(e[1])[0][11]                       # 흐린 'e'의 오른쪽이 끊겨 두 점만 남은 모습
+g[int(300 - 0.62 * 30):304, int(k_[1] - 0.25 * (k_[1] - k_[0])):int(k_[1]) + 1] = 255
+for y_ in (284, 297):
+    g[y_:y_ + 4, int(k_[1]) - 5:int(k_[1]) - 1] = 0
+onebox.dots(e, g)
+ok("점 두 개라도 글자 조각이면 쌍점이 아님", ":" in e[0]["text"] and ":" not in e[1]["text"])
 e = [T("direction", 100, 200), T("in one place", 100, 300)]
 g = draw(e)
 e[0].update(text="dir ection", wsp=-3.0)

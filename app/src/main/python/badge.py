@@ -70,7 +70,7 @@ def find(flat, u, raw=None):
             if b is None:
                 continue
             b["score"] = s
-            (got if s >= 0.93 and better else loose).append(b)
+            (got if s >= 0.93 and better and b.get("ring", 1.0) > 0.9 else loose).append(b)
     def new(b, L):
         return not any(abs(b["x"] + b["w"] / 2 - o["x"] - o["w"] / 2) < 0.4 * o["w"] and abs(b["y"] + b["h"] / 2 - o["y"] - o["h"] / 2) < 0.6 * o["h"] for o in L)
     out = []
@@ -79,7 +79,7 @@ def find(flat, u, raw=None):
             out.append(b)
     # 테두리가 끊기거나 그늘이 붙어 모양이 덜 맞는 것도 또렷한 형제가 있으면 한 벌이다
     for b in sorted(loose, key=lambda b: -b["score"]):
-        if new(b, out) and any(_kin(b, o, 0.16) for o in out if o["score"] >= 0.93):
+        if new(b, out) and any(_kin(b, o, 0.16) for o in out if o["score"] >= 0.93 and o.get("ring", 1.0) > 0.9):
             out.append(b)
     # 홀로 있는 것은 더 또렷이 옆으로 긴 알약일 때만(글자·동그라미 번호와 헷갈리지 않게)
     out = [b for b in out if b["w"] >= 1.5 * b["h"] and b["h"] >= 22 * u or any(o is not b and _kin(b, o, 0.16) for o in out)]
@@ -118,7 +118,7 @@ def _look(z, lo, x, y, w, h, r, u):
             q = t_[1 + int(t_[1:, 4].argmax())]
             if q[4] > 0.8 * t_[1:, 4].sum() and q[4] > 0.62 * q[2] * q[3] and q[2] > 0.25 * w and q[3] > 0.25 * h:
                 return None
-        return dict(x=x, y=y, w=w, h=h, r=r, fill=col, stroke=None, width=0.0) if hole > 0.03 else None   # 글이 없는 알약(막대그래프)은 두고 본다
+        return dict(x=x, y=y, w=w, h=h, r=r, fill=col, stroke=None, width=0.0, ring=_ring(L, d, 0.5 * (250 + float(col.min())), 0.13)) if hole > 0.03 else None   # 글이 없는 알약(막대그래프)은 두고 본다
     if ink[deep].mean() > 0.3:
         return None
     if ink[rim].mean() < 0.35 or ink[d > 0.24 * h].mean() < 0.04:         # 속이 빈 고리는 글자 'ㅇ'이다
@@ -132,7 +132,21 @@ def _look(z, lo, x, y, w, h, r, u):
     v = a[(d > max(0, k - 1)) & (d <= k + 2)]                            # 가는 선은 번져 옅어진다: 진한 넷 중 하나가 제 색에 가깝다
     v = np.median(v[v.min(1) <= np.percentile(v.min(1), 25)], 0)
     width = float(np.clip(cov.sum() * 235.0 / max(40.0, 235.0 - v.min()), 1.2 * u, 0.09 * h + 1))
-    return dict(x=x, y=y, w=w, h=h, r=r, fill=None, stroke=v, width=width)
+    return dict(x=x, y=y, w=w, h=h, r=r, fill=None, stroke=v, width=width, ring=_ring(L, d, 0.5 * (250 + float(v.min()))))
+
+
+def _ring(L, d, t, deep=0.22):
+    """테두리가 한 줄로 이어져 상자를 두르나: 이어진 잉크 하나가 덮는 너비·높이의 비율.
+    붙어 선 숫자 '250'·'80'·'60'은 흐리게 찍히면 윤곽이 알약 꼴이지만 저마다 떨어진 덩어리다(1062: 보고서의 수에 둥근 상자가 그려졌다)"""
+    h, w = L.shape
+    n, lab, q, _ = cv2.connectedComponentsWithStats(((L < t) & (d > 0)).astype(np.uint8), 8)
+    if n < 2:
+        return 0.0
+    i = 1 + int(np.argmax(np.minimum(q[1:, 2] / w, q[1:, 3] / h)))
+    # 번져서 서로 붙은 두 숫자는 사이가 위아래로 옴폭하다. 테두리라면 가운데 어디서나 위쪽과 아래쪽에 줄이 있다
+    c, e = lab[:, int(0.3 * w):max(int(0.3 * w) + 1, int(0.7 * w))] == i, max(2, int(round(deep * h)))
+    flat = float((c[:e].any(0) & c[-e:].any(0)).mean())
+    return min(q[i, 2] / w, q[i, 3] / h, 1.0 if flat > 0.95 else flat)
 
 
 def _kin(a, b, tol):

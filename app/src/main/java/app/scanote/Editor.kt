@@ -86,7 +86,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             paras = if (pa == null) emptyList() else List(pa.length()) { pa.getJSONObject(it) }
             hasParas = pa != null
             fun list(k: String) = o.optJSONArray(k)?.let { l -> List(l.length()) { l.getJSONObject(it) } }
-            hasLines = (o.has("lines") || o.has("lines_error")) && o.optInt("ver") >= 61   // edit.INDEX
+            hasLines = (o.has("lines") || o.has("lines_error")) && o.optInt("ver") >= 62   // edit.INDEX
             lines = list("lines") ?: emptyList()
             cells = list("cells") ?: emptyList()
             objs = list("objs") ?: emptyList()
@@ -375,6 +375,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
         override fun updateDrawState(p: android.text.TextPaint) {
             updateMeasureState(p); p.color = col
+            if (PeEdit.quiet) { p.color = Color.TRANSPARENT; return }
             p.isUnderlineText = o.optBoolean("ul"); p.isStrikeThruText = o.optBoolean("st")
             o.optString("hl").takeIf { it.startsWith("#") }?.let { p.bgColor = Color.parseColor(it) }
         }
@@ -382,7 +383,16 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     private fun colorOf(o: JSONObject?) = try { Color.parseColor(o!!.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK }
 
-    private fun styled(text: String, runs: JSONArray?, base: Double): CharSequence {
+    private fun styled(text: String, runs: JSONArray?, base: Double, gaps: JSONArray? = null): CharSequence {
+        val s = looked(text, runs, base)
+        if (gaps != null) for (i in 0 until gaps.length()) gaps.getJSONArray(i).let { g ->
+            val k = g.getInt(0)
+            if (k < s.length && s[k] == ' ') s.setSpan(GapSpan(g.getDouble(1).toFloat()) { pageView.viewScale() }, k, k + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return s
+    }
+
+    private fun looked(text: String, runs: JSONArray?, base: Double): android.text.SpannableStringBuilder {
         val s = android.text.SpannableStringBuilder(text)
         if (runs == null) return s
         for (i in 0 until runs.length()) {
@@ -392,7 +402,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                 val o = inl.optJSONObject(r.getString(2)) ?: continue
                 val b = arr4(o, "bbox")!!
                 val up = o.optDouble("up").toFloat()
-                if (b0 > a0) s.setSpan(ObjSpan(pageView.cropPage(RectF(b[0], b[1], b[2], b[3])), b[2] - b[0], up, b[3] - b[1] - up) { pageView.viewScale() }, a0, b0, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (b0 > a0) s.setSpan(ObjSpan(pageView.cropPage(RectF(b[0] - ObjSpan.PAD, b[1] - ObjSpan.PAD, b[2] + ObjSpan.PAD, b[3] + ObjSpan.PAD)), b[2] - b[0], up, b[3] - b[1] - up) { pageView.viewScale() }, a0, b0, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 continue
             }
             val t = item(r.getString(2)) ?: continue
@@ -408,34 +418,39 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val host = pageView.parent as? android.widget.FrameLayout ?: return
         val old = pe
         pageView.removeCallbacks(previewRun)
-        previewApplied = false; previewDirty = false
+        previewApplied = false; previewDirty = false; onPage = null
         pe = null
         clear()
         peMode = mode; peTarget = o; peOrig = text; peParas = emptyList(); peFmt = JSONObject(); pend.clear()
         val first = item(if (mode == "cell") o.optString("look") else o.optString("id"))
         val size = o.optDouble("size")
         val b = if (mode == "cell") arr4(o, "box")!! else floatArrayOf(o.optDouble("x").toFloat(), o.optDouble("top").toFloat(), o.optDouble("x1").toFloat(), o.optDouble("bottom").toFloat())
-        val paper = pageView.paperAt(RectF(b[0], b[1], b[2], b[3]))
+        val back = pageView.paperAt(RectF(b[0], b[1], b[2], b[3]))
         val e = PeEdit(a).apply {
-            background = Ui.FoldBox(paper, 0f)      // 테두리 없이: 문서 위에 바로 치는 것처럼 커서만 보인다
-            highlightColor = Ui.SELECT_PALE
-            setTextColor(colorOf(if (mode == "cell") o else first))
+            paper = back
+            cover = { coverRects(this) }
+            ink = colorOf(if (mode == "cell") o else first)
             includeFontPadding = false
             if (android.os.Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
             setPadding(0, 0, 0, 0)
             minWidth = 0; minimumWidth = 0
             typeface = faceFor(fonts.optJSONObject((if (mode == "cell") o else first)?.optString("font") ?: "") ?: first ?: o)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setHorizontallyScrolling(mode == "line")
-            setText(styled(text, o.optJSONArray("runs"), size))
+            setHorizontallyScrolling(false)
+            setText(styled(text, o.optJSONArray("runs"), size, o.optJSONArray("gaps")))
             contentDescription = if (mode == "cell") "표의 칸" else "글 줄"
             setOnKeyListener { _, code, ev ->   // 자판을 붙여 쓸 때: 탭 = 다음 칸
                 if (code == android.view.KeyEvent.KEYCODE_TAB && mode == "cell") { if (ev.action == android.view.KeyEvent.ACTION_DOWN) nextCell(); true } else false
             }
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
-                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { typed(st, b, c) }
-                override fun afterTextChanged(s: android.text.Editable) { usePend(s); schedulePreview() }
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { if (!widening) typed(st, b, c) }
+                override fun afterTextChanged(s: android.text.Editable) {
+                    if (widening) return
+                    usePend(s)
+                    if (peMode == "para") applyIndent(s) else if (peMode == "line") post { widen() }
+                    schedulePreview()
+                }
             })
             onCursor = { refreshFmt() }
         }
@@ -454,8 +469,82 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         barStart()
     }
 
+    private var widening = false
+
+    /** 미리 보기로 쪽에 다시 그려진 글의 줄들(쪽 좌표). 없으면 쪽에는 고치기 전의 글이 있다 */
+    private var onPage: List<RectF>? = null
+
+    /** 지금 글 칸의 줄들이 쪽에서 차지하는 자리 */
+    private fun rowsOnPage(): List<RectF> {
+        val e = pe ?: return emptyList()
+        val l = e.layout ?: return emptyList()
+        val x = e.left + e.translationX + e.totalPaddingLeft; val y = e.top + e.translationY + e.totalPaddingTop
+        return (0 until l.lineCount).filter { l.getLineRight(it) > l.getLineLeft(it) }.map {
+            val p = pageView.toPagePoint(x + l.getLineLeft(it), y + l.getLineTop(it)); val q = pageView.toPagePoint(x + l.getLineRight(it), y + l.getLineBottom(it))
+            RectF(p[0], p[1], q[0], q[1])
+        }
+    }
+
+    /** 글 칸이 종이색으로 덮을 자리(글 칸 좌표): 쪽에 그려져 있는 이 글의 자리만 */
+    private fun coverRects(e: PeEdit): List<RectF> {
+        val pad = 2.5f
+        val was = onPage ?: ArrayList<RectF>().apply {
+            for (o in if (peMode == "line") listOf(peTarget) else peParas) o.optJSONArray("ids")?.let { ids ->
+                for (i in 0 until ids.length()) arr4(inl.optJSONObject(ids.getString(i)) ?: item(ids.getString(i)) ?: continue, "bbox")?.let { add(RectF(it[0], it[1], it[2], it[3])) }
+            }
+        }
+        if (was.isEmpty()) return listOf(RectF(0f, 0f, e.width.toFloat(), e.height.toFloat()))     // 표의 칸
+        return was.map { r ->
+            pageView.pageToView(RectF(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad)).apply { offset(-e.left - e.translationX, -e.top - e.translationY) }
+        }
+    }
+
+    /** 고친 것이 생기면 그때부터 쪽의 글을 덮고 새 글을 보인다. 그 전에는 쪽이 그대로 보인다 */
+    private fun alive() {
+        val e = pe as? PeEdit ?: return
+        if (!e.live && dirty(e.text.toString().replace("\r", ""))) e.live = true
+        else e.invalidate()
+    }
+
+    /** 줄 하나를 고치다 글상자의 끝을 넘으면(또는 줄을 바꾸면) 그 문단 전체로 글 칸을 넓힌다: 뒤의 글까지 워드처럼 이어서 줄이 바뀐다.
+     *  글 칸을 새로 만들면 치고 있던 한글이 끊기므로 같은 칸에 앞뒤 글을 넣고, 글자를 조합하는 동안에는 기다린다(1062) */
+    private fun widen() {
+        val e = pe ?: return
+        if (peMode != "line" || busy) return
+        val p = paraOfLine(peTarget.optString("id")) ?: return
+        if (p.optInt("lines") < 2) return
+        if (peOrig.trimStart().firstOrNull()?.let { it in '①'..'⑳' } == true && p.optString("text").count { it in '①'..'⑳' } > 1) return    // 선지는 하나씩 고친다(간격은 엔진이 맞춘다)
+        val s = e.text
+        if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(s) >= 0) return
+        if ('\n' !in s && android.text.Layout.getDesiredWidth(s, e.paint) <= e.maxWidth) return
+        val ids = peTarget.optJSONArray("ids") ?: return
+        val mine = (0 until ids.length()).map { ids.getString(it) }.toSet()
+        val rs = p.optJSONArray("runs") ?: return
+        var from = Int.MAX_VALUE; var to = -1
+        for (i in 0 until rs.length()) rs.getJSONArray(i).let { if (it.getString(2) in mine) { from = minOf(from, it.getInt(0)); to = maxOf(to, it.getInt(1)) } }
+        val full = p.optString("text")
+        if (to < 0 || to > full.length || full.substring(from, to) != peOrig) return
+        val all = styled(full, rs, p.optDouble("size"), p.optJSONArray("gaps"))
+        val at = e.selectionStart; val end = e.selectionEnd
+        val keep = s.getSpans(0, s.length, android.text.style.CharacterStyle::class.java).map { intArrayOf(s.getSpanStart(it), s.getSpanEnd(it)) to it }
+        widening = true
+        try {
+            peMode = "para"; peParas = listOf(p); peOrig = full; peRuns = rs; peTarget = JSONObject()
+            e.minWidth = 0; e.maxWidth = Int.MAX_VALUE; e.letterSpacing = 0f
+            s.append(all.subSequence(to, full.length))
+            s.insert(0, all.subSequence(0, from))
+            for ((r, sp) in keep) s.setSpan(sp, r[0] + from, r[1] + from, android.text.Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
+            e.setSelection((at + from).coerceIn(0, s.length), (end + from).coerceIn(0, s.length))
+        } finally { widening = false }
+        layoutPara()
+        buildBar()
+        schedulePreview()
+    }
+
     /** 자판을 띄운다. 다른 글 칸에서 옮겨 온 때는 옛 칸이 닫히며 자판도 닫힐 수 있어 잠시 뒤 한 번 더 */
     private fun keyboard(e: EditText) {
+        reveal = true
+        if (!watching) { watching = true; pageView.viewTreeObserver.addOnGlobalLayoutListener(onLayoutChange) }
         val show = Runnable {
             if (pe === e) (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(e, 0)
         }
@@ -487,11 +576,16 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             e.minHeight = v.height().toInt()
         } else {
             val v = pageView.pageToView(RectF(o.optDouble("x").toFloat(), o.optDouble("top").toFloat(), o.optDouble("x1").toFloat(), o.optDouble("bottom").toFloat()))
+            var wide = v.width()
             // 쪽에 그려진 너비와 똑같아지게 글자 사이를 조금 맞춘다(띄어쓰기가 넓은 줄)
-            if (peOrig.length > 1) {
+            if (o.has("gaps")) {
+                val w = android.text.Layout.getDesiredWidth(styled(peOrig, o.optJSONArray("runs"), o.optDouble("size"), o.optJSONArray("gaps")), e.paint)
+                wide = maxOf(wide, w)
+            } else if (peOrig.length > 1) {
                 e.letterSpacing = 0f
                 val w = android.text.Layout.getDesiredWidth(styled(peOrig, o.optJSONArray("runs"), o.optDouble("size")), e.paint)
                 e.letterSpacing = ((v.width() - w) / (peOrig.length * size)).coerceIn(-0.06f, 0.12f)
+                wide = maxOf(wide, w + e.letterSpacing * peOrig.length * size)
             }
             var asc = -e.paint.fontMetrics.ascent
             for (sp in e.text.getSpans(0, e.text.length, ObjSpan::class.java)) {
@@ -502,9 +596,15 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                 asc = maxOf(asc, -p.fontMetrics.ascent)
             }
             val y = pageView.pageToView(RectF(0f, 0f, 0f, o.optDouble("baseline").toFloat())).bottom
-            e.minWidth = (if (align == "left") v.width() else maxOf(v.width(), ((o.optDouble("right") - o.optDouble("x")) * k).toFloat())).toInt() + Ui.dpi(a, 3)
-            lp.leftMargin = v.left.toInt()
-            lp.topMargin = (y - asc).toInt()
+            val room = ((o.optDouble("right") - o.optDouble("x")) * k).toFloat()
+            e.minWidth = (if (align == "left") wide else maxOf(wide, room)).toInt() + Ui.dpi(a, 3)
+            // 글상자의 끝에서 저절로 줄이 바뀐다(문단이 여러 줄이면 widen이 문단째로 넓힌다)
+            e.maxWidth = maxOf(e.minWidth, room.toInt() + Ui.dpi(a, 3))
+            val fm = e.paint.fontMetrics
+            val pitch = (paraOfLine(o.optString("id"))?.optDouble("pitch")?.takeIf { it > 0 }?.toFloat()?.times(k)) ?: (1.5f * size)
+            e.setLineSpacing(maxOf(0f, pitch - (fm.descent - fm.ascent)), 1f)
+            lp.leftMargin = v.left.toInt(); e.translationX = v.left - lp.leftMargin
+            lp.topMargin = (y - asc).toInt(); (e as? PeEdit)?.baseAt = y
         }
         e.layoutParams = lp
     }
@@ -608,22 +708,26 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val host = pageView.parent as? android.widget.FrameLayout ?: return
         closePara()
         clear()
-        peMode = "para"
+        peMode = "para"; onPage = null
         peParas = ps
         peFmt = JSONObject(); pend.clear(); peTarget = JSONObject()
         peOrig = ps.joinToString("\n") { it.optString("text") }
         val p0 = ps[0]
         val runs = JSONArray()   // 문단 여럿이면 글자 자리를 이어서
         var off = 0
+        val gaps = JSONArray()
         for (p in ps) {
+            p.optJSONArray("gaps")?.let { r -> for (i in 0 until r.length()) r.getJSONArray(i).let { q -> gaps.put(JSONArray().put(q.getInt(0) + off).put(q.getDouble(1))) } }
             p.optJSONArray("runs")?.let { r -> for (i in 0 until r.length()) r.getJSONArray(i).let { q -> runs.put(JSONArray().put(q.getInt(0) + off).put(q.getInt(1) + off).put(q.getString(2))) } }
             off += p.optString("text").length + 1
         }
         peRuns = runs
+        val back = p0.optJSONArray("bbox")?.let { pageView.paperAt(RectF(it.optDouble(0).toFloat(), it.optDouble(1).toFloat(), it.optDouble(2).toFloat(), it.optDouble(3).toFloat())) } ?: Color.WHITE
         val e = PeEdit(a).apply {
-            setText(styled(peOrig, runs, p0.optDouble("size")))
-            background = Ui.FoldBox(Color.WHITE, 0f, 0, 0x991A1A1A.toInt(), Ui.dp(a, 1.4f))
-            setTextColor(try { Color.parseColor(p0.optString("color", "#000000")) } catch (_: Exception) { Color.BLACK })
+            setText(styled(peOrig, runs, p0.optDouble("size"), gaps))
+            paper = back
+            cover = { coverRects(this) }
+            ink = colorOf(p0)
             includeFontPadding = false
             setPadding(0, 0, 0, 0)
             gravity = Gravity.TOP or Gravity.START
@@ -708,8 +812,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val tl = pageView.pageToView(RectF(x0, p0.optDouble("baseline").toFloat(), right + size * 0.4f, bottom))
         val lp = e.layoutParams as android.widget.FrameLayout.LayoutParams
         lp.width = tl.width().toInt().coerceAtLeast(Ui.dpi(a, 40))
-        lp.leftMargin = tl.left.toInt()
-        lp.topMargin = (tl.top + fm.ascent).toInt()
+        lp.leftMargin = tl.left.toInt(); e.translationX = tl.left - lp.leftMargin
+        val top = tl.top + fm.ascent
+        lp.topMargin = top.toInt(); (e as? PeEdit)?.baseAt = tl.top
         e.minHeight = (tl.bottom - lp.topMargin).toInt()
         e.layoutParams = lp
         applyIndent(e.text)
@@ -723,6 +828,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     private val previewRun = Runnable { runPreview() }
 
     private fun schedulePreview() {
+        alive()
+        reveal = true; pe?.post { placeBar() }
         pageView.removeCallbacks(previewRun)
         pageView.postDelayed(previewRun, 700)
     }
@@ -745,11 +852,12 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
         previewing = true
         previewApplied = dirty(txt)
+        val rows = if (previewApplied) rowsOnPage() else null
         val my = seq
         Engine.background({ Pipeline.applyEdits(a, p.dir(d), list) }) { _ ->
             previewing = false
             if (page !== p || my != seq) return@background   // 그 사이 확정된 작업이 있으면 그쪽 그림이 맞다
-            if (pe != null) pageView.reload()
+            if (pe != null) { pageView.reload(); onPage = rows; pe?.invalidate() }
             if (previewDirty && pe != null) { previewDirty = false; schedulePreview() }
         }
     }
@@ -760,8 +868,40 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         var v: View = bar
         while (v.parent !== host) v = v.parent as? View ?: return
         val e = pe
-        v.translationY = if (e == null || e.top < 0.5f * host.height) 0f else maxOf(0f, (e.top - v.height - Ui.dp(a, 10f)) - v.top)
+        if (e == null) { v.translationY = 0f; pageView.give(0f); return }
+        val floor = keyboardTop(host)
+        if (floor != lastFloor) { lastFloor = floor; reveal = true }
+        v.translationY = (floor - v.height - v.top).toFloat()
+        pageView.give(maxOf(0f, (pageView.bottom - (floor - v.height)).toFloat()))
+        val l = e.layout
+        if (!reveal || l == null) return
+        reveal = false
+        // 글자를 넣는 줄이 막대 위로 보이게 쪽을 옮긴다
+        val n = l.getLineForOffset(maxOf(0, e.selectionEnd))
+        val y0 = e.top + e.translationY + e.totalPaddingTop; val gap = Ui.dp(a, 14f)
+        val low = y0 + l.getLineBottom(n) + gap - (floor - v.height); val high = gap - (y0 + l.getLineTop(n))
+        if (low > 0) pageView.nudge(-low) else if (high > 0) pageView.nudge(high)
     }
+
+    private var lastFloor = -1
+    private var reveal = false
+
+    /** 자판의 위 끝(자판이 없으면 [host]의 아래 끝), host의 좌표로 */
+    private fun keyboardTop(host: View): Int {
+        val root = host.rootView
+        val at = IntArray(2); host.getLocationOnScreen(at)
+        val r = android.graphics.Rect(); root.getWindowVisibleDisplayFrame(r)
+        var y = r.bottom - at[1]
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val ime = root.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.ime())?.bottom ?: 0
+            val o = IntArray(2); root.getLocationOnScreen(o)
+            if (ime > 0) y = minOf(y, o[1] + root.height - ime - at[1])
+        }
+        return y.coerceIn(host.height / 4, host.height)
+    }
+
+    private val onLayoutChange = android.view.ViewTreeObserver.OnGlobalLayoutListener { if (pe != null) placeBar() }
+    private var watching = false
 
     private fun closePara() {
         pageView.removeCallbacks(previewRun)
@@ -781,7 +921,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val txt = e.text.toString().replace("\r", "")
         val op = if (apply && dirty(txt)) opFor(txt) else null
         val shown = previewApplied
-        previewApplied = false; previewDirty = false
+        previewApplied = false; previewDirty = false; onPage = null
         closePara()
         buildBar()
         if (op == null) {

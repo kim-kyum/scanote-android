@@ -876,8 +876,18 @@ class PageView(ctx: Context) : View(ctx) {
             val k = size * 0.12f
             return if (lo > k) k - lo else if (hi < size - k) size - k - hi else 0f
         }
-        m.postTranslate(d(r.left, r.right, width.toFloat()), d(r.top, r.bottom, height.toFloat()))
+        m.postTranslate(d(r.left, r.right, width.toFloat()), d(r.top, r.bottom, height - room))
     }
+
+    /** 글을 고치는 동안 자판과 막대가 아래에서 가리는 높이(px): 그만큼 쪽을 더 올릴 수 있다 */
+    private var room = 0f
+    fun give(px: Float) {
+        if (abs(px - room) < 1f) return
+        room = px; clampPan(); afterMove()
+    }
+
+    /** 쪽을 위아래로 옮긴다(고치는 줄이 가려지지 않게) */
+    fun nudge(dy: Float) { if (abs(dy) >= 1f) { m.postTranslate(0f, dy); clampPan(); afterMove() } }
 
     private fun toPage(x: Float, y: Float): FloatArray {
         val p = floatArrayOf(x, y)
