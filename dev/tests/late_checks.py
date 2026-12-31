@@ -116,4 +116,16 @@ for t, w in (("① −2 ② −1 ③ 0 ④ t ⑤ 2", "④ 1"), ("① a ② b ③
     a = el(t, 100, 200, 30, R)
     slips.picks([a], [])
     check("선지의 수 " + t[:6], w in a["text"], a["text"])
+
+# 9) 갈라진 식: 't =' | '0에서', 'f ′(x)', 식이 있는 쪽의 '(0, 1)'
+import formula, math_ocr
+a = el("점 P가 일 때, t =", 100, 200, 30, R)
+b = el("0에서 멈춘다.", edit._right(a) + 8, 200, 30, R)
+c = el("f ′(x)", 100, 300, 30, R)
+d = el("(0, 1)", 100, 400, 30, R)
+T, M = [a, b, c, d, el("본문의 크기를 알려 주는 긴 줄이다.", 100, 500, 30, R)], [formula.make("x", 0.0, 600.0, 32.0, None, np.uint8([0, 0, 0]), S)[0] for _ in range(4)]
+slips.run(T, M, None, S)
+check("갈라진 t = 0", a["text"].replace(" ", "").endswith("t=0") and b["text"].startswith("에서"), (a["text"], b["text"]))
+check("f ′(x)의 빈칸", c["text"] == "f′(x)", c["text"])
+check("순서쌍은 수식으로", d not in T and len(M) == 5, [m["latex"] for m in M])
 sys.exit(bad)
