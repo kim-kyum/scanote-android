@@ -8,6 +8,7 @@
 - 문제 글 사이에 따로 놓인 수식(f(x) = { …) → 글처럼 놓인 수식(inl)으로 그 글상자에
 - ①~⑤ → 한 글상자(choices). 거의 같은 간격이면 똑같은 간격으로
 신문처럼 단 사이가 좁은 쪽에서 옆 단을 잇지 않도록, 글과 글만 이어진 자리는 건드리지 않는다."""
+import itertools
 import re
 
 import numpy as np
@@ -330,6 +331,108 @@ def choice_rows(page, only=None):
             used |= {id(i) for i in got}
             out.append(rows)
     return out
+
+
+JAMO = "ㄱㄴㄷㄹㅁ"
+LOOK = {"ㄱ": "ㄱ71그기T7」┐", "ㄴ": "ㄴLlI1|ㅣ니느└", "ㄷ": "ㄷCcE[디드ㄸ", "ㄹ": "ㄹ2근리르", "ㅁ": "ㅁ□O0D"}      # 그 자모로도 읽히는 글자
+TOK = "".join(sorted(set("".join(LOOK.values()))))
+
+
+def _as(c, j):
+    """글자 c가 자모 j일 값(작을수록 그럴듯)"""
+    return 0.0 if c == j else 0.3 if c in LOOK[j] and c not in JAMO else 3.0
+
+
+def _bogi_heads(page, rows):
+    """선지 묶음 위에 있는 <보기> 항목(ㄱ. ㄴ. ㄷ.)의 머리 요소들과 제목이 있는지"""
+    a, z = rows[0][0], max((i.right for r in rows for i in r), default=0)
+    T = [e for e in _live(page, "text") if _plain(e)]
+    other = [e["y"] for e in T if e["text"].strip()[0] in CIRC and e["y"] < a.y - 0.8 * a.size and a.x - 2 * a.size < e["x"] < z]
+    top = max(max(other, default=-1e9), a.y - 40 * a.size)
+    near = [e for e in T if top < e["y"] < a.y - 0.5 * a.size and a.x - 2 * a.size < e["x"] < max(z, a.x + 12 * a.size)]
+    title = [e for e in near if re.fullmatch(r"\s*[<〈《\[(]?\s*보\s*기\s*[>〉》\])]?\s*", e["text"])]
+    if title:
+        near = [e for e in near if e["y"] > min(t["y"] for t in title)]
+    H = [e for e in near if re.match(rf"\s*[{re.escape(TOK)}]\s?[.,](?!\d)", e["text"])]
+    if H:
+        x = float(np.median([e["x"] for e in H]))
+        H = [e for e in H if abs(e["x"] - x) < 0.8 * e["size"]]
+    return sorted(H, key=lambda e: e["y"]), bool(title)
+
+
+def jamo(page):
+    """<보기> 상자가 있으면 ㄱ. ㄴ. ㄷ.이고, 그 아래 ①~⑤는 ㄱㄴㄷ의 조합이다(1062, 사용자: "상자가 있으면 ㄱㄴㄷ일 확률이 높다").
+    한 글자씩 보면 헷갈리는 '1'·'L'·'C'도 차례(ㄱ<ㄴ<ㄷ), 서로 다른 선지, 적은 것부터라는 규칙을 다섯 선지에 함께 대면 하나로 정해진다.
+    고친 자리들"""
+    said = []
+    for rows in choice_rows(page):
+        items = sorted((i for r in rows for i in r), key=lambda i: i.n)
+        heads, title = _bogi_heads(page, rows)
+        real = [e for e in heads if e["text"].strip()[0] in JAMO]
+        if not title and len(real) < 2:
+            continue
+        # 상자 안: 위에서부터 ㄱ. ㄴ. ㄷ.
+        if 2 <= len(heads) <= 5 and all(_as(e["text"].strip()[0], JAMO[k]) < 1 for k, e in enumerate(heads)):
+            for k, e in enumerate(heads):
+                c = e["text"].strip()[0]
+                if c != JAMO[k] and _supports(e, JAMO[k], real):
+                    said.append(f"{e['text'][:6]} → {JAMO[k]}.")
+                    e["text"] = e["text"].replace(c, JAMO[k], 1)
+        # 선지: 낱글자가 모두 자모이거나 자모로 읽히는 것일 때만
+        P = []
+        for i in items:
+            if any(e["type"] == "obj" for e in i.els):
+                break
+            t = [(e, m.start(), m.group()) for e in i.els for m in re.finditer(r"[^\s.,·①-⑳]", e["text"])]
+            if not 1 <= len(t) <= 5 or any(c not in TOK for *_, c in t):
+                break
+            P.append(t)
+        good = sum(c in JAMO for t in P for *_, c in t)
+        if len(P) != len(items) or not good or good == sum(map(len, P)) and all(
+                list(c for *_, c in t) == sorted({c for *_, c in t}, key=JAMO.index) for t in P) and len({tuple(c for *_, c in t) for t in P}) == len(P):
+            continue
+        n = max(3, len(heads), 1 + max(JAMO.index(c) for t in P for *_, c in t if c in JAMO))
+        best = []
+
+        def go(k, cost, got):
+            if len(best) > 1 and cost > best[1][0] + 1e-9:
+                return
+            if k == len(P):
+                best.append((cost, got))
+                best.sort(key=lambda b: b[0])
+                del best[2:]
+                return
+            for w in itertools.combinations(JAMO[:n], len(P[k])):
+                if w not in got:
+                    late = got and (len(w), w) < (len(got[-1]), got[-1])      # 적은 것부터, 앞의 것부터
+                    go(k + 1, cost + sum(_as(c, j) for (*_, c), j in zip(P[k], w)) + (0.5 if late else 0), got + [w])
+
+        go(0, 0.0, [])
+        if not best or len(best) > 1 and best[1][0] - best[0][0] < 0.2 or best[0][0] > 0.35 * sum(map(len, P)) + 3.0:
+            continue
+        sib = [e for t in P for e, _, c in t if c in JAMO]
+        for i, t, w in zip(items, P, best[0][1]):
+            for q in range(len(t) - 1, -1, -1):
+                e, at, c = t[q]
+                if c == w[q] or not _supports(e, w[q], sib):
+                    continue
+                old = e["text"]
+                e["text"] = old[:at] + w[q] + old[at + 1:]
+                said.append(f"{CIRC[i.n - 1]} {c} → {w[q]}")
+            for e in {id(e): e for e, *_ in t}.values():                      # 'ㄴ.,ㄷ' → 'ㄴ, ㄷ'
+                e["text"] = re.sub(rf"(?<=[{JAMO}])\s*[.,·][.,·\s]*(?=[{JAMO}])", ", ", e["text"])
+    return said
+
+
+def _supports(e, c, sib):
+    """이 글꼴에 자모가 없으면(로마자로 읽혀 로마자 글꼴을 입은 것) 이웃 선지의 글꼴로"""
+    s = next((q for q in sib if q is not e and q["face"].supports(c)), None)
+    if not e["face"].supports(c):
+        if s is None:
+            return False
+        e.update(face=s["face"], size=s["size"], wsp=0.0)
+    e["fit"] = None
+    return True
 
 
 def _grid(rows):

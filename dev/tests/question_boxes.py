@@ -1,4 +1,4 @@
-"""문항을 한 글상자로·선지 같은 간격·닮은 도형 줄 맞추기·흔한 잘못 읽기(questions, stations, slips) 시험(1062). 만든 요소만 쓴다(약 20초)."""
+"""문항을 한 글상자로·<보기>의 ㄱㄴㄷ·선지 같은 간격·닮은 도형 줄 맞추기·흔한 잘못 읽기(questions, stations, slips) 시험(1062). 만든 요소만 쓴다(약 20초)."""
 import json
 import os
 import sys
@@ -203,5 +203,35 @@ for e in E:
     R.setdefault(round(e["y"]), []).append(e)
 check("새로 바뀐 줄의 시작 자리와 빈칸", ok and len(R) >= 2 and all(abs(min(e["x"] for e in r) - 100) < 1 for r in R.values()) and all(e["wsp"] < 0.45 * e["size"] for e in E),
       [(e["text"], round(e["x"]), round(e["wsp"], 1)) for e in E])
+# 9. <보기> 상자가 있으면 ㄱㄴㄷ이다(사용자: "상자가 있으면 ㄱㄴㄷ일 확률이 높다")
+def boxed(items, choices, title="<보기>"):
+    e = [T(title, 350, 60)] if title else []
+    e += [T(t, 120, 110 + 45 * k) for k, t in enumerate(items)]
+    e += [T(t, 100 + 210 * (k % 3), 300 + 50 * (k // 3)) for k, t in enumerate(choices)]
+    p = page(e)
+    questions.jamo(p)
+    return [q["text"] for q in e[len(e) - len(items) - len(choices):]]
+
+
+ITEMS = ["ㄱ. 첫째 말이다.", "ㄴ. 둘째 말이다.", "ㄷ. 셋째 말이다."]
+for name, items, got, want in (
+        ("1·L을 ㄱ·ㄴ으로", ITEMS, ["① ㄱ", "② ㄷ", "③ 1, ㄴ", "④ L.,ㄷ", "⑤ ㄱ.ㅣ,ㄷ"], ["① ㄱ", "② ㄷ", "③ ㄱ, ㄴ", "④ ㄴ, ㄷ", "⑤ ㄱ, ㄴ, ㄷ"]),
+        ("7·L·C를 ㄱ·ㄴ·ㄷ으로", ITEMS, ["① 7", "② L", "③ 7, C", "④ L, C", "⑤ ㄱ, L, C"], ["① ㄱ", "② ㄴ", "③ ㄱ, ㄷ", "④ ㄴ, ㄷ", "⑤ ㄱ, ㄴ, ㄷ"]),
+        ("상자 안의 글머리도", ["1. 첫째 말이다.", "ㄴ. 둘째 말이다.", "C. 셋째 말이다."], ["① ㄱ", "② ㄴ", "③ ㄷ", "④ ㄱ, ㄴ", "⑤ ㄴ, ㄷ"], ["① ㄱ", "② ㄴ", "③ ㄷ", "④ ㄱ, ㄴ", "⑤ ㄴ, ㄷ"]),
+        ("바른 것은 그대로", ITEMS, ["① ㄴ", "② ㄷ", "③ ㄱ, ㄴ", "④ ㄱ, ㄷ", "⑤ ㄴ, ㄷ"], ["① ㄴ", "② ㄷ", "③ ㄱ, ㄴ", "④ ㄱ, ㄷ", "⑤ ㄴ, ㄷ"]),
+        ("숫자 선지는 그대로", ITEMS, ["① 1", "② 2", "③ 3", "④ 4", "⑤ 5"], ["① 1", "② 2", "③ 3", "④ 4", "⑤ 5"]),
+        ("글 선지는 그대로", ITEMS, ["① 1개", "② ㄱ은 옳다", "③ L", "④ C", "⑤ 7"], ["① 1개", "② ㄱ은 옳다", "③ L", "④ C", "⑤ 7"])):
+    r = boxed(items, got)
+    check("<보기>: " + name, r == ITEMS + want, r)
+r = boxed([], ["① ㄱ", "② 1", "③ L", "④ 7", "⑤ C"], None)
+check("상자가 없으면 건드리지 않는다", r == ["① ㄱ", "② 1", "③ L", "④ 7", "⑤ C"], r)
+
+e = [T("때, 상수 α의 값은?", 100, 100), T("일 때, 두 상수 α, b의", 100, 400)]
+slips.run(e, [F("y = a x + b", 100, 300)[0]], font, S)
+check("두 번 나온 '상수 α'도 a로", not any("α" in q["text"] for q in e), [q["text"] for q in e])
+e = [T("두 근을 α, b라 할 때 α의 값", 100, 100)]
+slips.run(e, [F("y = a x + b", 100, 300)[0]], font, S)
+check("근으로 쓴 α는 그대로", e[0]["text"].count("α") == 2, e[0]["text"])
+
 print("틀린 것", bad)
 sys.exit(1 if bad else 0)

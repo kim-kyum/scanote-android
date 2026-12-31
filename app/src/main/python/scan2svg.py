@@ -11916,6 +11916,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             t = time.time()
             n_ = sweep.run(texts, maths, images, [shapes, unread, illus, hand], gray_late, u, W, H, font_, LINE_READER.read, faces or [], sys.modules[__name__])
             log(f"    빠진 글 훑기: {', '.join(map(str, n_))[:160] or '없음'} ({time.time() - t:.1f}s)")
+            n_ = sweep.relabel(texts, maths, [shapes, unread, illus, hand], gray_late, W, H, LINE_READER.read)
+            if n_:
+                log(f"    이름표를 스캔에서 다시 읽음: {', '.join(n_)[:160]}")
             import bands
             n_ = bands.run(texts, (shapes, unread, illus), gray_late, W, H, LINE_READER.read, sys.modules[__name__])
             if n_:
@@ -12292,6 +12295,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = stations.settle(pg_)
         if n_[1]:
             log(f"    닮은 도형 {n_[0]}묶음의 줄과 간격을 맞춤({n_[1]}개)")
+        n_ = questions.jamo(pg_)
+        if n_:
+            log("    <보기>의 ㄱㄴㄷ: " + " · ".join(n_[:8]))
         n_ = questions.choices(pg_)
         if n_[0]:
             log(f"    선지 {n_[0]}묶음, 간격 맞춘 선지 {n_[1]}개")

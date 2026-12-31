@@ -251,6 +251,15 @@ def run(texts, faces, gray, S):
                     for t in g:
                         t["z"][k] = m if t["z"][k] is not None else None
                         t["kin"] = True
+    # 네모 안의 '서답형 1'은 문항 번호와 같은 구실이다: 번호들과 비슷하게 짙으면 한 굵기로 본다(0.28과 문턱 0.3 사이에서 보통 굵기로 떨어졌다, 1062)
+    for t in T:
+        if not re.fullmatch(r"\[?(서답형|서술형|논술형|단답형)\s?\d*\]?[.)]?", t["e"]["text"].strip()):
+            continue
+        for k in fam:
+            v = [q["z"][k] for q in T if q["num"] and q["z"][k] is not None]
+            m = float(np.mean(v)) if len(v) >= 3 else None
+            if m is not None and t["z"][k] is not None and abs(t["z"][k] - m) < 0.16:
+                t["z"][k], t["kin"] = m, True
     # 이름표의 굵기 문턱: 이 쪽의 이름표가 두 무리로 갈리면 그 가운데
     cut = {}
     for k in fam:
@@ -314,7 +323,8 @@ def run(texts, faces, gray, S):
             if len(N) < 2:
                 continue
             sum_ = t["d"] * w + 0.6 * sum(q["d"] * math.sqrt(q["n"]) for q in N)      # 점수 차의 합: 하나하나는 흔들려도 모으면 갈린다
-            if abs(sum_) > 0.08 and abs(t["d"]) < 0.2 / w:
+            clear = 0.12 if t["n"] >= 4 and sum_ * t["d"] < 0 and re.search("[가-힣]{2}", t["e"]["text"]) else 0.2      # 한글 네 글자면 제 모양이 말해 준다(회색 고딕 '풀이 과정'이 명조 숫자들에 끌려가 굵은 명조가 됐다, 1062)
+            if abs(sum_) > 0.08 and abs(t["d"]) < clear / w:
                 t["pull"] = 0.4 if sum_ > 0 else -0.4
     for g in G.values():
         for t in g:
