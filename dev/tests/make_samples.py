@@ -55,8 +55,8 @@ def math_svg(m):
 
 
 @functools.lru_cache(None)
-def page(name, size):
-    """dev/tests/samples/<이름>.html을 조판해 그림으로(1px → 2px)"""
+def page(name, size, k=2):
+    """dev/tests/samples/<이름>.html을 조판해 그림으로(1px → k px)"""
     src = open(os.path.join(HERE, "samples", name + ".html"), encoding="utf-8").read()
     if "<script" not in src:
         src = re.sub(r"\$([^$]+)\$", math_svg, src)
@@ -66,7 +66,7 @@ def page(name, size):
         p, png = os.path.join(t, "p.html"), os.path.join(t, "p.png")
         open(p, "w", encoding="utf-8").write(src)
         subprocess.run([browser(), "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--allow-file-access-from-files",
-                        "--user-data-dir=" + os.path.join(t, "u"), "--force-device-scale-factor=2", "--virtual-time-budget=8000",
+                        "--user-data-dir=" + os.path.join(t, "u"), f"--force-device-scale-factor={k}", "--virtual-time-budget=8000",
                         f"--window-size={size[0]},{size[1]}", "--screenshot=" + png, pathlib.Path(p).as_uri()],
                        check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return Image.open(png).convert("RGB").copy()
@@ -74,6 +74,7 @@ def page(name, size):
 
 # 문서와 그 문서를 찍는 3차원 상황(곡면) — 장마다 다르게
 A4, SPREAD = (827, 1170), (1150, 815)
+FINE = 4                                              # 찍을 쪽은 사진 속 크기보다 크게 조판한다(작게 조판해 늘리면 흐리다)
 DOCS = [("1_math", "arch", A4), ("2_textbook", "beside", A4), ("3_stars", "staple", A4), ("4_english", "crumple", A4), ("5_exam", "magnet", A4),
         ("6_lab", "corner", A4), ("7_note", "pin", A4), ("8_book", "spread", SPREAD)]
 
@@ -83,12 +84,12 @@ def beside(im):
     w, h = im.size
     k = int(0.3 * w)
     out = Image.new("RGB", (w + k, h), (253, 252, 248))
-    out.paste(page("2_textbook_left", A4).crop((w - k, 0, w, h)), (0, 0))
+    out.paste(page("2_textbook_left", A4, FINE).crop((w - k, 0, w, h)), (0, 0))
     out.paste(im, (k, 0))
     return out
 
 
-def flipped(out, H, w, h, back, r):
+def flipped(out, H, w, h, back, r, k=1.0):
     """스테이플러로 묶은 종이의 앞장을 넘긴 모습: 왼쪽 위 귀퉁이를 비스듬히 접어 젖힌 앞장의 뒷면이 귀퉁이를 덮고 책상까지 나간다.
     H: 쪽 자리(px) → 사진 자리. 접은 선에 거울처럼 비춘 자리가 앞장의 자리라, 뒷면에는 앞장의 글이 거꾸로 희미하게 비친다"""
     CH, CW = out.shape[:2]
@@ -105,11 +106,11 @@ def flipped(out, H, w, h, back, r):
     up = lambda m: cv2.resize(m.astype(np.float32), (CW, CH), interpolation=cv2.INTER_LINEAR)
     d, mx, my = up(d), up(mx), up(my)
     m = ((d > 0) & (mx > 0) & (my > 0) & (mx < w - 1) & (my < h - 1)).astype(np.float32)
-    ink = cv2.GaussianBlur(np.array(back.convert("L")).astype(np.float32), (0, 0), 3.5)
+    ink = cv2.GaussianBlur(np.array(back.convert("L")).astype(np.float32), (0, 0), 3.5 * k)
     t = 226 - 0.07 * (255 - cv2.remap(ink, mx, my, cv2.INTER_LINEAR, borderValue=255))
-    k = np.clip(d / 46.0, 0, 1)                     # 접혀 넘어가는 둥근 등: 접은 선 쪽이 어둡다가 밝아진다
+    near = np.exp(-np.abs(d) / (70.0 * k))         # 접은 등만 떠 있고, 젖힌 쪽은 책상에 닿는다
+    k = np.clip(d / (46.0 * k), 0, 1)                     # 접혀 넘어가는 둥근 등: 접은 선 쪽이 어둡다가 밝아진다
     t = t * (0.70 + 0.34 * np.sin(k * np.pi / 2) - 0.04 * k)
-    near = np.exp(-np.abs(d) / 70.0)               # 접은 등만 떠 있고, 젖힌 쪽은 책상에 닿는다
     sh = cv2.GaussianBlur(cv2.warpAffine(m * near, np.float32([[1, 0, 7], [0, 1, 10]]), (CW, CH)), (0, 0), 9)
     fl = cv2.GaussianBlur(cv2.warpAffine(m, np.float32([[1, 0, 2], [0, 1, 2.5]]), (CW, CH)), (0, 0), 2)
     out *= (1 - np.maximum(0.40 * sh, 0.30 * fl) * (1 - m))[..., None]
@@ -427,7 +428,7 @@ def photo(r, im, kind, doc):
         R = rot(-0.30, r.uniform(-0.05, 0.05), r.uniform(-0.05, 0.05))
     Pc = P @ R.T
     landscape = w > h and kind != "beside"
-    CW, CH = (3000, 2250) if landscape else (2250, 3000)
+    CW, CH = (4000, 3000) if landscape else (3000, 4000)      # 폰 사진(1200만 화소)과 같은 크기(1063 전에는 그 절반이라 글자가 폰으로 찍은 것보다 흐렸다)
     fill = r.uniform(0.76, 0.82) if SCENE[doc][1] else r.uniform(0.8, 0.88)      # 요즘 찍는 만큼 화면에 가득(밑에 다른 것이 있으면 조금 멀리)
     if kind in BOOK:
         fill = 0.72 if landscape else 0.76
@@ -451,8 +452,9 @@ def photo(r, im, kind, doc):
         shade = shade * (1 - 0.35 * g)
     pg = pg * shade[..., None]
     # 삼각형 그물마다 아핀 변환으로 찍는다
-    out = desk_bg(r, CW, CH, SCENE[doc][0])
+    out = desk_bg(r, CW * 3 // 4, CH * 3 // 4, SCENE[doc][0])
     clutter(r, out, SCENE[doc][1])
+    out = cv2.resize(out, (CW, CH), interpolation=cv2.INTER_CUBIC)
     mask = np.zeros((CH, CW), np.float32)
     canvas = np.zeros((CH, CW, 3), np.float32)
     S = np.stack([us * (w - 1), vs * (h - 1)], -1)
@@ -511,7 +513,7 @@ def photo(r, im, kind, doc):
     H = np.float64([[fpx, 0, cx], [0, fpx, cy], [0, 0, 1]]) @ np.stack([R[:, 0], R[:, 1], [0, 0, dist]], 1) @ T
     at = lambda x, y: (lambda q: (q[0] / q[2], q[1] / q[2]))(H @ np.float64([x * w, y * h, 1]))
     if kind == "staple":
-        flipped(out, H, w, h, page("6_lab", A4), r)
+        flipped(out, H, w, h, page("6_lab", A4, FINE), r, FINE / 2)
     if kind == "magnet":
         for x, c in ((0.13, (60, 60, 214)), (0.87, (196, 120, 40))):
             ball(out, *at(x, 0.008), 0.030 * CW, c)
@@ -538,7 +540,7 @@ def main():
         if only and doc[2:] not in only:
             continue
         r = random.Random(2026 + i)
-        im = page(doc, size)
+        im = page(doc, size, FINE)
         if only:
             im.save(os.path.join(OUT, doc[2:] + "_page.png"))
         ph = photo(r, im, kind, doc)
