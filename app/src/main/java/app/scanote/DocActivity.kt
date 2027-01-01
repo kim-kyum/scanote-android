@@ -38,7 +38,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private var night = false
     private lateinit var pageView: PageView
     private lateinit var status: TextView
-    private lateinit var counter: TextView
     private lateinit var titleView: TextView
     private lateinit var strip: LinearLayout
     private lateinit var selBar: LinearLayout
@@ -125,7 +124,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         super.onResume()
         Engine.addListener(this)
         resumed = true
-        if (turnBar != Settings.turnBar(this)) { applyDock(); updateTurn() }      // 설정에서 바꾸고 돌아왔다
+        updateTurn()      // 설정에서 바꾸고 돌아왔을 수 있다
         refreshStrip()
         updateStatus()
         main.post { askNext() }
@@ -298,18 +297,23 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         middle.addView(rightSlot, LinearLayout.LayoutParams(-2, -1))
         root.addView(middle, Ui.lp(-1, 0, 1f))
         root.addView(toolSlot, Ui.lp(-1, -2))
-        pageBar = PageBar(ctx) { if (it != index) showPage(it) }
+        pageBar = PageBar(ctx, { if (it != index) showPage(it) }) { if (doc.pages.isNotEmpty()) PagePicker(this@DocActivity, doc, index) { showPage(it) }.show() }
         root.addView(pageBar, LinearLayout.LayoutParams(-1, Ui.dpi(ctx, 40)).apply { val e = Ui.dpi(ctx, 16); setMargins(e, Ui.dpi(ctx, 2), e, 0) })
         root.addView(bottomSlot, Ui.lp(-1, -2))
+        // 알약 하나에 ◁ 3쪽 / 8쪽 ▷ (사용자가 그린 모양). 가운데를 누르면 쪽 번호로 바로 간다
         prevBtn = Ui.icon(ctx, R.drawable.ic_chevron_left, "앞 쪽", 40) { if (index > 0) showPage(index - 1) }
         nextBtn = Ui.icon(ctx, R.drawable.ic_chevron_right, "다음 쪽", 40) { if (index < doc.pages.size - 1) showPage(index + 1) }
-        strip = Ui.row(ctx)
-        // 쪽 번호를 누르면 모든 쪽을 펼쳐 골라 간다(1063)
-        counter = Ui.press(Ui.text(ctx, "", 14f)).apply {
-            setPadding(Ui.dpi(ctx, 12), Ui.dpi(ctx, 10), Ui.dpi(ctx, 12), Ui.dpi(ctx, 10)); gravity = Gravity.CENTER
-            background = Ui.round(Ui.SURFACE2, Ui.dp(ctx, 12f))
-            setOnClickListener { if (doc.pages.isNotEmpty()) PagePicker(this@DocActivity, doc, index) { showPage(it) }.show() }
+        turnText = Ui.press(Ui.text(ctx, "", 14f, bold = true)).apply { gravity = Gravity.CENTER; setOnClickListener { if (doc.pages.isNotEmpty()) PagePicker(this@DocActivity, doc, index) { showPage(it) }.show() } }
+        turnPill = Ui.row(ctx).apply {
+            background = Ui.round(Ui.SURFACE2, Ui.dp(ctx, 18f)); clipToOutline = true
+            addView(prevBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 56), -1))
+            addView(turnText, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(nextBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 56), -1))
         }
+        root.addView(turnPill, root.indexOfChild(bottomSlot), LinearLayout.LayoutParams(minOf(Ui.dpi(ctx, 300), resources.displayMetrics.widthPixels - Ui.dpi(ctx, 32)), Ui.dpi(ctx, 36)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; topMargin = Ui.dpi(ctx, 4)
+        })
+        strip = Ui.row(ctx)
         statusFrame = frame
         buildProgPanel()
         dock = getPreferences(MODE_PRIVATE).getInt("dock", DOCK_BOTTOM)
@@ -338,16 +342,21 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private lateinit var pageBar: PageBar
     private lateinit var prevBtn: View
     private lateinit var nextBtn: View
-    private var turnBar = false
+    private lateinit var turnText: TextView
+    private lateinit var turnPill: LinearLayout
 
     /** 쪽 넘기기를 설정대로: 바 아니면 단추. 한 쪽뿐이면 둘 다 감춘다 */
     private fun updateTurn() {
         if (!::pageBar.isInitialized) return
         val many = doc.pages.size > 1
-        pageBar.visibility = if (turnBar && many) View.VISIBLE else View.GONE
+        val style = Settings.turnStyle(this)
+        pageBar.visibility = if (style != Settings.TURN_BUTTONS && many) View.VISIBLE else View.GONE
+        pageBar.pill = style == Settings.TURN_DRAG
         pageBar.set(index, doc.pages.size)
+        turnPill.visibility = if (style == Settings.TURN_BUTTONS && many) View.VISIBLE else View.GONE
+        turnText.text = "${index + 1}쪽 / ${doc.pages.size}쪽"
+        turnText.contentDescription = "${doc.pages.size}쪽 중 ${index + 1}쪽, 누르면 다른 쪽으로 가기"
         for ((b, ok) in listOf(prevBtn to (index > 0), nextBtn to (index < doc.pages.size - 1))) {
-            b.visibility = if (!turnBar && many) View.VISIBLE else View.GONE
             b.isEnabled = ok; b.alpha = if (ok) 1f else 0.3f
         }
     }
@@ -369,10 +378,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun applyDock() {
         val ctx = this
         for (slot in listOf(leftSlot, rightSlot, bottomSlot)) slot.removeAllViews()
-        for (b in listOf(prevBtn, nextBtn)) (b.parent as? ViewGroup)?.removeView(b)
-        turnBar = Settings.turnBar(ctx)
         (strip.parent as? ViewGroup)?.removeView(strip)
-        (counter.parent as? ViewGroup)?.removeView(counter)
         val side = dock != DOCK_BOTTOM
         bottomWrap = null
         strip.orientation = if (side) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
@@ -387,8 +393,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
             val sc = android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(strip) }
             panel.addView(sc, LinearLayout.LayoutParams(-2, 0, 1f))
-            panel.addView(counter)
-            panel.addView(Ui.row(ctx).apply { for (b in listOf(prevBtn, nextBtn)) addView(b, LinearLayout.LayoutParams(Ui.dpi(ctx, 32), Ui.dpi(ctx, 40))) })
             panel.addView(move)
             (if (dock == DOCK_LEFT) leftSlot else rightSlot).addView(panel, FrameLayout.LayoutParams(Ui.dpi(ctx, 72), -1))
         } else {
@@ -397,9 +401,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
             val sc = HorizontalScrollView(ctx).apply { addView(strip); isHorizontalScrollBarEnabled = false }
             panel.addView(sc, Ui.lp(0, -2, 1f))
-            panel.addView(prevBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 36), Ui.dpi(ctx, 40)))
-            panel.addView(counter)
-            panel.addView(nextBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 36), Ui.dpi(ctx, 40)))
             panel.addView(move, LinearLayout.LayoutParams(Ui.dpi(ctx, 36), Ui.dpi(ctx, 40)))
             if (narrow()) {
                 // 좁은 화면: 진행판을 띠 안에 끼우면 띠가 잘린다 → 띠 위에 한 줄로
@@ -1153,7 +1154,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun updateCounter() {
-        counter.text = if (doc.pages.isEmpty()) "0쪽" else "${index + 1} / ${doc.pages.size}"
         updateTurn()
         updateSub()
     }

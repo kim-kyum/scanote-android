@@ -52,14 +52,13 @@ class SettingsActivity : Activity() {
         switch("이어 찍기", "앞 장은 뒤에서 변환하고 바로 다음 장을 찍어요", Settings.cameraLoop(a)) { Settings.setCameraLoop(a, it) }
         head("쪽 보기")
         val turn = Ui.row(a)
-        val two = listOf("단추" to false, "바" to true).map { (n, v) -> v to Ui.chip(a, n, Settings.turnBar(a) == v) {} }
-        for ((v, c) in two) {
-            c.contentDescription = if (v) "밀어서 넘기는 바" else "앞뒤로 넘기는 단추"
-            c.setOnClickListener { Settings.setTurnBar(a, v); for ((w, d) in two) Ui.setActive(d, w == v) }
+        val looks = listOf("단추" to Settings.TURN_BUTTONS, "바" to Settings.TURN_BAR, "끌기" to Settings.TURN_DRAG).map { (n, v) -> v to Ui.chip(a, n, Settings.turnStyle(a) == v) {} }
+        for ((v, c) in looks) {
+            c.setOnClickListener { Settings.setTurnStyle(a, v); for ((w, d) in looks) Ui.setActive(d, w == v) }
             turn.addView(c, Ui.lp().apply { marginStart = Ui.dpi(a, 6) })
         }
         switch("쪽을 밀어서 넘기기", "쪽을 옆으로 밀면 앞뒤 쪽으로 가요. 손가락으로 필기할 때는 두 손가락으로 밀어요", Settings.swipeTurn(a)) { Settings.setSwipeTurn(a, it) }
-        row("쪽 넘기기 단추와 바", "단추는 한 쪽씩, 바는 끌어서 먼 쪽까지 한 번에 가요", turn) { two.first { (v, _) -> v != Settings.turnBar(a) }.second.performClick() }
+        row("쪽 넘기기", "아래에 놓이는 모양이에요", turn) { val i = looks.indexOfFirst { it.first == Settings.turnStyle(a) }; looks[(i + 1) % looks.size].second.performClick() }
         head("변환", "바꾸면 다음에 변환하는 쪽부터 달라져요")
         switch("A4 비율로 펴기", "영수증이나 카드처럼 A4와 먼 종이는 제 비율로 펴요", Settings.paperA4(a)) { Settings.setPaperA4(a, it) }
         switch("틀린 낱말 고치기", "사전에 없는 낱말을 모양이 비슷한 낱말로 바꿔요(목묘일 → 목요일)", Settings.contextCheck(a)) { Settings.setContextCheck(a, it) }

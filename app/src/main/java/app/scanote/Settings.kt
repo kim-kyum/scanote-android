@@ -27,9 +27,12 @@ object Settings {
     fun silentShot(ctx: Context) = pr(ctx).getBoolean("silent_shot", true)
     fun setSilentShot(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("silent_shot", v).apply()
 
-    /** 쪽 넘기기(1064): 참이면 밀어서 넘기는 바, 거짓이면 앞·뒤 단추 */
-    fun turnBar(ctx: Context) = pr(ctx).getBoolean("turn_bar", false)
-    fun setTurnBar(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("turn_bar", v).apply()
+    /** 쪽 넘기기(1064, 사용자가 그린 세 가지): 앞뒤 단추가 달린 알약, 손잡이를 끄는 바, 그냥 옆으로 끄는 알약 */
+    const val TURN_BUTTONS = 0
+    const val TURN_BAR = 1
+    const val TURN_DRAG = 2
+    fun turnStyle(ctx: Context) = pr(ctx).getInt("turn_style", TURN_BUTTONS)
+    fun setTurnStyle(ctx: Context, v: Int) = pr(ctx).edit().putInt("turn_style", v).apply()
 
     /** 쪽을 손가락으로 옆으로 밀어 넘긴다(1064) */
     fun swipeTurn(ctx: Context) = pr(ctx).getBoolean("swipe_turn", true)
