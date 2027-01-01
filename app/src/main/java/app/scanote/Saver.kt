@@ -107,6 +107,15 @@ object Saver {
             .setNegativeButton("취소", null).show()
     }
 
+    /** 쪽이 많으면 몇째 쪽을 만드는 중인지 보여 준다 */
+    private fun count(a: Activity, dlg: AlertDialog, s: String) {
+        var last = 0L
+        Pipeline.tell = Pipeline.Tell { i, n ->
+            val t = android.os.SystemClock.uptimeMillis()
+            if (n > 3 && (t - last > 150 || i == n)) { last = t; a.runOnUiThread { if (dlg.isShowing) dlg.setMessage(if (i < n) "$s ${n}쪽 중 ${i}쪽" else "$s 마무리") } }
+        }
+    }
+
     private fun clean(s: String) = Store.fileName(s.trim()).replace(" ", "_").ifEmpty { "scan" }
 
     /** 문서함에서 고른 묶음들을 PDF로: 각각 하나씩(merged=false) 또는 고른 순서대로 합쳐 하나로(merged=true).
@@ -114,6 +123,7 @@ object Saver {
     fun exportDocs(a: Activity, docs: List<Doc>, merged: Boolean) {
         if (docs.isEmpty()) return
         val dlg = AlertDialog.Builder(a).say("PDF 만드는 중…").setCancelable(false).show()
+        count(a, dlg, "PDF 만드는 중…")
         Engine.background({
             val dir = File(Pipeline.outDir(a), "export").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
             val items = mutableListOf<Item>()
@@ -134,6 +144,7 @@ object Saver {
             }
             items to errs.joinToString("\n")
         }) { (items, err) ->
+            Pipeline.tell = null
             dlg.dismiss()
             if (items.isEmpty()) {
                 AlertDialog.Builder(a).setTitle("만들지 못했어요").say(err).setPositiveButton("닫기", null).show()
@@ -196,7 +207,9 @@ object Saver {
         beforeWork()
         val left = if (pages.size > 1 && look != "ori") pages.count { doc.pages.getOrNull(it)?.let { p -> !usable(doc, p, kind != "docx" && look == "scn") } == true } else 0
         val dlg = AlertDialog.Builder(a).say("파일 만드는 중…").setCancelable(false).show()
+        count(a, dlg, "파일 만드는 중…")
         Engine.background({ build(a, doc, plan, pages) }) { (items, failed) ->
+            Pipeline.tell = null
             dlg.dismiss()
             if (items.isEmpty()) {
                 AlertDialog.Builder(a).setTitle("만들지 못했어요").say("잠시 뒤 다시 시도해 주세요. 계속 안 되면 이 쪽을 다시 변환해 보세요.")

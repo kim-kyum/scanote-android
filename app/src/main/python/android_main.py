@@ -325,6 +325,29 @@ def retake_keep(page_dir, box):
     retake.keep(str(page_dir), json.loads(box))
 
 
+def formula_preview(tex):
+    """수식 고치기 창의 미리보기: LaTeX → {"box": [x, y, 너비, 높이], "d": 경로 하나로 이은 글}. 아직 덜 쓴 식이면 ""."""
+    try:
+        import math_ocr
+        import xml.etree.ElementTree as ET
+        r = math_ocr.latex_svg(str(tex), 100, None)
+        if r is None:
+            return ""
+        root = ET.fromstring(r[0])
+        d = []
+        for e in root.iter():
+            t = e.tag.rsplit("}", 1)[-1]
+            if t == "path":
+                d.append(e.get("d") or "")
+            elif t == "rect":
+                x, y, w, h = (float(e.get(k) or 0) for k in ("x", "y", "width", "height"))
+                d.append(f"M {x} {y} L {x + w} {y} L {x + w} {y + h} L {x} {y + h} Z")
+        d = " ".join(d).strip()
+        return json.dumps({"box": [float(v) for v in root.get("viewBox").split()], "d": d}) if d else ""
+    except Exception:
+        return ""
+
+
 def warm_edit(page_dir, font_dirs, cache_dir):
     """고치기 준비: result.svg를 임시 PDF로 한 번 만들어 글꼴 자료(svg2pdf의 기억)를 채운다. 첫 고치기가 빨라진다."""
     try:
@@ -452,24 +475,24 @@ def remove_handwriting(scan_path, out_path, cache_dir, bridge, model_dir):
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)
 
 
-def export_pdf(spec_json, out_pdf, font_dirs, cache_dir):
+def export_pdf(spec_json, out_pdf, font_dirs, cache_dir, tell=None):
     """여러 쪽을 PDF 하나로 묶는다(필기 포함).
     spec_json: {"title": "...", "pages": [{"svg": 경로, "ink": 경로|null, "scan": 경로|null}, ...]}"""
     try:
         import svg2pdf
         spec = json.loads(str(spec_json))
-        info = svg2pdf.pages_to_pdf(spec["pages"], str(out_pdf), _faces(font_dirs, cache_dir), spec.get("title"))
+        info = svg2pdf.pages_to_pdf(spec["pages"], str(out_pdf), _faces(font_dirs, cache_dir), spec.get("title"), tell)
         return json.dumps(dict(ok=True, info=info), ensure_ascii=False)
     except BaseException as e:
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)
 
 
-def export_docx(spec_json, out_docx, font_dirs, cache_dir):
+def export_docx(spec_json, out_docx, font_dirs, cache_dir, tell=None):
     """여러 쪽을 워드 문서 하나로. spec_json: {"title": "...", "pages": [wordfile.pages_to_docx의 쪽, ...]}"""
     try:
         import wordfile
         spec = json.loads(str(spec_json))
-        info = wordfile.pages_to_docx(spec["pages"], str(out_docx), _faces(font_dirs, cache_dir), spec.get("title"))
+        info = wordfile.pages_to_docx(spec["pages"], str(out_docx), _faces(font_dirs, cache_dir), spec.get("title"), tell)
         return json.dumps(dict(ok=True, info=info), ensure_ascii=False)
     except BaseException as e:
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)

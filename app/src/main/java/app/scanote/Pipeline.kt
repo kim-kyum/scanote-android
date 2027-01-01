@@ -165,6 +165,11 @@ object Pipeline {
         JSONObject().put("ok", false).put("error", e.toString())
     }
 
+    /** 수식 미리보기(고치기 창). 덜 쓴 식이면 null. 백그라운드 스레드에서만. */
+    fun formula(ctx: Context, tex: String): JSONObject? = try {
+        python(ctx).getModule("android_main").callAttr("formula_preview", tex).toString().takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
+    } catch (_: Throwable) { null }
+
     /** 고치기 준비(뒤에서): 쪽 PDF를 한 번 임시로 만들어 글꼴 자료를 파이썬에 기억시킨다. 실패해도 그만. */
     fun warmEdit(ctx: Context, pageDir: File) {
         try {
@@ -193,6 +198,10 @@ object Pipeline {
     }
 
     /** 여러 쪽(필기 포함)을 PDF 하나로. 백그라운드 스레드에서만 부른다. */
+    /** 파일을 만드는 동안 엔진이 '몇째 쪽'인지 알려 주는 곳(1064). 내보내기는 한 번에 하나씩만 돈다 */
+    class Tell(private val f: (Int, Int) -> Unit) { fun page(i: Int, n: Int) = f(i, n) }
+    @Volatile var tell: Tell? = null
+
     fun exportPdf(ctx: Context, doc: Doc, pages: List<Page>, out: File, forceVector: Boolean = false): JSONObject =
         exportPdfMulti(ctx, pages.map { doc to it }, out, doc.title, forceVector)
 
@@ -220,7 +229,7 @@ object Pipeline {
         }
         if (arr.length() == 0) throw RuntimeException("변환이 끝난 쪽이 없어요")
         val spec = JSONObject().put("title", doc.title).put("pages", arr)
-        JSONObject(python(ctx).getModule("android_main").callAttr("export_docx", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath).toString())
+        JSONObject(python(ctx).getModule("android_main").callAttr("export_docx", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath, tell).toString())
     } catch (e: Throwable) {
         Log.e(TAG, "docx failed", e)
         JSONObject().put("ok", false).put("error", e.toString())
@@ -246,7 +255,7 @@ object Pipeline {
         if (arr.length() == 0) throw RuntimeException("스캔이 있는 쪽이 없어요")
         out.parentFile?.mkdirs()
         val spec = JSONObject().put("title", doc.title).put("pages", arr)
-        JSONObject(python(ctx).getModule("android_main").callAttr("export_pdf", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath).toString())
+        JSONObject(python(ctx).getModule("android_main").callAttr("export_pdf", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath, tell).toString())
     } catch (e: Throwable) {
         Log.e(TAG, "scan pdf failed", e)
         JSONObject().put("ok", false).put("error", e.toString())
@@ -268,7 +277,7 @@ object Pipeline {
         val spec = JSONObject().put("title", title).put("pages", arr)
         JSONObject(
             python(ctx).getModule("android_main").callAttr(
-                "export_pdf", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath,
+                "export_pdf", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath, tell,
             ).toString()
         )
     } catch (e: Throwable) {
@@ -363,6 +372,9 @@ object Engine {
 
     /** 대기 중인 쪽 수(문서 전체) */
     fun pending(): Int = synchronized(queued) { queued.size }
+
+    /** 가장 먼저 줄을 선 쪽: (문서, 쪽) */
+    fun first(): Pair<String, String>? = synchronized(queued) { queued.firstOrNull() }?.split("/")?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
     private var resumed = false
 
     fun addListener(l: Listener) = synchronized(listeners) { listeners.add(l) }

@@ -453,6 +453,8 @@ class PageView(ctx: Context) : View(ctx) {
                 // 확대 타일을 그릴 보기면 타일이 올 때 지운다(아니면 타일은 오지 않으므로 지금)
                 if (ghostWaitRender && !needsTile()) clearGhost()
                 if (!needsTile()) releaseHeld()
+                val was = if (fitted && !pageChanged) spot() else null      // 보던 곳과 확대 정도
+                val size = viewW to viewH
                 if (md == Mode.PHOTO) {
                     viewW = w; viewH = h
                 } else {
@@ -460,7 +462,8 @@ class PageView(ctx: Context) : View(ctx) {
                 }
                 baseRect.set(0f, 0f, viewW, viewH)
                 if (keepView) keepView = false
-                else if (!fitted || md == Mode.PHOTO || pageChanged) fit()
+                else if (!fitted || pageChanged) fit()
+                else if (size != (viewW to viewH)) { if (was == null) fit() else look(was) }
                 scheduleTile()
                 invalidate()
             }
@@ -533,6 +536,30 @@ class PageView(ctx: Context) : View(ctx) {
         m.postScale(s, s)
         m.postTranslate((width - viewW * s) / 2, max(0f, (height - viewH * s) / 2))
         fitted = true
+        afterMove()
+    }
+
+    private fun wholeScale(): Float {
+        val e = Ui.dp(context, 12f)
+        return min((width - 2 * e) / viewW, (height - 2 * e) / viewH).coerceAtLeast(0.01f)
+    }
+
+    /** 화면 가운데가 그림의 어디인지(0~1)와 전체 보기의 몇 배인지. 전체 보기면 null */
+    private fun spot(): FloatArray? {
+        if (width == 0 || height == 0) return null
+        val k = scale() / wholeScale()
+        if (k < 1.03f) return null
+        val c = toPage(width / 2f, height / 2f)
+        return floatArrayOf(c[0] / viewW, c[1] / viewH, k)
+    }
+
+    /** 크기가 다른 그림(사진 ↔ 스캔·변환본)으로 바꿔도 보던 곳을 그대로: 전에는 사진을 누를 때마다 전체 보기로 돌아갔다 */
+    private fun look(p: FloatArray) {
+        val s = wholeScale() * p[2]
+        m.reset()
+        m.postScale(s, s)
+        m.postTranslate(width / 2f - p[0] * viewW * s, height / 2f - p[1] * viewH * s)
+        clampPan()
         afterMove()
     }
 

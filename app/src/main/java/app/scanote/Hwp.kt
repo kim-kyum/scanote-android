@@ -68,12 +68,48 @@ class PeEdit(ctx: android.content.Context) : EditText(ctx) {
 
     override fun onSelectionChanged(a: Int, b: Int) { super.onSelectionChanged(a, b); onCursor?.invoke() }
 
+    /** 글 속의 수식을 짧게 눌렀다(그 수식의 이름). 참을 돌려주면 커서는 옮기지 않는다 */
+    var onObj: ((String) -> Boolean)? = null
+    private var downX = 0f
+    private var downY = 0f
+
+    private fun objAt(x: Float, y: Float): String? {
+        val l = layout ?: return null
+        val t = text ?: return null
+        val px = x - totalPaddingLeft + scrollX; val py = (y - totalPaddingTop + scrollY).toInt()
+        if (py < 0 || py > l.height) return null
+        val ln = l.getLineForVertical(py)
+        return t.getSpans(l.getLineStart(ln), l.getLineEnd(ln), ObjSpan::class.java).firstOrNull {
+            val k = t.getSpanStart(it)
+            k >= l.getLineStart(ln) && k < l.getLineEnd(ln) && px >= l.getPrimaryHorizontal(k) && px <= l.getPrimaryHorizontal(k) + it.getSize(paint, t, k, k + 1, null)
+        }?.key
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { downX = e.x; downY = e.y }
+        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        if (e.actionMasked == MotionEvent.ACTION_UP && e.eventTime - e.downTime < android.view.ViewConfiguration.getLongPressTimeout() &&
+            kotlin.math.hypot(e.x - downX, e.y - downY) < slop) {
+            val k = objAt(e.x, e.y)
+            if (k != null && onObj?.invoke(k) == true) {
+                val c = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                super.onTouchEvent(c); c.recycle()
+                return true
+            }
+        }
+        return super.onTouchEvent(e)
+    }
+
     override fun onDraw(c: Canvas) {
         val top = if (live) from().let { k -> layout?.takeIf { k > 0 && k < it.lineCount }?.let { totalPaddingTop + it.getLineTop(k).toFloat() } ?: -1e6f } else 0f
         if (live) {
-            c.save(); c.clipRect(-1e6f, top, 1e6f, 1e6f)
             val f = Paint().apply { color = paper }
-            for (r in cover()) c.drawRect(r, f)
+            val old = cover()
+            // 줄보다 키가 큰 수식은 줄 위로 솟아 있다: 줄 위쪽에서 자르면 지운 수식의 윗부분이 남아 보였다(1064)
+            for (r in old) if (r.height() > 1.5f * textSize && r.centerY() > top) c.drawRect(r, f)
+            c.save(); c.clipRect(-1e6f, top, 1e6f, 1e6f)
+            for (r in old) c.drawRect(r, f)
             for (r in pieces()) c.drawRect(r, f)
             c.restore()
         }
@@ -189,7 +225,7 @@ class FmtSpan(val key: String, val value: Any?, private val face: Typeface?, pri
 }
 
 /** 글 속의 그림: 쪽에서 오려 온 모습 그대로 한 글자로 보인다. w·up·down은 쪽 좌표 */
-class ObjSpan(private val bmp: Bitmap?, private val w: Float, private val up: Float, private val down: Float, private val px: () -> Float) : ReplacementSpan() {
+class ObjSpan(val key: String, private val bmp: Bitmap?, private val w: Float, private val up: Float, private val down: Float, private val px: () -> Float) : ReplacementSpan() {
     override fun getSize(p: Paint, t: CharSequence?, a: Int, b: Int, fm: Paint.FontMetricsInt?): Int {
         val k = px()
         fm?.let { it.ascent = minOf(it.ascent, (-up * k).toInt()); it.top = it.ascent; it.descent = maxOf(it.descent, (down * k).toInt()); it.bottom = it.descent }

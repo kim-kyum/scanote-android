@@ -283,7 +283,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         if (pe == null && sel?.optString("kind") == "cells") cellAt(x, y)?.takeIf { it.optString("table") == sel!!.optString("id") }?.let { toggleCell(it); return }
         if (!hasLines) { if (textAt(x, y) != null || pixelHit(x, y) != null || shapeAt(x, y) != null) refreshThen { if (hasLines) touch(x, y) else tap(x, y) } else tap(x, y); return }
         lastTap = floatArrayOf(x, y)
+        mathAt(x, y)?.let { tapMath(it); return }
         val ph = pixelHit(x, y)
+        if (pe == null && ph?.optString("kind") == "math" && sel?.optString("id") == ph.optString("id")) { editLatex(); return }
         val c = cellAt(x, y)
         val shape = c != null && c.optString("kind") != "cell"
         // 그림은 묶음처럼: 처음 누르면 통째로, 한 번 더 누르면 안쪽(글이면 커서, 조각이면 그 조각)
@@ -408,7 +410,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                 val o = inl.optJSONObject(r.getString(2)) ?: continue
                 val b = arr4(o, "bbox")!!
                 val up = o.optDouble("up").toFloat()
-                if (b0 > a0) s.setSpan(ObjSpan(pageView.cropPage(RectF(b[0] - ObjSpan.PAD, b[1] - ObjSpan.PAD, b[2] + ObjSpan.PAD, b[3] + ObjSpan.PAD)), b[2] - b[0], up, b[3] - b[1] - up) { pageView.viewScale() }, a0, b0, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (b0 > a0) s.setSpan(ObjSpan(r.getString(2), pageView.cropPage(RectF(b[0] - ObjSpan.PAD, b[1] - ObjSpan.PAD, b[2] + ObjSpan.PAD, b[3] + ObjSpan.PAD)), b[2] - b[0], up, b[3] - b[1] - up) { pageView.viewScale() }, a0, b0, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 continue
             }
             val t = item(r.getString(2)) ?: continue
@@ -464,6 +466,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                 }
             })
             onCursor = { refreshFmt() }
+            onObj = { k -> mathOf(k)?.let { tapMath(it); true } ?: false }
         }
         host.clipChildren = false      // 고친 글이 줄을 바꾸면 쪽에는 글 칸 밖에도 이 글이 놓인다: 거기까지 덮어야 옛 글자가 두 번 보이지 않는다(1063)
         pe = e
@@ -802,6 +805,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                 override fun afterTextChanged(s: android.text.Editable) { usePend(s); applyIndent(s); mark(true); schedulePreview() }
             })
             onCursor = { refreshFmt() }
+            onObj = { k -> mathOf(k)?.let { tapMath(it); true } ?: false }
         }
         host.clipChildren = false      // 고친 글이 줄을 바꾸면 쪽에는 글 칸 밖에도 이 글이 놓인다: 거기까지 덮어야 옛 글자가 두 번 보이지 않는다(1063)
         pe = e
@@ -1739,11 +1743,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
         l += Triple(R.drawable.ic_text_fields, "글상자") { make("textbox", if (big) 0.35 * pageW else 6 * em, h) }
         l += Triple(R.drawable.ic_function, "수식(LaTeX)") {
-            val e = EditText(a).apply { hint = "예: \\frac{1}{2}x^2"; typeface = android.graphics.Typeface.MONOSPACE }
-            val d = AlertDialog.Builder(a).setTitle("수식 넣기").setView(pad(e)).setPositiveButton("넣기") { _, _ ->
-                val t = e.text.toString().trim(); if (t.isNotEmpty()) make("math", w, null) { it.put("latex", t).put("size", em) } }.setNegativeButton("취소", null).create()
-            d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-            d.show(); e.requestFocus()
+            latexBox("수식 넣기", "", "넣기") { t -> make("math", w, null) { it.put("latex", t).put("size", em) } }
         }
         Ui.sheet(a, if (at != null) "커서 자리에 넣기" else "여기에 넣기", l)
     }
@@ -1907,9 +1907,40 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         return JSONObject().put("op", "multi").put("ops", ops).put("sel", s.optString("kind") + ":" + s.getString("id"))
     }
 
+    /** 지우거나 바꾸는 것은 누른 순간 쪽에서 사라진다: 저장이 끝날 때까지 그 자리를 바탕색으로 덮어 둔다(1064, 사용자: "잠시라도 이전 요소가
+     *  남은 채로 멈추는 게 싫어"). 다른 요소와 겹친 자리는 그것까지 가리게 되므로 그대로 둔다 */
+    private fun wipe() {
+        val s = sel ?: return
+        val mem = members(s); val mine = mem.map { it.optString("id") }.toSet()
+        for (o in mem) {
+            var b = arr4(o, "bbox") ?: continue
+            if (o.optString("kind") == "text" && o === s && !wholeLine()) o.optJSONArray("chars")?.let { ch ->
+                val u = ch.optJSONArray(ra) ?: return@let; val v = ch.optJSONArray(rb - 1) ?: return@let
+                b = floatArrayOf(u.optDouble(0).toFloat(), b[1], v.optDouble(1).toFloat(), b[3])
+            }
+            val r = RectF(b[0], b[1], b[2], b[3])
+            if (r.width() < 1 || r.height() < 1) continue
+            val other = items.any { q ->
+                val id = q.optString("id")
+                if (id in mine || q.optString("parent") in mine || id == o.optString("parent")) return@any false
+                val c = arr4(q, "bbox") ?: return@any false
+                val t = RectF(c[0], c[1], c[2], c[3])
+                if (t.contains(r)) return@any false                                    // 밑에 깔린 상자·칸: 바탕색이 그 색이다
+                t.inset(0.5f, 0.12f * t.height()); RectF.intersects(t, r)
+            }
+            if (other) continue
+            val c = pageView.paperAt(r)
+            val bmp = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888).apply { setPixel(0, 0, c) }
+            r.inset(-2f, -2f)
+            pageView.hold(bmp, r, seq + 1)
+        }
+    }
+
     private fun act(op: String, only: (JSONObject) -> Boolean = { true }, fill: (JSONObject) -> Unit = {}) {
         if (sel == null) return
+        if (op == "delete") wipe()
         commit(if (isGroupSel()) groupOp(op, only, fill) else target(op).also(fill))
+        if (op == "delete") clear()      // 지운 것의 파란 테두리도 바로 걷는다
     }
 
     private fun scaleBy(f: Double) {
@@ -2289,10 +2320,92 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     private fun editLatex() {
         val s = sel ?: return
-        val e = EditText(a).apply { setText(s.optString("latex")); typeface = android.graphics.Typeface.MONOSPACE }
-        AlertDialog.Builder(a).setTitle("수식 (LaTeX)").setView(pad(e))
-            .setPositiveButton("확인") { _, _ -> commit(target("latex").put("latex", e.text.toString())) }
-            .setNegativeButton("취소", null).show()
+        latexBox("수식 고치기", s.optString("latex"), "고치기") { wipe(); commit(target("latex").put("latex", it)) }
+    }
+
+    /** 수식을 LaTeX로 쓰는 창. 자주 쓰는 모양은 단추로 커서 자리에 넣는다 */
+    /** 인식기가 띄엄띄엄 적은 수식을 사람이 읽기 쉽게: "{h } = 9 0 ^ { \\circ }" → "h=90^{\\circ}". 글자 묶음(\\text 등)이 있으면 건드리지 않는다 */
+    private fun neat(t: String): String {
+        if (Regex("\\\\(text|mbox|begin|operatorname)|\\\\ ").containsMatchIn(t)) return t.trim()
+        val k = Regex("\\\\[A-Za-z]+|\\\\.|\\S").findAll(t).map { it.value }.toMutableList()
+        var i = 0
+        while (i + 2 < k.size) {       // 혼자 든 묶음 {h}는 풀되, 첨자·명령의 인자는 그대로
+            val b = if (i > 0) k[i - 1] else ""
+            if (k[i] == "{" && k[i + 2] == "}" && k[i + 1] !in listOf("{", "}") && b !in listOf("^", "_", "}", "]") && !(b.length > 1 && b[1].isLetter())
+                && k.getOrNull(i + 3) !in listOf("^", "_")) { k.removeAt(i + 2); k.removeAt(i) } else i++
+        }
+        return buildString { for ((n, w) in k.withIndex()) { append(w); if (w.length > 1 && w[1].isLetter() && k.getOrNull(n + 1)?.first()?.isLetter() == true) append(' ') } }
+    }
+
+    private fun latexBox(title: String, before: String, ok: String, done: (String) -> Unit) {
+        val was = neat(before)
+        val e = EditText(a).apply {
+            setText(was); setSelection(was.length); hint = "예: \\frac{1}{2}x^2"; typeface = android.graphics.Typeface.MONOSPACE
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            contentDescription = "수식(LaTeX)"
+        }
+        // 이름 → 넣을 글. ▮이 커서가 놓일 자리(고른 글이 있으면 그것을 감싼다)
+        val parts = listOf("분수" to "\\frac{▮}{}", "루트" to "\\sqrt{▮}", "위 첨자" to "^{▮}", "아래 첨자" to "_{▮}", "괄호" to "\\left(▮\\right)", "절댓값" to "\\left|▮\\right|",
+            "≤" to "\\le ▮", "≥" to "\\ge ▮", "≠" to "\\ne ▮", "×" to "\\times ▮", "π" to "\\pi ▮", "θ" to "\\theta ▮", "α" to "\\alpha ▮", "β" to "\\beta ▮", "∞" to "\\infty ▮",
+            "lim" to "\\lim_{▮}", "∑" to "\\sum_{▮}^{}", "∫" to "\\int_{▮}^{}", "sin" to "\\sin ▮", "cos" to "\\cos ▮", "tan" to "\\tan ▮", "log" to "\\log ▮")
+        val row = Ui.row(a)
+        for ((name, t) in parts) row.addView(Ui.chip(a, name, false) {
+            val p = e.selectionStart.coerceAtLeast(0); val q = maxOf(p, e.selectionEnd)
+            val at = t.indexOf('▮')
+            val mid = e.text.substring(p, q)
+            e.text.replace(p, q, t.substring(0, at) + mid + t.substring(at + 1))
+            e.setSelection((p + at + mid.length).coerceAtMost(e.text.length))
+        }, Ui.lp().apply { marginEnd = Ui.dpi(a, 6) })
+        // 치는 대로 바로 보이는 모양(1064, 사용자). 덜 쓴 식이면 마지막으로 그려진 모양을 흐리게 남긴다
+        val look = FormulaView(a)
+        val work = java.util.concurrent.Executors.newSingleThreadExecutor()
+        var turn = 0
+        val draw = Runnable {
+            val n = ++turn; val t = e.text.toString().trim()
+            if (t.isEmpty()) { look.show(null, true); return@Runnable }
+            try {
+                work.execute { if (n == turn) { val r = Pipeline.formula(a, t); a.runOnUiThread { if (n == turn) look.show(r, false) } } }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {}
+        }
+        e.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}
+            override fun onTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { look.removeCallbacks(draw); look.postDelayed(draw, 120) }
+        })
+        look.post(draw)
+        val box = Ui.col(a).apply {
+            addView(look, LinearLayout.LayoutParams(-1, Ui.dpi(a, 84)).apply { bottomMargin = Ui.dpi(a, 8) })
+            addView(e)
+            addView(android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        }
+        val d = AlertDialog.Builder(a).setTitle(title).setView(pad(box))
+            .setPositiveButton(ok) { _, _ -> val t = e.text.toString().trim(); if (t.isNotEmpty() && t != was) done(t) }
+            .setNegativeButton("취소", null).create()
+        d.setOnDismissListener { turn++; look.removeCallbacks(draw); work.shutdown() }
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        d.show(); e.requestFocus()
+    }
+
+    /** 글 속에 놓인 수식("@이름") */
+    private fun mathOf(key: String): JSONObject? = inl.optJSONObject(key)?.optJSONArray("ids")?.let { l ->
+        if (l.length() == 1) item(l.getString(0))?.takeIf { it.optString("kind") == "math" } else null
+    }
+
+    /** 누른 곳의 글 속 수식(획이 아니라 상자 어디를 눌러도) */
+    private fun mathAt(x: Float, y: Float): JSONObject? {
+        for (k in inl.keys()) {
+            val b = arr4(inl.getJSONObject(k), "bbox") ?: continue
+            if (x in b[0]..b[2] && y in b[1]..b[3]) mathOf(k)?.let { return it }
+        }
+        return null
+    }
+
+    /** 수식을 누르면 그 수식만 고르고, 고른 수식을 한 번 더 누르면 고치는 창(1064, 사용자: "글 사이에 끼어있는 수식 어떻게 고침?") */
+    private fun tapMath(m: JSONObject) {
+        val id = m.optString("id")
+        if (pe == null && sel?.optString("id") == id) { editLatex(); return }
+        val pick: () -> Unit = { item(id)?.let { ra = 0; rb = 0; select(it) } }
+        if (pe != null) thenDo(pick) else pick()
     }
 
     private fun toText() {

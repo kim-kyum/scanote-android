@@ -1887,6 +1887,37 @@ class _Page:
                 ok = self.line(dict(op="line", ids=[e["id"] for e in i.els], text=a)) and ok
         return ok
 
+    def around(self, o):
+        """글 속의 개체 o가 든 문단(줄 목록)과 칸. 개체의 폭을 바꾸기 전에 물어야 한다(바꾼 뒤에는 옆 글과 떨어지거나 겹쳐 못 찾는다)"""
+        c = next((c for c in _cells(self.p) if not c["flow"] and any(e["id"] == o["id"] for e in c["els"])), None)
+        if c is not None:
+            return _line_groups(c["els"]), True
+        bid = o["blk"] or _block_of(self.p, o["id"])
+        P = next((P for P in _paragraphs(_block_text_els(self.p, bid)) if any(e["id"] == o["id"] for L in P for e in L)), None) if bid else None
+        return P, False
+
+    def refit(self, o, b, P, cell):
+        """글 속의 수식 o가 상자 b로 바뀌었다: 같은 줄의 뒤에 오는 것을 밀고(당기고), 글상자를 넘치면 문단째 다시 앉힌다"""
+        edge = o["x"] + o["w"]
+        dx = b[2] - edge
+        q = dict(o, x=b[0], w=b[2] - b[0], up=o["y"] - b[1], down=b[3] - o["y"])
+        self.seat(q, dict(q))
+        L = next((L for L in P or [] if any(e["id"] == o["id"] for e in L)), None)
+        row = [e for e in L or [] if e["id"] != o["id"] and e["x"] > edge - 0.35 * o["size"]]
+        if not row or abs(dx) < 0.5:
+            return
+        lim = max(_right(e) for R in P for e in R)
+        if max(_right(e) for e in row) + dx > (lim + 0.5 if len(P) > 1 or cell else page_right(self.p)) and dx > 0 and not cell:
+            fresh = [[q if e["id"] == o["id"] else e for e in R] for R in P]
+            t, s = _seq(fresh)
+            if self.para(dict(op="para", _els=[e for R in fresh for e in R], text=t, _src=s)):
+                return
+        for e in row:
+            if e["type"] == "obj":
+                self.seat(dict(e, x=e["x"] + dx), e)
+            else:
+                e["x"] += dx
+
     def push_right(self, els, dx, bid):
         """줄이 dx만큼 길어졌을 때, 바로 오른쪽에 이어진 같은 글상자 줄의 수식·글자를 민다(멀리 떨어진 것은 그대로)."""
         W, H = self.p["W"], self.p["H"]
@@ -2100,6 +2131,15 @@ class _Page:
         T = [e for lid, _, L in self.p["layers"] if lid == "text" for e in L if id(e) not in gone and not e.get("deleted")]
         moved = [e for e in T if e["y"] > old_last + 0.3 * pitch and min(_right(e), right + 20) - max(e["x"], left - 20) >= 0.3 * (_right(e) - e["x"])]
         stray = {id(e) for e in T if e["x"] < left - 20 and any(abs(e["y"] - q["y"]) < 0.3 * e["size"] and 0 < q["x"] - e["x"] < 3.5 * e["size"] for q in moved)}
+        rest, boxes = [], []
+
+        def go(e):
+            if e["type"] == "text":
+                e["y"] += dy
+            elif e["type"] == "math":
+                e["ty"] += dy
+            else:
+                e["xf"] = _mul((1, 0, 0, 1, 0, dy), e.get("xf") or (1, 0, 0, 1, 0, 0))
         for lid, _, L in self.p["layers"]:
             for e in L:
                 if id(e) in gone or e.get("deleted"):
@@ -2111,6 +2151,7 @@ class _Page:
                 w = max(1.0, b[2] - b[0])
                 ov = min(b[2], right + 20) - max(b[0], left - 20)
                 if ov < 0.3 * w and not (e.get("id") == frame):
+                    rest.append((e, b))
                     continue
                 if e.get("id") == frame and b[1] < first_top and b[3] > old_last:
                     # 테두리 상자: 위는 그대로 두고 아래 변만 dy만큼
@@ -2122,10 +2163,14 @@ class _Page:
                     if e["y"] > old_last + 0.3 * pitch:
                         e["y"] += dy
                 elif b[1] >= line_bot - 0.2 * pitch:
-                    if e["type"] == "math":
-                        e["ty"] += dy
-                    else:
-                        e["xf"] = _mul((1, 0, 0, 1, 0, dy), e.get("xf") or (1, 0, 0, 1, 0, 0))
+                    go(e)
+                    if e["type"] != "math":
+                        boxes.append(b)
+        # 밀린 상자·표의 안이나 아래에 있는 것은 이 글의 단 밖에 있어도 따라간다(왼쪽의 표찰·번호·소제목이 제자리에 남았다, 1064)
+        for e, b in rest:
+            x, y = 0.5 * (b[0] + b[2]), 0.5 * (b[1] + b[3])
+            if any(q[0] - 4 <= x <= q[2] + 4 and q[1] - 4 <= y and q[2] - q[0] > b[2] - b[0] for q in boxes):
+                go(e)
 
     def apply(self, op):
         if op.get("op") == "multi":
@@ -2242,10 +2287,15 @@ class _Page:
                 return False
             old = np.vstack(el["polys"])
             new = np.vstack(polys)
-            # 왼쪽 위를 맞춘다
+            W, H = self.p["W"], self.p["H"]
+            at = next((o for o in inline(self.p) if len(o["refs"]) == 1 and o["refs"][0] is el), None)
+            near = self.around(at) if at is not None else None
+            # 왼쪽과 기준선을 맞춘다(수식은 모두 0이 기준선이다): 위를 맞추면 p를 분수로 고칠 때 글줄 아래로 처졌다(1064)
             el["tx"] += (old.min(0)[0] - new.min(0)[0]) * el["s"]
-            el["ty"] += (old.min(0)[1] - new.min(0)[1]) * el["s"]
             el.update(latex=op["latex"], inner=inner, polys=polys)
+            el.pop("_bb", None)
+            if at is not None:
+                self.refit(at, bbox(el, W, H), *near)
         else:
             return False
         return True

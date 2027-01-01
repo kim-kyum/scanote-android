@@ -544,11 +544,31 @@ class _Converter:
                     sm = self.pdf.stream(a.tobytes(), f"/Type /XObject /Subtype /Image /Width {im.width} "
                                                       f"/Height {im.height} /ColorSpace /DeviceGray /BitsPerComponent 8 ")
                     smask = f"/SMask {sm} 0 R "
-            im = im.convert("RGB")
-            num = self.pdf.stream(im.tobytes(), f"/Type /XObject /Subtype /Image /Width {im.width} /Height {im.height} "
-                                                f"/ColorSpace /DeviceRGB /BitsPerComponent 8 {smask}")
+            num = self.picture(im, smask)
         self.images.append((name, num))
         return name
+
+    def picture(self, im, smask):
+        """사진 조각: 사진이면 JPEG로, 색이 몇 안 되는 그림이면 색표로. 전에는 화소를 그대로 눌러 담아 204쪽이 202 MB가 됐다(1064)"""
+        from PIL import Image
+        head = f"/Type /XObject /Subtype /Image /Width {im.width} /Height {im.height} /BitsPerComponent 8 {smask}"
+        rgb = im.convert("RGB")
+        if smask:                               # 안 보이는 곳은 둘레와 비슷한 한 색으로: 경계가 번지지 않고 작아진다
+            a = im.getchannel("A")
+            seen = a.point(lambda v: 255 if v else 0)
+            if seen.getextrema()[1]:
+                from PIL import ImageStat
+                c = tuple(int(v) for v in ImageStat.Stat(rgb, seen).mean)
+                rgb = Image.composite(rgb, Image.new("RGB", rgb.size, c), seen)
+        if rgb.getcolors(64) is not None:
+            import numpy as np
+            z = np.asarray(rgb).astype(np.uint32)
+            pal, at = np.unique(z[:, :, 0] << 16 | z[:, :, 1] << 8 | z[:, :, 2], return_inverse=True)
+            table = "".join("%06x" % int(c) for c in pal)
+            return self.pdf.stream(at.astype(np.uint8).tobytes(), head + f"/ColorSpace [/Indexed /DeviceRGB {len(pal) - 1} <{table}>] ")
+        buf = io.BytesIO()
+        rgb.save(buf, "JPEG", quality=86, subsampling=0, optimize=True)
+        return self.pdf.stream(buf.getvalue(), head + "/ColorSpace /DeviceRGB /Filter /DCTDecode ", compress=False)
 
     # --- 그리기
     def paint(self, el, inh, geom, closed=True):
@@ -883,11 +903,13 @@ def svg_to_pdf(svg_path, pdf_path, faces, title=None, ink=None):
     return _Converter(FontResolver(faces)).convert(svg_path, pdf_path, title, ink)
 
 
-def pages_to_pdf(pages, pdf_path, faces, title=None):
+def pages_to_pdf(pages, pdf_path, faces, title=None, tell=None):
     """여러 쪽을 PDF 하나로. pages = [{"svg": 경로, "ink": 경로|dict|None, "scan": 경로|None}, ...]
-    scan을 주면 그 쪽은 재구성 대신 보정한 원본 사진을 바탕으로 쓴다."""
+    scan을 주면 그 쪽은 재구성 대신 보정한 원본 사진을 바탕으로 쓴다. tell.page(몇째, 모두): 만드는 중인 쪽을 알린다"""
     c = _Converter(FontResolver(faces))
-    for p in pages:
+    for i, p in enumerate(pages):
+        if tell is not None:
+            tell.page(i + 1, len(pages))
         c.add_page(p.get("svg"), p.get("ink"), p.get("scan"), p.get("size"))
     return c.save(pdf_path, title)
 

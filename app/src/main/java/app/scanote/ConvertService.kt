@@ -58,8 +58,11 @@ class ConvertService : Service() {
                     description = "사진을 편집할 수 있는 문서로 바꾸는 동안 보여요"
                 })
             }
-            val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, LibraryActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            // 알림을 누르면 변환하고 있는 쪽으로(1064)
+            val at = Engine.first()
+            val to = if (at == null) Intent(ctx, LibraryActivity::class.java)
+                else Intent(ctx, DocActivity::class.java).putExtra(DocActivity.EXTRA_DOC, at.first).putExtra(DocActivity.EXTRA_PAGE, at.second)
+            val open = PendingIntent.getActivity(ctx, 0, to.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, CH) else @Suppress("DEPRECATION") Notification.Builder(ctx)
             return b.setSmallIcon(R.drawable.ic_stat_scanote)
                 .setContentTitle("Scanote 변환 중")

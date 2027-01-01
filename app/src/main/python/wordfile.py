@@ -40,9 +40,16 @@ class _Docx:
 
     def picture(self, img):
         """그림을 넣고 관계 id를 돌려준다. img: BGR 또는 BGRA"""
-        ok, png = cv2.imencode(".png", img)
-        name = f"image{len(self.media) + 1}.png"
-        self.media.append((name, png.tobytes()))
+        ok, data = cv2.imencode(".png", img)
+        ext = "png"
+        if img.ndim == 3 and img.shape[2] == 4 and img[:, :, 3].min() == 255:
+            img = img[:, :, :3]
+        if len(data) > 30000 and (img.ndim == 2 or img.shape[2] == 3):      # 사진은 JPEG로(1064): PNG로 담아 파일이 몇 배로 컸다
+            ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if ok and len(jpg) < 0.6 * len(data):
+                data, ext = jpg, "jpeg"
+        name = f"image{len(self.media) + 1}.{ext}"
+        self.media.append((name, data.tobytes()))
         rid = f"rId{len(self.rels) + 10}"
         self.rels.append(f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/{name}"/>')
         return rid
@@ -73,7 +80,7 @@ class _Docx:
 
     def save(self, path):
         types = ('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-                 '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+                 '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>'
                  '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
                  '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
                  '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
@@ -1379,11 +1386,13 @@ def sheet(d, path, mm, last):
         d.body.append(sp)
 
 
-def pages_to_docx(pages, path, faces, title=None):
+def pages_to_docx(pages, path, faces, title=None, tell=None):
     """pages: [{"dir": 쪽 폴더, "edits": 작업 목록 파일 또는 None, "ink": 파일 또는 None} 또는 {"image": 그림 파일, "mm": [폭, 높이]}, …]"""
     d = _Docx(title)
     for i, q in enumerate(pages):
         last = i == len(pages) - 1
+        if tell is not None:
+            tell.page(i + 1, len(pages))
         if q.get("image"):
             sheet(d, q["image"], q.get("mm") or (210, 297), last)
             continue

@@ -27,6 +27,10 @@ object Settings {
     fun silentShot(ctx: Context) = pr(ctx).getBoolean("silent_shot", true)
     fun setSilentShot(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("silent_shot", v).apply()
 
+    /** 쪽 넘기기(1064): 참이면 밀어서 넘기는 바, 거짓이면 앞·뒤 단추 */
+    fun turnBar(ctx: Context) = pr(ctx).getBoolean("turn_bar", false)
+    fun setTurnBar(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("turn_bar", v).apply()
+
     /** 저장 파일 이름의 앞부분(마지막에 쓴 것) */
     fun saveName(ctx: Context) = pr(ctx).getString("save_name", "") ?: ""
     fun setSaveName(ctx: Context, v: String) = pr(ctx).edit().putString("save_name", v).apply()

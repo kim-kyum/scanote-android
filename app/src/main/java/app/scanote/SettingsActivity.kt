@@ -50,6 +50,15 @@ class SettingsActivity : Activity() {
         switch("자동으로 찍기", "종이가 가만히 잡히면 찍어요", Settings.autoShoot(a)) { Settings.setAutoShoot(a, it) }
         switch("소리 없이 찍기", "끄면 글자가 더 선명하지만 셔터 소리가 나요", Settings.silentShot(a)) { Settings.setSilentShot(a, it) }
         switch("이어 찍기", "앞 장은 뒤에서 변환하고 바로 다음 장을 찍어요", Settings.cameraLoop(a)) { Settings.setCameraLoop(a, it) }
+        head("쪽 보기")
+        val turn = Ui.row(a)
+        val two = listOf("단추" to false, "바" to true).map { (n, v) -> v to Ui.chip(a, n, Settings.turnBar(a) == v) {} }
+        for ((v, c) in two) {
+            c.contentDescription = if (v) "밀어서 넘기는 바" else "앞뒤로 넘기는 단추"
+            c.setOnClickListener { Settings.setTurnBar(a, v); for ((w, d) in two) Ui.setActive(d, w == v) }
+            turn.addView(c, Ui.lp().apply { marginStart = Ui.dpi(a, 6) })
+        }
+        row("쪽 넘기기", "단추는 한 쪽씩, 바는 끌어서 먼 쪽까지 한 번에 가요", turn) { two.first { (v, _) -> v != Settings.turnBar(a) }.second.performClick() }
         head("변환", "바꾸면 다음에 변환하는 쪽부터 달라져요")
         switch("A4 비율로 펴기", "영수증이나 카드처럼 A4와 먼 종이는 제 비율로 펴요", Settings.paperA4(a)) { Settings.setPaperA4(a, it) }
         switch("틀린 낱말 고치기", "사전에 없는 낱말을 모양이 비슷한 낱말로 바꿔요(목묘일 → 목요일)", Settings.contextCheck(a)) { Settings.setContextCheck(a, it) }

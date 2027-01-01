@@ -102,6 +102,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         buildUi()
         restoreTools()
         showPage(savedInstanceState?.getInt("index", 0) ?: 0)
+        if (savedInstanceState == null) fromNote(intent)
         if (savedInstanceState == null) when (intent.getStringExtra(EXTRA_START)) {
             START_CAMERA -> takePhoto()
             START_IMPORT -> importPhotos()
@@ -124,6 +125,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         super.onResume()
         Engine.addListener(this)
         resumed = true
+        if (turnBar != Settings.turnBar(this)) { applyDock(); updateTurn() }      // 설정에서 바꾸고 돌아왔다
         refreshStrip()
         updateStatus()
         main.post { askNext() }
@@ -296,7 +298,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         middle.addView(rightSlot, LinearLayout.LayoutParams(-2, -1))
         root.addView(middle, Ui.lp(-1, 0, 1f))
         root.addView(toolSlot, Ui.lp(-1, -2))
+        pageBar = PageBar(ctx) { if (it != index) showPage(it) }
+        root.addView(pageBar, LinearLayout.LayoutParams(-1, Ui.dpi(ctx, 40)).apply { val e = Ui.dpi(ctx, 16); setMargins(e, Ui.dpi(ctx, 2), e, 0) })
         root.addView(bottomSlot, Ui.lp(-1, -2))
+        prevBtn = Ui.icon(ctx, R.drawable.ic_chevron_left, "앞 쪽", 40) { if (index > 0) showPage(index - 1) }
+        nextBtn = Ui.icon(ctx, R.drawable.ic_chevron_right, "다음 쪽", 40) { if (index < doc.pages.size - 1) showPage(index + 1) }
         strip = Ui.row(ctx)
         // 쪽 번호를 누르면 모든 쪽을 펼쳐 골라 간다(1063)
         counter = Ui.press(Ui.text(ctx, "", 14f)).apply {
@@ -307,24 +313,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         statusFrame = frame
         buildProgPanel()
         dock = getPreferences(MODE_PRIVATE).getInt("dock", DOCK_BOTTOM)
-        statusSide = getPreferences(MODE_PRIVATE).getInt("statusSide", 0)
         applyDock()
-        // 상태(진행) 알림을 옆으로 밀면 왼쪽·가운데·오른쪽으로 옮겨 간다
-        val fling = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: android.view.MotionEvent) = true
-            override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
-                val p = current()
-                if (p?.status == Page.STATUS_ASK) { askLater.remove(p.id); askNext() } else statusTapped()
-                return true
-            }
-            override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
-                if (Math.abs(vx) < Math.abs(vy)) return false
-                statusSide = (statusSide + if (vx > 0) 1 else -1).coerceIn(-1, 1)
-                getPreferences(MODE_PRIVATE).edit().putInt("statusSide", statusSide).apply()
-                placeStatus(); return true
-            }
-        })
-        statusBox.setOnTouchListener { _, e -> fling.onTouchEvent(e) }
+        statusBox.setOnClickListener {
+            val p = current()
+            if (p?.status == Page.STATUS_ASK) { askLater.remove(p.id); askNext() } else statusTapped()
+        }
 
         val base = FrameLayout(ctx).apply { setBackgroundColor(Ui.BG) }
         base.addView(root, FrameLayout.LayoutParams(-1, -1))
@@ -341,7 +334,23 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private lateinit var bottomSlot: FrameLayout
     private lateinit var statusFrame: FrameLayout
     private var dock = DOCK_BOTTOM
-    private var statusSide = 0   // -1 왼쪽, 0 가운데, 1 오른쪽
+
+    private lateinit var pageBar: PageBar
+    private lateinit var prevBtn: View
+    private lateinit var nextBtn: View
+    private var turnBar = false
+
+    /** 쪽 넘기기를 설정대로: 바 아니면 단추. 한 쪽뿐이면 둘 다 감춘다 */
+    private fun updateTurn() {
+        if (!::pageBar.isInitialized) return
+        val many = doc.pages.size > 1
+        pageBar.visibility = if (turnBar && many) View.VISIBLE else View.GONE
+        pageBar.set(index, doc.pages.size)
+        for ((b, ok) in listOf(prevBtn to (index > 0), nextBtn to (index < doc.pages.size - 1))) {
+            b.visibility = if (!turnBar && many) View.VISIBLE else View.GONE
+            b.isEnabled = ok; b.alpha = if (ok) 1f else 0.3f
+        }
+    }
 
     private fun setDock(d: Int) {
         dock = d
@@ -349,29 +358,25 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         applyDock()
     }
 
+    private fun askDock() {
+        val at = listOf(DOCK_BOTTOM, DOCK_LEFT, DOCK_RIGHT)
+        Ui.choose(this, "쪽 목록을 어디에 둘까요?", listOf("아래", "왼쪽", "오른쪽").mapIndexed { i, n -> if (at[i] == dock) "$n (지금)" else n }) { i -> if (at[i] != dock) setDock(at[i]) }
+    }
+
     private fun applyDock() {
         val ctx = this
         for (slot in listOf(leftSlot, rightSlot, bottomSlot)) slot.removeAllViews()
+        for (b in listOf(prevBtn, nextBtn)) (b.parent as? ViewGroup)?.removeView(b)
+        turnBar = Settings.turnBar(ctx)
         (strip.parent as? ViewGroup)?.removeView(strip)
         (counter.parent as? ViewGroup)?.removeView(counter)
         val side = dock != DOCK_BOTTOM
         bottomWrap = null
         strip.orientation = if (side) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         val panel: LinearLayout
-        // 띠를 옆으로(또는 아래로) 밀어 옮기기
-        val swipe = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: android.view.MotionEvent) = false
-            override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
-                val horiz = Math.abs(vx) > Math.abs(vy) * 1.3f
-                when {
-                    !side && horiz -> setDock(if (vx < 0) DOCK_LEFT else DOCK_RIGHT)
-                    side && horiz && dock == DOCK_LEFT && vx > 0 -> setDock(DOCK_RIGHT)
-                    side && horiz && dock == DOCK_RIGHT && vx < 0 -> setDock(DOCK_LEFT)
-                    else -> return false
-                }
-                return true
-            }
-        })
+        // 자리는 단추로만 바꾼다(1064, 사용자: 쪽을 넘겨 보려고 밀 때마다 옆으로 가 버리고, 아래로 되돌리는 법을 찾을 수 없었다)
+        val move = Ui.icon(ctx, when (dock) { DOCK_LEFT -> R.drawable.ic_dock_to_right; DOCK_RIGHT -> R.drawable.ic_dock_to_left; else -> R.drawable.ic_dock_to_bottom },
+            "쪽 목록 자리 바꾸기", 40) { askDock() }
         if (side) {
             panel = Ui.col(ctx).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -380,15 +385,19 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             val sc = android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(strip) }
             panel.addView(sc, LinearLayout.LayoutParams(-2, 0, 1f))
             panel.addView(counter)
+            panel.addView(Ui.row(ctx).apply { for (b in listOf(prevBtn, nextBtn)) addView(b, LinearLayout.LayoutParams(Ui.dpi(ctx, 32), Ui.dpi(ctx, 40))) })
+            panel.addView(move)
             (if (dock == DOCK_LEFT) leftSlot else rightSlot).addView(panel, FrameLayout.LayoutParams(Ui.dpi(ctx, 72), -1))
-            sc.setOnTouchListener { _, e -> swipe.onTouchEvent(e); false }
         } else {
             panel = Ui.row(ctx).apply {
                 setPadding(Ui.dpi(ctx, 12), Ui.dpi(ctx, 6), Ui.dpi(ctx, 16), Ui.dpi(ctx, 10))
             }
             val sc = HorizontalScrollView(ctx).apply { addView(strip); isHorizontalScrollBarEnabled = false }
             panel.addView(sc, Ui.lp(0, -2, 1f))
+            panel.addView(prevBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 36), Ui.dpi(ctx, 40)))
             panel.addView(counter)
+            panel.addView(nextBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 36), Ui.dpi(ctx, 40)))
+            panel.addView(move, LinearLayout.LayoutParams(Ui.dpi(ctx, 36), Ui.dpi(ctx, 40)))
             if (narrow()) {
                 // 좁은 화면: 진행판을 띠 안에 끼우면 띠가 잘린다 → 띠 위에 한 줄로
                 val col = Ui.col(ctx)
@@ -397,7 +406,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 bottomSlot.addView(col, FrameLayout.LayoutParams(-1, -2))
             } else bottomSlot.addView(panel, FrameLayout.LayoutParams(-1, -2))
         }
-        panel.setOnTouchListener { _, e -> swipe.onTouchEvent(e); true }
         // 변환 진행판: 쪽 띠가 아래에 있으면 띠 왼쪽에, 옆에 있으면 맨 아래 줄에 크게
         (progPanel.parent as? ViewGroup)?.removeView(progPanel)
         val nar = narrow()
@@ -437,7 +445,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             background = Ui.round(Ui.SURFACE, Ui.dp(ctx, 20f))
             setPadding(Ui.dpi(ctx, 16), Ui.dpi(ctx, 12), Ui.dpi(ctx, 16), Ui.dpi(ctx, 13))
             visibility = View.GONE
-            setOnClickListener { statusTapped() }
+            // 다른 쪽을 변환하는 중이라는 한 줄을 누르면 그 쪽으로(1064, 사용자)
+            setOnClickListener { if (progPanel.tag == true && !progFailed) goRunning(progPage) else statusTapped() }
         }
         val head = Ui.row(ctx)
         progTitle = Ui.text(ctx, "", 16f, bold = true)
@@ -498,6 +507,25 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         return if (n < 2) "" else "${if (some) "변환할" else "전체"} ${n}쪽 중 ${done}쪽 끝남, ${(f * 100).toInt()}%"
     }
 
+    private fun goRunning(p: Page?) {
+        val i = doc.pages.indexOfFirst { it.id == p?.id }
+        if (i >= 0 && i != index) showPage(i)
+    }
+
+    /** 변환 알림을 눌렀다: 지금 변환하는 쪽으로. 막 끝났으면 알림이 가리키던 쪽 */
+    private fun fromNote(i: Intent) {
+        val id = i.getStringExtra(EXTRA_PAGE) ?: return
+        if (current()?.let { Engine.progress(doc.id, it.id) } != null) return        // 이미 변환 중인 쪽을 보고 있다
+        goRunning(doc.pages.firstOrNull { Engine.progress(doc.id, it.id) != null } ?: doc.pages.firstOrNull { it.id == id })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val id = intent.getStringExtra(EXTRA_DOC) ?: return
+        if (id == doc.id) fromNote(intent)
+        else startActivity(Intent(this, DocActivity::class.java).putExtras(intent))
+    }
+
     private fun tickOn() { if (!ticking) { ticking = true; progBar.postDelayed(tick, 100) } }
 
     private fun updateProgPanel() {
@@ -540,7 +568,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         progDetail.text = wholeText()
         // 다른 쪽을 변환하는 중이면 판 없이 얇은 한 줄로만(보고 있는 쪽을 방해하지 않게)
         val slim = runP !== cur
-        if (slim) progTitle.text = "${k}쪽을 변환하고 있어요"
+        if (slim) progTitle.text = "${k}쪽을 변환하고 있어요 ›"
+        progPanel.contentDescription = if (slim) "${k}쪽으로 가기" else null
         progDetail.visibility = if (progDetail.text.isEmpty()) View.GONE else View.VISIBLE
         shapePanel(slim)
     }
@@ -560,8 +589,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun placeStatus() {
         val lp = statusBox.layoutParams as? FrameLayout.LayoutParams ?: return
-        val h = when (statusSide) { -1 -> Gravity.START; 1 -> Gravity.END; else -> Gravity.CENTER_HORIZONTAL }
-        lp.gravity = Gravity.BOTTOM or h
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         lp.marginStart = Ui.dpi(this, 28); lp.marginEnd = Ui.dpi(this, 28)
         statusBox.layoutParams = lp
     }
@@ -1123,6 +1151,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private fun updateCounter() {
         counter.text = if (doc.pages.isEmpty()) "0쪽" else "${index + 1} / ${doc.pages.size}"
+        updateTurn()
         updateSub()
     }
 
@@ -1780,8 +1809,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 Store.save(doc)
                 if (p.inkOnScan) setViewMode(PageView.Mode.SCAN) else updateMoveBar()
             }
-        for ((d, res, name) in listOf(Triple(DOCK_BOTTOM, R.drawable.ic_dock_to_bottom, "아래"), Triple(DOCK_LEFT, R.drawable.ic_dock_to_left, "왼쪽"),
-            Triple(DOCK_RIGHT, R.drawable.ic_dock_to_right, "오른쪽")))
+        for ((d, res, name) in listOf(Triple(DOCK_BOTTOM, R.drawable.ic_dock_to_bottom, "아래"), Triple(DOCK_LEFT, R.drawable.ic_dock_to_right, "왼쪽"),
+            Triple(DOCK_RIGHT, R.drawable.ic_dock_to_left, "오른쪽")))
             if (d != dock) items += Triple(res, "쪽 목록을 ${name}에 두기") { setDock(d) }
         Ui.sheet(this, "보기와 필기 설정", items)
     }
@@ -1855,6 +1884,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     companion object {
         const val EXTRA_DOC = "doc"
         const val EXTRA_START = "start"
+        const val EXTRA_PAGE = "page"
         const val START_CAMERA = "camera"
         const val START_IMPORT = "import"
         const val START_SAMPLE = "sample"
