@@ -8516,6 +8516,17 @@ def place_formulas(flat, labels, u, stats, seen=None):
                 log(f"    수식 상자 {n_}개를 한 줄 전체로 고침")
         except Exception as e:
             log(f"    ! 수식 줄 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:                                                   # 벡터: 글자 위의 화살표를 씨앗으로 식을 직접 찾는다(1065)
+        import vectors
+        hs_ = cv2.connectedComponentsWithStats(on_.astype(np.uint8), 8)[2][1:, 3]
+        hs_ = hs_[(hs_ > 12 * u) & (hs_ < 60 * u)]
+        if len(hs_) >= 10:
+            h_ = float(np.median(hs_))
+            boxes, n_ = vectors.merge(vectors.find(on_, han, h_), boxes, h_)
+            if n_:
+                log(f"    벡터 식 {n_}개의 자리를 화살표로 찾음")
+    except Exception as e:
+        log(f"    ! 벡터 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     add = []
     if han:
         # 획은 토막 나기도(가는 글자) 첨자와 붙기도(진한 글자) 한다 → 잉크를 세 가지로 보고 모두 모은다
@@ -8614,6 +8625,11 @@ def place_formulas(flat, labels, u, stats, seen=None):
             continue
         if not tex:
             continue
+        vec_ = False
+        if "arrow" in tex or "\\vec" in tex:               # 벡터: 잉크에 화살표가 그만큼 있으면 바르게 읽은 것이다(1065)
+            import vectors
+            tex = vectors.plain(vectors.tidy(tex))
+            vec_ = vectors.sure(tex, ink)
         if r"\beta" in tex:
             import formula
             tex = formula.greek(tex)
@@ -8702,7 +8718,9 @@ def place_formulas(flat, labels, u, stats, seen=None):
             han = 0
         if 0 < han <= 2 and score >= 0.88 and re.search(r"\\(?:sin|cos|tan|log|lim|ln)(?![a-zA-Z])", tex):      # θ는 '이·일'로 곧잘 읽힌다(1064)
             han = 0
-        if n_sym <= 3 and not fn_:  # 짧은 것(축 이름 x, 낱글자)은 그림 겹침만으로 가리기 어렵다: 찾기 점수도 높아야
+        if vec_:                                           # 한글은 화살표 붙은 글자를 잘못 읽은 것이고, 겹침은 화살표의 길이·높이 탓에 낮다
+            han = 0
+        if n_sym <= 3 and not fn_ and not vec_:  # 짧은 것(축 이름 x, 낱글자)은 그림 겹침만으로 가리기 어렵다: 찾기 점수도 높아야
             ok = ok and score >= 0.93 and sc >= 0.7
         if "\\begin" in tex:   # 여러 줄짜리: 손글씨 몇 줄을 한 덩이 수식으로 잘못 찾는 일이 많다(1051: 답안 위에 '3k = 21 …'이 겹쳤다)
             ok = ok and sc >= 0.7 and score >= 0.85
@@ -8713,6 +8731,10 @@ def place_formulas(flat, labels, u, stats, seen=None):
             hw = hand_share(flat, (X0, Y0, X1, Y1), ink)
             long_ = n_sym >= 12 and ix1 - ix0 > 8 * (iy1 - iy0) and score >= 0.87 and "=" in tex        # 긴 한 줄은 간격이 조금씩 쌓여 어긋난다(1063)
             ok = fine >= (0.42 if long_ else 0.5) and hw < 0.4 and (sc >= 0.6 or score >= 0.9)
+        if vec_ and not ok and "\\begin" not in tex and score >= (0.85 if n_sym <= 3 else 0.7) and fine >= (0.5 if n_sym <= 3 else 0.32) and (kind == "script" or sc >= 0.55):
+            hw = hand_share(flat, (X0, Y0, X1, Y1), ink)
+            ok = hw < 0.4
+        vec_ = vec_ and ok
         loose = None
         if not ok and kind != "script" and n_sym >= 7 and score >= 0.7 and sc >= 0.6 and "\\begin" not in tex and han <= 2:      # 간격이 쌓여 어긋난 긴 식(1064)
             try:
@@ -8727,7 +8749,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
             n_scr += 1
             # 정말 첨자로 읽혔고 겹쳐 보아 잘 맞을 때만
             ok = bool(re.search(r"[_^]", tex)) and not re.match(r"[\s{}]*[_^]", tex) and "\\begin" not in tex and "\\frac" not in tex and score >= 0.85 and fine >= 0.6 and not han
-            ok = ok and script_tex(tex, n_sym)
+            ok = ok and script_tex(tex, n_sym) or vec_
             hw = hand_share(flat, (X0, Y0, X1, Y1), ink) if ok else 0.0
             ok = ok and hw < 0.5
         stats.setdefault("math", []).append(dict(latex=tex, score=round(score, 3), fine=round(fine, 3), hand=round(hw, 2), det=round(sc, 3),
