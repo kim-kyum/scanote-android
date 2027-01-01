@@ -1,5 +1,7 @@
 """그림의 마지막 검사(1061): 다 그린 쪽을 스캔과 겹쳐 보아, 선·칠이 빠지거나 더해진 그림은 곧게 편 스캔을 그대로 오려 넣는다.
 사용자: "SVG 형태로 변환을 해보다가 그냥 안 될 것 같으면 그냥 그 사진을 넣어버렸으면". 읽어 낸 글은 글로 남기고 사진에서는 지운다."""
+import math
+
 import cv2
 import numpy as np
 
@@ -849,6 +851,20 @@ def run(texts, maths, images, shapes, illus, unread, rules, flat, u, S, scanned=
         x0, y0, x1, y1 = _hug((x0, y0, x1, y1), (shapes, illus, unread, rules), W, H, u)
         inside = lambda q: min(q[2], x1 + 4) - max(q[0], x0 - 4) >= 0.8 * (q[2] - q[0]) and min(q[3], y1 + 4) - max(q[1], y0 - 4) >= 0.8 * (q[3] - q[1])
         box = lambda e: edit.bbox(e, W, H)
+        # 지우는 선이 네모 밖으로 나가면 사진도 거기까지: 그래프의 대각선이 네모 끝에서 잘렸다(전문수학 15쪽, 1064)
+        for _ in range(4):                                 # 넓히면 걸치는 선이 더 생긴다(x축의 오른쪽 끝): 더 안 넓어질 때까지
+            out_ = []
+            for pool in (shapes, illus, unread, rules):
+                for e in pool:
+                    if "table" not in e:
+                        out_ += [q for q in map(box, [e] if inside(box(e)) or e.get("type") != "group" else e["items"]) if inside(q)]
+            was = (x0, y0, x1, y1)
+            for q in out_:
+                x0, y0, x1, y1 = min(x0, int(q[0])), min(y0, int(q[1])), max(x1, int(math.ceil(q[2]))), max(y1, int(math.ceil(q[3])))
+            x0, y0, x1, y1 = max(4, x0), max(4, y0), min(W - 4, x1), min(H - 4, y1)
+            if (x0, y0, x1, y1) == was:
+                break
+        maths[:] = [e for e in maths if not (str(e.get("latex")).strip() in ("\\cdots", "\\ldots", "\\dots") and inside(box(e)))]      # 그림 속 점선의 토막이다
         for pool in (shapes, illus, unread, rules, images):
             for e in list(pool):
                 if "table" in e:

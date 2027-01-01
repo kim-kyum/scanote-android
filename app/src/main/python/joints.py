@@ -38,7 +38,7 @@ def simple(e, S, u, dots=()):
             scrap.append(st[i])
         else:
             out.append(k)
-    if not out:
+    if not out or _letter(m, out, x0, y0, u):
         return None
     ends = [(d["cx"], d["cy"], max(d["rx"], d["ry"])) for d in list(dots) + out if d["type"] == "ellipse"] + [(q[a], q[b], 0) for q in out if q["type"] == "line" for a, b in (("x1", "y1"), ("x2", "y2"))]
     for x, y, a, b, _ in scrap:
@@ -46,6 +46,21 @@ def simple(e, S, u, dots=()):
         if not any(math.hypot(cx - p, cy - q) < r + 7 * u for p, q, r in ends):
             return None
     return out
+
+
+def _letter(m, out, x0, y0, u):
+    """선·원으로 바꾸면 잃는 것이 있는가: 가운데가 빈 글자(θ가 빗금 하나가 됐다, 전문수학 15쪽)이거나 잉크를 다 덮지 못하면(n의 기둥만 남았다) True"""
+    q = np.pad(m, 1).astype(np.uint8)
+    n, _, st, _ = cv2.connectedComponentsWithStats(1 - q, connectivity=4)
+    if n > 2 and sorted(st[1:, 4])[-2] >= max(3, 3 * u * u):
+        return True
+    r = np.zeros(q.shape, np.uint8)
+    for k in out:
+        if k["type"] == "line":
+            cv2.line(r, *[tuple(int(round((k[a] - o_ + 0.5) * 16)) for a, o_ in z) for z in ((("x1", x0), ("y1", y0)), (("x2", x0), ("y2", y0)))], 1, max(1, int(round(k["sw"]))) + 2, cv2.LINE_8, 4)
+        else:
+            cv2.ellipse(r, (int(k["cx"] - x0 + 1), int(k["cy"] - y0 + 1)), (int(k["rx"] + 2), int(k["ry"] + 2)), 0, 0, 360, 1, -1)
+    return bool((q & (1 - r)).sum() > 0.22 * q.sum())
 
 
 def _one(m, x0, y0, e, u):
@@ -279,12 +294,22 @@ def run(pools, gray, u, S):
     for z in pools:
         look(z)
 
-    def walk(z):
+    def worded(e):
+        """못 읽은 글 한 줄: 낮고 길게 늘어선 조각 셋 이상. 그 획은 글자이지 선이 아니다(n의 기둥 둘, r의 기둥, 1064)"""
+        if len(e["items"]) < 3:
+            return False
+        b = edit.bbox(e, 10 ** 6, 10 ** 6)
+        return 12 * u < b[3] - b[1] < 70 * u and b[2] - b[0] > 2 * (b[3] - b[1])
+
+    def walk(z, text=False):
         nonlocal made
         out = []
         for e in z:
             if e.get("type") == "group":
-                walk(e["items"])
+                if text and worded(e):
+                    flat.extend(q for q in e["items"] if q.get("type") != "group")
+                else:
+                    walk(e["items"], text)
                 out.append(e)
                 continue
             if e.get("type") == "path" and e.get("stroke") is None and e.get("bgr") is not None and "table" not in e:
@@ -297,8 +322,8 @@ def run(pools, gray, u, S):
             out.append(e)
             flat.append(e)
         z[:] = out
-    for z in pools:
-        walk(z)
+    for i, z in enumerate(pools):
+        walk(z, i == 2)                                    # 셋째 꾸러미가 못 읽은 글이다
     lines = [e for e in flat if e.get("type") == "line" and math.hypot(e["x2"] - e["x1"], e["y2"] - e["y1"]) > 25 * u]
     even_ = tones(pools, gray, u) + even(flat, gray, u) + touch(flat, u)
     gone = 0
