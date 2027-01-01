@@ -1201,7 +1201,7 @@ def _cell_look(c, cells):
     looks = [own(q) for q in pool[:5]]
     e = looks[0][0]
     hs = [l[1] for l in looks]
-    h = max(set(hs), key=lambda v: (hs.count(v), v == "center"))
+    h = max(set(hs), key=lambda v: (hs.count(v), v == "center", v == "left"))      # 동점이면 늘 같은 쪽으로(1064)
     return fix((e, h, looks[0][2], looks[0][3], float(np.median([l[4] for l in looks if l[1] == h]))))
 
 

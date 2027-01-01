@@ -494,7 +494,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     /** 문서 전체의 진행(1063, 사용자). 한 쪽짜리면 쪽의 진행과 같으므로 적지 않는다 */
     private fun wholeText(): String {
         val (done, n, f) = Engine.whole(doc)
-        return if (n < 2) "" else "전체 ${n}쪽 중 ${done}쪽 끝남, ${(f * 100).toInt()}%"
+        val some = doc.pages.any { it.status == Page.STATUS_FAILED }
+        return if (n < 2) "" else "${if (some) "변환할" else "전체"} ${n}쪽 중 ${done}쪽 끝남, ${(f * 100).toInt()}%"
     }
 
     private fun tickOn() { if (!ticking) { ticking = true; progBar.postDelayed(tick, 100) } }

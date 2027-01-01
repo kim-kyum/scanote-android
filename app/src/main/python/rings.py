@@ -229,3 +229,73 @@ def find(flat, u, faces_of, S):
             out[y0:y1, x0:x1] = np.median(edge, 0)
             at[y0:y1, x0:x1] = True
     return els, out, at
+
+
+def disks(flat, u, faces_of, S):
+    """속을 칠한 동그라미 속의 흰 숫자(제목 앞의 ❷): 글자 줄에 섞이면 '② 계절에…'로 읽혀 동그라미가 사라지고 제목이 그 자리까지 벌어졌다(1064).
+    → (원 도형들, 흰 숫자 글들, 비운 그림, 비운 자리)"""
+    H, W = flat.shape[:2]
+    lo = flat.min(2)
+    n, cc, st, _ = cv2.connectedComponentsWithStats((lo < 190).astype(np.uint8), connectivity=8)
+    c_ = []
+    for i in np.flatnonzero((st[:, 2] >= 20 * u) & (st[:, 2] <= 95 * u) & (st[:, 3] >= 20 * u) & (st[:, 3] <= 95 * u)):
+        x, y, w, h, area = (int(v) for v in st[i])
+        if i == 0 or abs(w - h) > 0.14 * max(w, h) + 1 or area < 0.45 * w * h:
+            continue
+        m = (cc[y:y + h, x:x + w] == i).astype(np.uint8)
+        out = max(cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
+        full = cv2.drawContours(np.zeros((h, w), np.uint8), [out], -1, 1, -1) > 0
+        yy, xx = np.mgrid[:h, :w]
+        d = np.hypot((xx - (w - 1) / 2) / (w / 2), (yy - (h - 1) / 2) / (h / 2))
+        if (full & (d <= 1)).sum() < 0.94 * (full | (d <= 1)).sum():
+            continue
+        p = flat[y:y + h, x:x + w].astype(np.int16)
+        rim = (d > 0.72) & (d < 0.9)
+        col = np.median(p[rim], 0)
+        if (np.abs(p[rim] - col).max(1) < 45).mean() < 0.9 or col.min() > 170:      # 테두리 안쪽이 한 색으로 꽉 차 있다(고리가 아니다)
+            continue
+        g = p.min(2).astype(np.float32)
+        ink = np.where(d < 0.8, np.clip(g - float(col.min()), 0, None), 0).astype(np.float32)
+        if float(np.percentile(ink[d < 0.7], 97)) < 0.55 * (255 - col.min()):        # 속의 숫자는 흰색에 가깝다
+            continue
+        c_.append((x, y, w, h, ink, col))
+    if not c_:
+        return [], [], flat, None
+    faces = faces_of()
+    T = _digits(faces, S)
+    shapes, els, img, at = [], [], flat, None
+    for x, y, w, h, ink, col in c_:
+        q = sorted(_score(ink, T).items(), key=lambda t: -t[1])
+        if not q or q[0][1] < 0.84 or len(q) > 1 and q[0][1] < q[1][1] + 0.04:
+            continue
+        ch, top = str(q[0][0]), float(np.percentile(ink, 99.5))
+        on = ink > 0.45 * top
+        ys, xs = np.nonzero(on)
+        a = np.clip(ink[ys.min():ys.max() + 1, xs.min():xs.max() + 1] / top, 0, 1)
+        best = None
+        for fc in faces:
+            if fc.italic or fc.family not in ("Noto Sans KR", "NanumGothic", "Pretendard", "Noto Serif CJK KR"):
+                continue
+            r = S.render_ref(fc, ch)
+            if r is None or abs(r[0].shape[1] / r[0].shape[0] - a.shape[1] / a.shape[0]) > 0.2:
+                continue
+            z = cv2.resize(r[0], (a.shape[1], a.shape[0]), interpolation=cv2.INTER_AREA)
+            v = float((a * z).sum() / max(1e-6, np.sqrt((a * a).sum() * (z * z).sum())))
+            if best is None or v > best[0]:
+                best = (v, fc, r)
+        if best is None or best[0] < 0.8:
+            continue
+        v, fc, (arr, off) = best[0], best[1], best[2][:2]
+        s = a.shape[0] / arr.shape[0]
+        cx, cy = x + (xs.min() + xs.max() + 1) / 2, y + (ys.min() + ys.max() + 1) / 2
+        r_ = (w + h) / 4
+        shapes.append(dict(type="ellipse", id=f"disk-{len(shapes) + 1}", cx=x + w / 2, cy=y + h / 2, rx=r_, ry=r_, bgr=np.clip(col, 0, 255).astype(np.uint8)))
+        els.append(dict(type="text", text=ch, face=fc, size=S.REF * s, wsp=0.0, bgr=np.array([255, 255, 255], np.uint8), score=round(v, 3), lang="ko", locl=S.KO_LOCL,
+                        x=cx - s * arr.shape[1] / 2 - s * off[0], y=cy - s * arr.shape[0] / 2 - s * off[1], ring=True, disk=True))
+        if at is None:
+            at, img = np.zeros((H, W), bool), flat.copy()
+        x0, y0, x1, y1 = max(0, x - 3), max(0, y - 3), min(W, x + w + 3), min(H, y + h + 3)
+        edge = np.concatenate([img[y0, x0:x1], img[y1 - 1, x0:x1], img[y0:y1, x0], img[y0:y1, x1 - 1]])
+        img[y0:y1, x0:x1] = np.median(edge, 0)
+        at[y0:y1, x0:x1] = True
+    return shapes, els, img, at

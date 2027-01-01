@@ -301,9 +301,9 @@ object Engine {
     fun progress(docId: String, pageId: String): Pair<Float, String>? = synchronized(progressMap) { progressMap["$docId/$pageId"]?.let { it.value().toFloat() to it.label } }
 
     /** 문서 전체의 진행도(1063): (끝난 쪽, 변환할 쪽, 0~1). 변환하기로 한 쪽만 센다 */
-    fun whole(doc: Doc): Triple<Int, Int, Float> {
-        val ps = doc.pages.filter { it.kind != Page.KIND_NOTE && it.status != Page.STATUS_SHEET }
-        val done = ps.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
+    fun whole(doc: Doc): Triple<Int, Int, Float> {        // 멈춘 쪽은 끝난 것도 남은 것도 아니다(1064)
+        val ps = doc.pages.filter { it.kind != Page.KIND_NOTE && it.status != Page.STATUS_SHEET && it.status != Page.STATUS_FAILED }
+        val done = ps.count { it.status == Page.STATUS_DONE }
         val run = ps.sumOf { (progress(doc.id, it.id)?.first ?: 0f).toDouble() }
         return Triple(done, ps.size, if (ps.isEmpty()) 0f else ((done + run) / ps.size).toFloat())
     }
@@ -315,7 +315,7 @@ object Engine {
     private val stopped = java.util.concurrent.ConcurrentHashMap<String, String>()   // 멈춘 쪽 → 보여 줄 말
 
     /** 지금 변환하는 쪽(1064부터 여럿): 시작한 때, 마지막 소식, 일꾼 번호(-1이면 앱 안에서) */
-    private class Run(val doc: Doc, val lane: Int) { @Volatile var start = 0L; @Volatile var news = 0L }
+    private class Run(val doc: Doc, val lane: Int) { @Volatile var start = 0L; @Volatile var news = 0L; @Volatile var idle = false }
     private val runs = java.util.concurrent.ConcurrentHashMap<String, Run>()
 
     private fun watch(app: Context, doc: Doc, page: Page, key: String, run: Run) {
@@ -469,6 +469,26 @@ object Engine {
         }
     }
 
+    /** 여럿을 함께 돌리다 일꾼이 꺼졌으면 메모리가 모자란 것이다: 함께 도는 수를 하나 줄이고, 자리가 날 때까지 기다린다(바로 다시 하면 번갈아 꺼지며 헛돈다) */
+    private fun spare(page: Page, doc: Doc, key: String, run: Run) {
+        synchronized(order) {
+            if (runs.size < 2) return
+            crew = minOf(crew, runs.size - 1).coerceAtLeast(1)
+            run.idle = true
+        }
+        page.message = "앞쪽이 끝나면 이어서 변환해요"
+        notify(doc, page)
+        try {
+            while (!stopped.containsKey(key)) {
+                synchronized(order) {
+                    if (runs.values.count { it !== run && (!it.idle || it.lane < run.lane) } < crew) { run.idle = false; return }
+                }
+                run.news = System.currentTimeMillis(); run.start = run.news
+                Thread.sleep(500)
+            }
+        } finally { run.idle = false }
+    }
+
     /** 문서가 변환을 시작한 때를 쪽마다 적어 둔다. 아직 끝나지 않은 쪽이 있는 문서에 더한 쪽은 그 문서의 차례를 따른다 */
     private fun turn(doc: Doc, page: Page) {
         if (page.turn > 0) return
@@ -564,8 +584,9 @@ object Engine {
                 var r = go()
                 if (r.optBoolean("died") && !stopped.containsKey(key)) {           // 일꾼이 꺼졌다(메모리 부족, 그림 처리 오류): 새 일꾼으로 한 번만 더
                     note(page.dir(doc), "변환 일꾼이 꺼져 다시 시작함")
-                    run.news = System.currentTimeMillis()
-                    r = go()
+                    spare(page, doc, key, run)
+                    run.news = System.currentTimeMillis(); run.start = run.news
+                    if (!stopped.containsKey(key)) r = go()
                 }
                 synchronized(progressMap) { progressMap[key] }?.let { m -> r.put("stages", JSONObject(m.spent().mapValues { Math.round(it.value * 10) / 10.0 })) }      // 단계마다 걸린 시간(인식 자료에 함께)
                 File(page.dir(doc), "log.txt").writeText(r.toString(1))

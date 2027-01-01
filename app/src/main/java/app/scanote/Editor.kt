@@ -2167,7 +2167,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                 val one = if (s.has("members")) members(s).firstOrNull { it.optString("kind") != "text" } ?: s else s
                 select(whole(one))
             }
-            chip("조각", !groupMode || inside.isNotEmpty()) { groupMode = false; ra = 0; rb = 0; val q = lastTap; tap(q[0], q[1]) }
+            chip(if (groupMode) "조각" else axisName(s)?.removePrefix("그래프의 ")?.removePrefix("그래프 ") ?: "조각", !groupMode || inside.isNotEmpty()) { groupMode = false; ra = 0; rb = 0; val q = lastTap; tap(q[0], q[1]) }
             if (isTable(s)) chip("칸 고르기", false) { val t = tableId(s); selectCells(t, cellList(t).map { it.optInt("k") }) }
             else holder(s)?.let { c -> chip("글 쓰기", false) { switchTo("cell", c, c.optString("text").length) } }
             if (kind != "unread" && kind != "hand") {

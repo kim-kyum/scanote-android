@@ -84,7 +84,7 @@ open class Worker : Service() {
 object Crew {
     private val types = listOf(Worker.One::class.java, Worker.Two::class.java, Worker.Three::class.java)
 
-    /** 함께 변환할 쪽 수. 한 쪽에 메모리가 1GB쯤 든다. 0이면 일꾼을 두지 않고 앱 안에서 하나씩(메모리가 적은 기기) */
+    /** 함께 변환할 쪽 수. 한 쪽에 메모리가 1.2GB까지 든다(1064에 잼: 성도 쪽). 0이면 일꾼을 두지 않고 앱 안에서 하나씩(메모리가 적은 기기) */
     fun size(ctx: Context): Int {
         File(ctx.cacheDir, "lanes").takeIf { it.exists() }?.let { f -> f.readText().trim().toIntOrNull()?.let { return it.coerceIn(0, types.size) } }   // 시험용
         val m = ActivityManager.MemoryInfo()

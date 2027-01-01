@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import json
 import math
 import os
@@ -84,6 +85,8 @@ def progress(frac, label=""):
     if label != _stage[0]:
         if _stage[1]:
             STAGES[_stage[0]] = round(STAGES.get(_stage[0], 0) + t_ - _stage[1], 2)
+            import memory
+            memory.stage(_stage[0], label in ("글자 읽기", "문맥 검사", "저장"))
         _stage[:] = [label, t_]
     _said[:] = [frac, label, t_]
     if PROGRESS is not None:
@@ -115,6 +118,7 @@ OCR_BACKEND = None  # OCR 엔진. 없으면 Tesseract(pytesseract)를 쓴다.
 
 
 def log(*a):
+    gc.collect(1)                                          # 안쪽 함수의 고리에 걸린 쪽 크기 배열을 그때그때 푼다(몇 ms, 1064)
     if LOG_SINK is not None:
         LOG_SINK(" ".join(str(x) for x in a))
     elif VERBOSE:
@@ -3287,9 +3291,9 @@ def render_ref(face, text, lang=None, size=REF):
     ys, xs = np.flatnonzero(on.any(axis=1)), np.flatnonzero(on.any(axis=0))
     if len(ys) == 0:
         return None
-    arr = im.astype(np.float32) / 255.0
     x0, x1, y0, y1 = xs[0], xs[-1] + 1, ys[0], ys[-1] + 1
-    return arr[y0:y1, x0:x1], (l - m + x0, t - m + y0)
+    # 먼저 자르고 바꾼다: 바꾼 뒤에 자르면 잘린 조각이 큰 그림을 붙들어, 보관함(REF_KEEP)이 센 것의 두 배가 남았다(1064)
+    return im[y0:y1, x0:x1].astype(np.float32) / 255.0, (l - m + x0, t - m + y0)
 
 
 def space_cuts(face, words, lang=None, size=REF):
@@ -3387,17 +3391,17 @@ class InkMap:
     보통 글씨가 굵은 글꼴로, 굵은 제목이 보통 글꼴로 뒤집히고, 이웃 줄 맞추기가 맞게 고른 글꼴까지 버렸다."""
 
     def __init__(self, flat, boxes):
-        self.rgb = flat.astype(np.float32)
-        self.g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        self.rgb = flat.copy()                            # 줄마다 그 자리만 실수로 바꾼다: 쪽 전체를 실수로 들면 74MB(1064)
+        self.g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
         self.paper = float(np.percentile(self.g[::5, ::5], 85))
         lows = []
         self.lines = []   # (높이, 줄에서 가장 진한 곳의 밝기, 무채색인가)
         for x0, y0, x1, y1 in boxes:
-            c = self.g[y0:y1, x0:x1]
+            c = self.g[y0:y1, x0:x1].astype(np.float32)
             if c.shape[0] < 9 or c.shape[1] < 4:
                 continue
             v = float(np.percentile(c, 2))
-            q = self.rgb[y0:y1, x0:x1][c <= v + 6]
+            q = self.rgb[y0:y1, x0:x1][c <= v + 6].astype(np.float32)
             neu = float(np.ptp(np.median(q, 0))) < 40 if len(q) else True
             self.lines.append((y1 - y0, v, neu))
             if neu:
@@ -3422,14 +3426,14 @@ class InkMap:
             return None
         ink = np.zeros((yb - ya, xb - xa), np.uint8)
         ink[y0 - ya:y0 - ya + h, x0 - xa:x0 - xa + w] = soft > 0.12
-        reg = self.g[ya:yb, xa:xb]
+        reg = self.g[ya:yb, xa:xb].astype(np.float32)
         out_ = cv2.dilate(ink, np.ones((5, 5), np.uint8)) == 0
-        c = self.rgb[y0:y0 + h, x0:x0 + w]
+        c = self.rgb[y0:y0 + h, x0:x0 + w].astype(np.float32)
         core = soft >= max(0.3, 0.85 * float(np.percentile(soft, 98)))
         if out_.sum() < 20 or core.sum() < 3:
             return None
         lim = np.percentile(reg[out_], 40)   # 옆 글자·선을 뺀 바탕
-        bg = np.median(self.rgb[ya:yb, xa:xb][out_ & (reg >= lim)], 0)
+        bg = np.median(self.rgb[ya:yb, xa:xb][out_ & (reg >= lim)].astype(np.float32), 0)
         q = c[core]
         dk = q[np.argsort(q.sum(1))[:max(3, len(q) // 4)]].mean(0)
         gb, gd = float(bg @ (0.114, 0.587, 0.299)), float(dk @ (0.114, 0.587, 0.299))
@@ -3439,7 +3443,7 @@ class InkMap:
         near = cv2.dilate((soft > 0.15).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         neu = float(np.ptp(dk - bg * float(gd / max(gb, 1.0)))) < 40
         if neu:
-            s = (gb - self.g[y0:y0 + h, x0:x0 + w]) / max(1.0, gb - self.black)
+            s = (gb - self.g[y0:y0 + h, x0:x0 + w].astype(np.float32)) / max(1.0, gb - self.black)
             d = (gb - gd) / max(1.0, gb - self.black)
             same = d >= 0.58 * e   # 작고 가는 검은 글씨도 0.6~0.7까지 옅어진다. 그보다 옅으면 회색으로 찍은 것
             if not same:   # 회색으로 찍은 글자: 비슷한 크기의 검은 줄만큼 진해지게
@@ -6043,6 +6047,9 @@ def _enclosed(ch):
 _LEAD_SIM_MIN = 0.45   # 동그라미 숫자끼리 0.5~0.95, 한글 첫 글자끼리·동그라미와 한글은 0.35 아래(시험지·영어 예시)
 
 
+RINGED = []        # 이 쪽에서 따로 읽은 색 번호 ①②③의 자리 (왼쪽, 위, 아래)
+
+
 def _marker_run_fix(fits, refit=True):
     """선지처럼 같은 왼쪽 끝·같은 간격으로 줄지어 선 줄들의 맨 앞 동그라미 숫자를 차례로 맞춘다
     (① → 0·@·00-2초처럼 붙어 읽힘·아예 빠짐 → ①②③④⑤). 맨 앞이 동그라미 숫자 모양(_lead_round)이고 서로 닮은(_lead_sim) 줄이
@@ -6101,8 +6108,12 @@ def _marker_run_fix(fits, refit=True):
             base = _seq_base(known, len(sub), len(_CIRC))
             if base is None:
                 continue
+            if any(0 < x.x0 - a < 3 * x.H and b0 < x.y0 + x.H / 2 < b1 for x in sub for a, b0, b1 in RINGED):
+                continue                                   # 바로 왼쪽에 색 번호 ①②③이 이미 있다: 둘째 줄 '칸 수를 센다.'에 ②를 붙였다(1064)
             for k, (x, m, v) in enumerate(zip(sub, sk, sr)):
                 c = _CIRC[base + k - 1]
+                if m is None and not known:
+                    continue                               # 번호로 읽힌 줄이 하나도 없는데 지어 붙이지 않는다
                 if m is not None and not m[1] and m[0] == base + k:
                     continue
                 if v:
@@ -8671,6 +8682,13 @@ def place_formulas(flat, labels, u, stats, seen=None):
             d_ = drawn(tx_, font)
             if d_ and (best is None or d_[0] + (0.03 if tx_ != cands[0] else 0) > best[0] + (0.03 if best[1] != cands[0] else 0)):
                 best = d_
+        if best is not None and re.search(r"\\(?:bf|mathbf|boldsymbol)\b", best[1]):
+            # 곧게 선 글자(h)를 굵은 글자로 읽곤 한다: 곧은 것·기운 것으로도 그려, 굵은 쪽이 뚜렷이 낫지 않으면 보통 굵기로(1064)
+            rest = [drawn(re.sub(r"\\(?:mathbf|boldsymbol)\b", lambda m_: to_ or "{}", re.sub(r"\{\s*\\bf\s+([^{}]*)\}|\\bf\b", lambda m_: (to_ or "") + "{" + (m_.group(1) or "") + "}", best[1])), font) for to_ in ("\\mathrm", "")]
+            sb_ = max(1.2 * u, 0.035 * (iy1 - iy0))
+            rest = [(looks(d_, sb_) + (0.03 if i_ == 0 else 0), i_, d_) for i_, d_ in enumerate(rest) if d_]      # 곧은 쪽이 먼저
+            if rest and max(rest)[0] > looks(best, sb_) - 0.05:
+                best = max(rest)[2]
         if best is None:
             continue
         score, tex, inner, polys, s_, tx, ty = best
@@ -8806,6 +8824,8 @@ def true_ink(els, flat, u, black):
         g = p.astype(np.int32).sum(1)
         core = np.median(p[g <= np.percentile(g, 10)], axis=0).astype(np.uint8)
         k = to_lab(core[None, None])[0, 0]
+        if c[0] > 75 and k[0] < c[0] - 30 and abs(float(to_lab(np.median(p, 0).astype(np.uint8)[None, None])[0, 0][0]) - c[0]) < 14:
+            continue                                       # 옅은 칠 위에 검은 글자가 얹힌 자리: 표 머리의 '위'에 검은 동그라미가 생겼다(1064)
         if math.hypot(k[1], k[2]) < 5:
             el["bgr"] = np.array([0, 0, 0], np.uint8) if black and k[0] < 72 else core
             n += 1
@@ -8840,7 +8860,10 @@ def render(elements, W, H):
                 canvas[y:y + h, x:x + w] = canvas[y:y + h, x:x + w] * (1 - al) + im * al
             else:
                 _draw_shape(canvas, el, W, H)
-    draw(elements)
+    try:
+        draw(elements)
+    finally:
+        draw = None                                        # 자기를 부르는 함수는 고리가 되어 쪽 전체 그림(58MB)이 바로 안 풀린다: 그릴 때마다 쌓여 일꾼이 꺼졌다(1064)
     out = np.clip(canvas, 0, 255).astype(np.uint8)
     if texts:
         im = Image.fromarray(out[:, :, ::-1].copy())
@@ -10663,6 +10686,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 선 그림 읽기 실패({type(e).__name__}: {str(e)[:80]})")
     stats["figures"] = len(figs)
     nums, faces = [], None
+    RINGED.clear()
     try:   # 색으로 찍힌 ①②③: 옅은 고리가 사라지기 전에 숫자와 함께 읽는다
         import rings
         def faces_():
@@ -10672,6 +10696,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         nums, flat, at_ = rings.find(flat, u, faces_, sys.modules[__name__])
         if nums:
             log(f"    색 동그라미 번호 {len(nums)}개: {''.join(n_['text'] for n_ in nums)}")
+            RINGED.extend((n_["x"], n_["y"] - 0.9 * n_["size"], n_["y"] + 0.2 * n_["size"]) for n_ in nums)
+            fig_at = at_ if fig_at is None else fig_at | at_
+        dk_, dn_, flat, at_ = rings.disks(flat, u, lambda: faces or faces_(), sys.modules[__name__])
+        if dk_:                                            # 제목 앞의 ❷
+            log(f"    속을 칠한 동그라미 번호 {len(dk_)}개: {' '.join(n_['text'] for n_ in dn_)}")
+            figs, nums = figs + [dict(type="group", id=e_["id"], items=[e_]) for e_ in dk_], nums + dn_
             fig_at = at_ if fig_at is None else fig_at | at_
     except Exception as e:
         log(f"    ! 동그라미 번호 읽기 실패({type(e).__name__}: {str(e)[:80]})")
@@ -11150,6 +11180,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     pre_read = _PreRead(fits_all) if LINE_READER is not None else None
     try:
         blur_ = estimate_blur(lab, labels, palette)
+        lab = None                                         # 쪽 크기 실수 배열(56MB): 여기가 마지막으로 쓰는 곳
         if blur_ is not None:   # 두꺼운 색 면이 없는 쪽(글만 있는 책 쪽)은 잴 곳이 없어 None이 정상이다(1060은 여기서 멈췄다)
             stats["blur"] = round(float(blur_), 2)
         match_fonts(fits, faces, stats, blur_)
@@ -11907,6 +11938,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         for gi, (_, its) in enumerate(sorted(merged.items(), key=lambda kv: min(e_y(i[3][0]) for i in kv[1])), 1):
             its.sort(key=lambda it: (it[5], -it[1], -it[2]))  # 바탕 면 먼저. 같은 층에서는 밝은 면 먼저, 진한 외곽선이 위로
             illus.append(dict(type="group", id=f"illust-{gi}", items=[e for it in its for e in it[3]]))
+    cl_map = gcc = cm2 = rej_map = near_g = gm = sl = lb_ = roi = None      # 다 쓴 쪽 크기 번호표(장마다 19MB)와 그 조각
     unread = []
     # 윤곽으로 남긴 글(필기 등)의 색: 색 나누기에서는 줄마다 '검정'과 '회색' 가운데 가까운 쪽으로 갈려, 같은 연필로 쓴 줄이
     # 어떤 줄은 까맣고 어떤 줄은 옅었다(1052) → 줄마다 실제 잉크색을 재고, 비슷한 것끼리는 가운데값 하나로 맞춘다
@@ -12041,7 +12073,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     illus += heads
     try:
         import ranked
-        ranked.number_faces(nums, texts, sys.modules[__name__])
+        ranked.number_faces([n_ for n_ in nums if not n_.get("disk")], texts, sys.modules[__name__])
     except Exception as e:
         log(f"    ! 번호 글꼴 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     for n_ in nums:   # 번호는 바로 오른쪽 줄과 같은 글상자

@@ -199,6 +199,9 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
             os.makedirs(trace, exist_ok=True)
         except Exception:
             trace = None
+        import memory
+        memory.PEAK.clear()
+        memory.FILE = os.path.join(trace, "memory.json") if trace else None
         ocr = _DeviceOcr(bridge, cache_dir, dbg, trace)
         S.OCR_BACKEND = ocr
         S.MATH_BACKEND = None
@@ -294,6 +297,7 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
                 for key in ("tottime", "cumulative"):
                     pstats.Stats(prof, stream=fp).strip_dirs().sort_stats(key).print_stats(60)
         stats["ocr_calls"] = ocr.n
+        stats["memory"] = dict(memory.PEAK)
         if S.FOUND_FONTS:
             try:
                 with open(f"{seen}.{os.getpid()}", "w", encoding="utf-8") as fp:

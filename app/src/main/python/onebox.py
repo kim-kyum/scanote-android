@@ -691,7 +691,7 @@ def tops(texts, pools, W, H):
                 L.append(k[0])
         if len(L) < 3:
             continue
-        lab = max({e["face"].label for e in L}, key=lambda v: sum(e["face"].label == v for e in L))
+        lab = max(dict.fromkeys(e["face"].label for e in L), key=lambda v: sum(e["face"].label == v for e in L))
         same = [e for e in L if e["face"].label == lab]
         if len(same) * 2 <= len(L):
             continue

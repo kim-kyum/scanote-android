@@ -392,8 +392,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         fun step() {
             val d = shown ?: return
             if (d.pages.none { it.status == Page.STATUS_RUNNING }) return
-            val done = d.pages.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
-            paper.set(d.id in selected, ((done + d.pages.sumOf { (Engine.progress(d.id, it.id)?.first ?: 0f).toDouble() }) / d.pages.size).toFloat())
+            paper.set(d.id in selected, Engine.whole(d).third)
         }
 
         fun bind(d: Doc, cw: Int) {
@@ -404,8 +403,6 @@ class LibraryActivity : Activity(), Engine.Listener {
             // 문서 전체 진행도: 끝난 쪽 + 변환 중인 쪽의 진행도
             val n = d.pages.size
             val busy = d.pages.count { it.status == Page.STATUS_QUEUED || it.status == Page.STATUS_RUNNING }
-            val done = d.pages.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
-            val run = d.pages.sumOf { (Engine.progress(d.id, it.id)?.first ?: 0f).toDouble() }
             val failed = d.pages.count { it.status == Page.STATUS_FAILED }
             val ask = d.pages.count { it.status == Page.STATUS_ASK }
             val day = dayName(d.created)
@@ -417,7 +414,7 @@ class LibraryActivity : Activity(), Engine.Listener {
                 else -> "${n}쪽, $day"
             }
             meta.setTextColor(if (failed > 0 && busy == 0) Ui.DANGER else Ui.DIM)
-            paper.set(d.id in selected, if (busy > 0) ((done + run) / n).toFloat() else -1f)
+            paper.set(d.id in selected, if (busy > 0) Engine.whole(d).third else -1f)
             contentDescription = "${d.title}, ${meta.text}" + if (d.id in selected) ", 고름" else ""
             setOnClickListener { if (selected.isNotEmpty()) toggle(d) else openDoc(d.id) }
             setOnLongClickListener { toggle(d); true }

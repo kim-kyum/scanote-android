@@ -417,7 +417,8 @@ def tinted(images, flat):
         g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.int16)
         ink = (g <= np.percentile(g, 10)) & (g < 215)
         same = np.abs(g - im[..., 1].astype(np.int16)) < 30
-        if ink.sum() < 6 or np.median(np.ptp(f.astype(int), axis=2)[ink]) < 24 or same.mean() < 0.6:
+        hue = np.ptp(f.astype(int), axis=2)
+        if ink.sum() < 6 or same.mean() < 0.6 or np.median(hue[ink]) < 24 and (hue > 60).mean() < 0.03:      # 검은 선 사이의 색 칸(자의 주황 눈금)도(1064)
             continue
         c = np.clip(im.astype(np.int16) + (f.astype(np.int16) - g[..., None]), 0, 255).astype(np.uint8)
         c[im[..., 1] > 250] = 255                          # 옆 글을 지운 자리는 흰색 그대로
@@ -440,7 +441,7 @@ def folio(texts, images, pools, flat, u, W, H, S):
             x0, y0, x1, y1 = max(0, int(b[0]) - 4), max(0, int(b[1]) - 4), min(W, int(b[2]) + 5), min(H, int(b[3]) + 5)
             if any(q[0] < x1 and q[2] > x0 and q[1] < y1 and q[3] > y0 for q in (edit.bbox(t, W, H) for t in texts)):
                 continue
-            move = S.render([e], W, H)[y0:y1, x0:x1].astype(np.float32).min(2)
+            move = S.render([S.shift_el(q, -x0, -y0) for q in _leaves([e])], x1 - x0, y1 - y0).astype(np.float32).min(2)
             g = flat[y0:y1, x0:x1]
             if np.corrcoef(cv2.GaussianBlur(move, (0, 0), 1).ravel(), g.astype(np.float32).min(2).ravel())[0, 1] > 0.9:
                 continue
@@ -469,7 +470,9 @@ def inks(texts, pools, flat, W, H, S):
         if max(b[2] - b[0], b[3] - b[1]) < 0.06 * W:
             continue
         x0, y0, x1, y1 = max(0, int(b[0]) - 3), max(0, int(b[1]) - 3), min(W, int(b[2]) + 4), min(H, int(b[3]) + 4)
-        m = S.render([dict(e, bgr=np.zeros(3, np.uint8))], W, H)[y0:y1, x0:x1, 0] < 100
+        if x1 <= x0 or y1 <= y0:
+            continue
+        m = S.render([S.shift_el(dict(e, bgr=np.zeros(3, np.uint8)), -x0, -y0)], x1 - x0, y1 - y0)[..., 0] < 100      # 쪽 전체를 그리면 선마다 58MB
         q = lab[y0:y1, x0:x1][m]
         if len(q) < 60:
             continue
@@ -635,7 +638,10 @@ def lost_white(texts, maths, images, pools, flat, u, W, H):
     busy = [edit.bbox(e, W, H) for e in list(texts) + list(maths)]      # 사진은 도형 밑에 깔리므로 띠 속의 글자를 보여 주지 못한다(신문의 '교조')
     for r in R:
         x0, y0, x1, y1 = [int(v) for v in edit.bbox(r, W, H)]
-        if min(x1 - x0, y1 - y0) < 20 * u or (x1 - x0) * (y1 - y0) > 0.06 * W * H or any(min(q[2], x1) > max(q[0], x0) and min(q[3], y1) > max(q[1], y0) for q in busy):
+        if min(x1 - x0, y1 - y0) < 20 * u or (x1 - x0) * (y1 - y0) > 0.06 * W * H:
+            continue
+        over = [q for q in busy if min(q[2], x1) > max(q[0], x0) and min(q[3], y1) > max(q[1], y0)]
+        if any(q[0] < x0 - 3 or q[1] < y0 - 3 or q[2] > x1 + 3 or q[3] > y1 + 3 for q in over):
             continue
         m = int(3 * u)
         z = gray[max(0, y0 + m):y1 - m, max(0, x0 + m):x1 - m].astype(np.float32)
@@ -646,6 +652,11 @@ def lost_white(texts, maths, images, pools, flat, u, W, H):
             continue
         n, _, st, _ = cv2.connectedComponentsWithStats((z > lo + 0.55 * (hi - lo)).astype(np.uint8), connectivity=8)
         mark = [s for s in st[1:] if 14 * u * u < s[4] < 0.12 * z.size and max(s[2], s[3]) < 45 * u]
+        if over:                                           # 일부만 글이 된 띠('Ⅲ 지구와 우주'의 Ⅲ만): 글로 덮이지 않은 흰 글자가 더 많아야(1064)
+            X, Y, all_ = max(0, x0 + m), max(0, y0 + m), len(mark)
+            mark = [s for s in mark if not any(q[0] - 2 < X + s[0] + s[2] / 2 < q[2] + 2 and q[1] - 2 < Y + s[1] + s[3] / 2 < q[3] + 2 for q in over)]
+            if len(mark) < 4 or len(mark) < 0.5 * all_:
+                continue
         if len(mark) < 3 or max(s[1] + s[3] for s in mark) - min(s[1] for s in mark) < 0.3 * z.shape[0] and max(s[0] + s[2] for s in mark) - min(s[0] for s in mark) < 0.3 * z.shape[1]:
             continue
         inside = lambda q: q[0] >= x0 - 3 and q[1] >= y0 - 3 and q[2] <= x1 + 3 and q[3] <= y1 + 3
@@ -659,6 +670,8 @@ def lost_white(texts, maths, images, pools, flat, u, W, H):
                     e["items"][:] = [q for q in e["items"] if not inside(edit.bbox(q, W, H))]
                     if not e["items"]:
                         pool[:] = [q for q in pool if q is not e]
+        for L in (texts, maths):
+            L[:] = [e for e in L if not inside(edit.bbox(e, W, H))]
         a, b, c, d = max(0, x0 - 2), max(0, y0 - 2), min(W, x1 + 2), min(H, y1 + 2)
         im = flat[b:d, a:c].copy()
         im = _clear(im)

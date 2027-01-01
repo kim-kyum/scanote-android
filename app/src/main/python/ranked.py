@@ -147,6 +147,17 @@ def _gap(soft, a, b):
     return float((t - s).max()) if len(s) else 0.0
 
 
+def _whole(ws, k):
+    """기기가 읽은 줄의 k번째 글자가 든 낱말이 두 글자 이상의 한글이고 사전에 있나"""
+    import korean_lm
+    for w in ws:
+        if k < len(w["text"]):
+            t = w["text"].strip(".,?!()[]<>'\"")
+            return len(t) >= 2 and all(map(_hangul, t)) and korean_lm.lexicon().known(t)
+        k -= len(w["text"])
+    return False
+
+
 def join(ws, v, soft, hints=()):
     """기기 OCR의 낱말들 ws [{text, x, w, conf}]과 PP-OCR의 답 v를 합친다 → (새 낱말들, 글자마다 (글자, 확신, 순위들)) 또는 (ws, None).
     soft: 줄의 잉크(왼쪽 끝이 x=0). hints: [(x0, x1, "23.5°")] 수식 읽기가 본 각도"""
@@ -192,6 +203,8 @@ def join(ws, v, soft, hints=()):
         elif tag == "replace" and any(c in ONLY_DEVICE for c in old) and (not any(c in ONLY_DEVICE for c in new)) and len(old) <= 4 \
                 and not (len(old) == 1 and old[0] in "·•" and new[0] in "ㆍ,"):
             out += dev
+        elif tag == "replace" and len(old) == len(new) == 1 and _hangul(old[0]) and new[0].isascii() and new[0].isalpha() and _whole(ws, i1):
+            out += dev                      # 드문 글자를 로마자로 읽은 것: '묽은'이 'y은'이 됐다(1064)
         elif tag == "replace" and old == [":"] and new == ["."]:      # 두 점을 하나로 잘못 보기는 쉬워도 거꾸로는 드물다(흰 제목 '성도 읽기:')
             out += dev
         else:

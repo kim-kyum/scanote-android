@@ -16,8 +16,8 @@ flat = lambda t: re.sub(r"\s", "", t).translate(proof.SAME)
 
 
 def _rows(texts):
-    """같은 밑줄(기준선)에 놓인 비슷한 크기의 글들"""
-    T = [e for e in texts if not e.get("rot") and not e.get("rise") and not e.get("_rev") and not e["face"].italic and np.mean(e["bgr"]) < 170]
+    """같은 밑줄(기준선)에 놓인 비슷한 크기의 글들. 색으로 찍힌 ①②③(ring)은 이미 따로 읽은 것이라 뺀다: 합치면 ③이 지워졌다(1064)"""
+    T = [e for e in texts if not e.get("rot") and not e.get("ring") and not e.get("rise") and not e.get("_rev") and not e["face"].italic and np.mean(e["bgr"]) < 170]
     R = []
     for e in sorted(T, key=lambda e: -len(e["text"])):
         for r in R:

@@ -130,7 +130,7 @@ def circled(texts, gray, images=None):
     for e in texts:
         only = images is not None and re.fullmatch(r"\s*[①-⑳]\s*", e["text"]) is not None
         m = re.match(r"[①-⑳]\s*(?=[가-힣A-Za-z])", e["text"])
-        if not (m or only) or not _flat(e) or _n(e) < 2 and not only:
+        if not (m or only) or e.get("ring") or not _flat(e) or _n(e) < 2 and not only:
             continue
         s = e["size"]
         x0, x1 = int(max(0, e["x"] - 0.7 * s)), int(min(W, e["x"] + 1.9 * s))
