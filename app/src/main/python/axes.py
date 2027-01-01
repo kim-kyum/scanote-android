@@ -9,12 +9,14 @@ import numpy as np
 KINDS = {
     "cross": "십자 좌표축",            # 두 축이 가운데서 만난다(x, y가 음수까지)
     "corner": "ㄴ자 좌표축",           # 왼쪽 아래 귀에서 만난다(실험 그래프·1사분면)
+    "down": "아래로 뻗는 좌표축",       # 가로축이 위에 있고 세로축이 아래로(지구과학의 깊이·수심 그래프)
     "double": "세로축이 둘인 좌표축",   # 왼쪽과 오른쪽에 세로축(기온과 강수량)
     "box": "네모 틀 좌표축",           # 네 변을 두르고 왼쪽·아래에 눈금의 수
     "space": "입체 좌표축",            # 비스듬한 축이 하나 더(x, y, z)
     "number": "수직선",               # 가로축 하나에 눈금
     "bars": "막대그래프의 밑선",        # 막대들이 선 위에 섰다
 }
+_DEEP = re.compile(r"깊이|수심|지하|depth|\(k?m\)$")
 _NUM = re.compile(r"[-−–+]?\s*(\d+([.,]\d+)?|\d*\s*π|\\?pi|[a-e])\s*(%|°|℃|배)?$")
 
 
@@ -35,7 +37,8 @@ def _seg(e, b, W):
 
 def find(page, items, boxes=()):
     """page의 선에서 축을 찾아 items에 axis(x·y·y2·z)와 ax를 붙이고 목록을 돌려준다.
-    목록: [{id, kind, name, origin, bbox, parts: {x: [선·화살촉·눈금], …}, labels: [이름표·수]}]. boxes: 선으로 두른 글 상자(축이 아니다)"""
+    dir은 값이 커지는 쪽이다(세로축은 up·down, 가로축은 right·left): 화살촉이 있으면 그쪽, 없으면 눈금의 수가 커지는 쪽.
+    목록: [{id, kind, name, origin, bbox, dir: {x: right, …}, parts: {x: [선·화살촉·눈금], …}, labels: [이름표·수]}]. boxes: 선으로 두른 글 상자(축이 아니다)"""
     W, H = page["W"], page["H"]
     u = W / 1654
     by = {it["id"]: it for it in items}
@@ -136,6 +139,26 @@ def find(page, items, boxes=()):
                 best = (d, i, t)
         return best
 
+    def value(t):
+        m = re.match(r"([-−–]?)\s*(\d+(?:[.,]\d+)?)", t)
+        return None if not m else float(m[2].replace(",", "")) * (-1 if m[1] else 1)
+    said = {i: t for i, _, t in words}
+
+    def way(name, q):
+        """값이 커지는 쪽"""
+        plus, minus = ("right", "left") if q["seg"]["hz"] else ("down", "up")
+        if bool(q["head"]) != bool(q["tail"]) and name != "z":
+            far = q["head"] or q["tail"]
+            c = 0 if q["seg"]["hz"] else 1
+            m = by[far[0]]["bbox"]
+            return plus if (m[c] + m[c + 2]) / 2 > q["seg"]["P"][:, c].mean() else minus
+        v = [value(said[i]) for i in q["nums"]]              # 수는 왼→오, 위→아래 차례다
+        v = [k for k in v if k is not None]
+        d = np.sign(np.diff(v)) if len(v) > 1 else np.zeros(0)
+        if len(d) and abs(d.sum()) >= 0.6 * len(d):
+            return plus if d.sum() > 0 else minus
+        return "right" if q["seg"]["hz"] else "up"
+
     def origin(x, y):
         for i, b, t in words:
             if t in ("O", "0", "o", "원점") and abs((b[0] + b[2]) / 2 - x) < 48 * u and abs((b[1] + b[3]) / 2 - y) < 48 * u:
@@ -159,7 +182,14 @@ def find(page, items, boxes=()):
         lab = [i for r in parts.values() for i in r["nums"] + ([r["name"][1]] if r["name"] else [])] + [i for i in extra if i]
         bs = [by[i]["bbox"] for v in ids.values() for i in v]
         found.append(dict(id=f"ax{len(found) + 1}", kind=kind, name=KINDS[kind], origin=[round(float(x0), 1), round(float(y0), 1)],
-                          bbox=[round(float(f(b[k] for b in bs)), 1) for k, f in ((0, min), (1, min), (2, max), (3, max))], parts=ids, labels=list(dict.fromkeys(lab))))
+                          bbox=[round(float(f(b[k] for b in bs)), 1) for k, f in ((0, min), (1, min), (2, max), (3, max))], parts=ids, dir={k: ("down" if kind == "down" and k == "y" else way(k, q)) for k, q in parts.items() if k != "z"}, labels=list(dict.fromkeys(lab))))
+
+    def topped_by(h, v, closed_):
+        """틀의 아래 변에 수가 늘어섰으면 그것이 가로축이다"""
+        if not closed_:
+            return False
+        lo = [q for q in Hs if q is not h and abs(q["P"][:, 1].mean() - v["P"][1, 1]) < 7 * u and q["len"] > 0.9 * h["len"]]
+        return any(len(scale(q, 1)) >= max(2, len(scale(h, -1))) for q in lo)
 
     # ① 만나는 가로선과 세로선
     pairs = []
@@ -171,9 +201,21 @@ def find(page, items, boxes=()):
                 continue
             left, right = x - h["P"][0, 0], h["P"][1, 0] - x
             up, down = y - v["P"][0, 1], v["P"][1, 1] - y
-            if up < 0.35 * v["len"] or right < 0.35 * h["len"]:      # 축은 오른쪽·위로 뻗는다(ㄱ, ㄱ자를 뒤집은 것은 아니다)
-                continue
             a, b = ax[id(h)], ax[id(v)]
+            deep = up < 0.12 * v["len"] + 4 * u and right >= 0.35 * h["len"]
+            if deep:                                         # 가로축이 위에, 세로축은 아래로. 힘의 화살표·ㄱ자 선과 모양이 같으므로 눈금의 수나 단위가 있을 때만
+                a, b = [max((dict(q, nums=scale(s, k)) for k in (1, -1)), key=lambda q: len(q["nums"])) for q, s in ((a, h), (b, v))]
+                b["head"], b["tail"] = tip(v, 1), []
+                b["name"] = label(v, 1) or label(v, 0)
+                n_ = b["name"][2] if b["name"] else ""
+                sure = 2 * (len(b["nums"]) >= 2) + 2 * (len(b["ticks"]) >= 3) + 2 * bool(_DEEP.search(n_)) + (len(a["nums"]) >= 2) + (len(a["ticks"]) >= 3) \
+                    + bool(re.search(r"\(.{1,8}\)$", a["name"][2] if a["name"] else "")) + bool(b["head"])
+                top_ = any(abs(q["P"][:, 1].mean() - v["P"][1, 1]) < 7 * u and q["len"] > 0.9 * h["len"] for q in Hs if q is not h)
+                if sure >= 3 and not topped_by(h, v, top_):
+                    pairs.append((2 + sure + 1e-3 * (h["len"] + v["len"]) / W, None, h, v, x, y, origin(x, y), a, b))
+                continue
+            if up < 0.35 * v["len"] or right < 0.35 * h["len"]:      # 축은 오른쪽·위로 뻗는다
+                continue
             o = origin(x, y)
             box = (x, v["P"][0, 1], h["P"][1, 0], y)
             held = sum(1 for i, q, _ in blobs if q[0] > box[0] - left - g and q[2] < box[2] + g and q[1] > box[1] - g and q[3] < box[3] + down + g
@@ -182,11 +224,14 @@ def find(page, items, boxes=()):
             sc = a["score"] + b["score"] + 2 * bool(o) + min(1, held)
             if sc >= 4 and min(a["score"], b["score"]) + bool(o) + min(1, held) >= 1:
                 far = min(left, right) > 0.06 * h["len"] + 4 * u or min(up, down) > 0.06 * v["len"] + 4 * u
-                pairs.append((sc + 1e-3 * (h["len"] + v["len"]) / W, far, h, v, x, y, o))
-    for sc, far, h, v, x, y, o in sorted(pairs, key=lambda p: -p[0]):
+                pairs.append((sc + 1e-3 * (h["len"] + v["len"]) / W, far, h, v, x, y, o, a, b))
+    for sc, far, h, v, x, y, o, a, b in sorted(pairs, key=lambda p: -p[0]):
         if h["id"] in used or v["id"] in used:
             continue
-        parts = dict(x=ax[id(h)], y=ax[id(v)])
+        parts = dict(x=a, y=b)
+        if far is None:
+            put("down", x, y, parts, [o])
+            continue
         kind = "cross" if far else "corner"
         y2 = next((q for q in Vs if q is not v and q["id"] not in used and abs(q["P"][0, 0] - h["P"][1, 0]) < 7 * u and abs(q["P"][1, 1] - y) < 7 * u), None)
         if kind == "corner" and y2 is not None:
