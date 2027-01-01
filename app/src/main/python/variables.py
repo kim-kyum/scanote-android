@@ -217,11 +217,19 @@ def funcs(t, maths):
     return [m for m in formula.FUNC.finditer(t) if maths or re.search("[가-힣]", t) or re.search("[0-9α-ω]", m.group()) or not re.sub("%s|[^A-Za-z]" % formula.NAMES, "", t)]
 
 
+def alpha(t):
+    """β와 나란한 Ω는 둥근 α를 잘못 읽은 것이다('두 각 Ω, β를')"""
+    return re.sub(r"(?<![0-9kMm])Ω(?=\s*[,+−–-]\s*β)|(?<=β[,+−–-])Ω|(?<=β[,+−–-] )Ω", "α", t)
+
+
 def slant(texts, maths, faces, gray, font, S, light=False):
     """수식 요소로 바꾼 짧은 식들. light: 이 쪽의 수식이 가는 TeX 글꼴이다"""
     it = _find(faces, ("lmroman10-italic", "stixtwotext-italic") if light else ("stixtwotext-italic", "lmroman10-italic"))
     if it is None:
         return []
+    for e in texts:
+        if "β" in e["text"] and "Ω" in e["text"] and e["face"].supports("α"):
+            e["text"] = alpha(e["text"])
     seen, named = [], {}                                   # named: 이름 있는 함수(sin 2α)가 든 글
     for e in texts:
         fc = e["face"]

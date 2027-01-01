@@ -92,6 +92,36 @@ def find(flat, u, raw=None):
     return out, img, at
 
 
+def odd(flat, u):
+    """알약도 네모도 아닌 색 딱지(동그라미가 달린 주황 '준비학습'): 속의 흰 글을 떼면 딱지가 사라지고 글만 주황으로 남는다 → 통째로 그림으로 둔다.
+    → 사진처럼 둘 자리 [(x, y, w, h, 0)]"""
+    H, W = flat.shape[:2]
+    hsv = cv2.cvtColor(flat, cv2.COLOR_BGR2HSV)
+    m = cv2.morphologyEx(((hsv[..., 1] > 90) & (hsv[..., 2] > 60)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    out = []
+    for c in cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
+        x, y, w, h = cv2.boundingRect(c)
+        if not (24 * u <= h <= 110 * u and 2 * h <= w <= 9 * h) or x < 2 or y < 2 or x + w > W - 2 or y + h > H - 2:
+            continue
+        full = np.zeros((h, w), np.uint8)
+        cv2.drawContours(full, [c - [x, y]], -1, 1, -1)
+        if not 0.6 < full.mean() < 0.93 or cv2.contourArea(c) < 0.86 * cv2.contourArea(cv2.convexHull(c)):
+            continue                                       # 꽉 찬 네모(표·형광)이거나 구불구불한 글자·그림
+        part = flat[y:y + h, x:x + w]
+        on = (m[y:y + h, x:x + w] > 0) & (full > 0)
+        col = np.median(part[on], 0)
+        near = (np.abs(part.astype(np.int16) - col).max(2) < 60) & (full > 0)
+        light = (full > 0) & (part.min(2) > 170)
+        n, _, st, _ = cv2.connectedComponentsWithStats(light.astype(np.uint8), 8)
+        if near.sum() < 0.5 * full.sum() or not 0.06 < light.sum() / full.sum() < 0.45 or sum(q[3] > 0.2 * h for q in st[1:]) < 3:
+            continue                                       # 한 색으로 칠하고 흰 글이 든 것만
+        out.append((x - 2, y - 2, w + 4, h + 4, 0))
+    if out:                                                # 둥근 이름표로 그릴 수 있는 것은 그쪽에 맡긴다
+        P = find(flat, u)[0]
+        out = [q for q in out if not any(b["x"] < q[0] + q[2] and q[0] < b["x"] + b["w"] and b["y"] < q[1] + q[3] and q[1] < b["y"] + b["h"] for b in P)]
+    return out
+
+
 def _look(z, lo, x, y, w, h, r, u):
     """속이 칠해졌나 테두리뿐인가, 색과 굵기"""
     H, W = lo.shape

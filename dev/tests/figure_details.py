@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = os.path.join(HERE, "..", "..", "app", "src", "main")
 sys.path.insert(0, os.path.join(PY, "python"))
-import scan2svg as S, joints, lastlook, ranked, emphasis, sweep, ppocr, rejoin, salvage
+import scan2svg as S, edit, joints, lastlook, ranked, emphasis, sweep, ppocr, rejoin, salvage
 F = S.load_fonts([os.path.join(PY, "assets", "fonts")])
 face = lambda fam, w: next(f for f in F if f.family == fam and f.weight == w and not f.italic)
 R, B = face("Noto Sans KR", 400), face("Noto Sans KR", 700)
@@ -65,6 +65,14 @@ Q = [box(101.5), box(501.5)]
 ranked.corners(Q, flat, 0.6)
 check("둥근 모서리", 8 < Q[0]["rx"] < 16 and Q[1]["rx"] == 0, [q["rx"] for q in Q])
 
+check("아는 말을 모르는 말로 바꾸지 않음", all(rejoin.strange(a) > rejoin.strange(b) for a, b in (
+    ("점식암구는 수기적으로 변하는", "삼각함수는 주기적으로 변하는"), ("미준아고 식문하는 방법은", "미분하고 적분하는 방법은"), ("시 암구의 노함수를", "지 함수의 도함수를"))))
+Z = dict(el("삼각함수는 주기적으로", 100, 300, 28, R), fit=type("F", (), dict(y0=262, H=46))())
+check("휘어진 줄은 머리까지 담아 읽음", rejoin._tilted([Z], [Z], 300, 28)[0] == 261 and rejoin._tilted([Z], [Z, el("윗줄의 글이 이만큼 길다", 100, 262, 28, R)], 300, 28)[0] == 269)
+Z = el("미분하고 적분하는 방법은", 100, 300, 28, R)
+q = edit.char_layout(Z)[0]
+check("벗어난 낱말을 두 번 찍지 않음", sweep._again([Z], (int(q[0][0]), 262, int(q[3][1]), 288), "미분하고", 28) and not sweep._again([Z], (500, 262, 600, 288), "미분하고", 28)
+      and not sweep._again([Z], (int(q[0][0]), 212, int(q[3][1]), 238), "미분하고", 28))
 check("화학식은 다시 잇지 않음", "₀-₉" in open(rejoin.__file__, encoding="utf-8").read())
 
 # 7) 까만 점을 글자로 읽은 것 → 점

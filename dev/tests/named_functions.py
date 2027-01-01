@@ -63,6 +63,7 @@ check("영어 줄은 그대로", "The quick brown fox jumps over" in text, text)
 check("뒤따르는 말의 자리가 그대로", abs(max(edit._right(e) for e in T if "구하시오" in e["text"]) - ends[0]) < 15, (max(edit._right(e) for e in T if "구하시오" in e["text"]), ends[0]))
 xs = sorted((m["tx"], m["tx"] + max(p[:, 0].max() for p in m["polys"]) * m["s"]) for m in M if m["ty"] < 260)
 check("서로 겹치지 않는다", all(a[1] < b[0] for a, b in zip(xs, xs[1:])), xs)
+check("β와 나란한 Ω는 α", variables.alpha("두 각 Ω, β를") == "두 각 α, β를" and variables.alpha("저항 4Ω, β") == "저항 4Ω, β" and variables.alpha("β, Ω의") == "β, α의")
 
 print("틀린 것", bad)
 sys.exit(1 if bad else 0)

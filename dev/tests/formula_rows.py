@@ -98,6 +98,33 @@ b = shapes[0]
 check("쪼개진 형광을 띠 하나로", n == 1 and len(shapes) == 2 and abs(b["x"] - 100) < 4 and abs(b["w"] - 584) < 8 and abs(b["h"] - 40) < 4, shapes)
 pics = [dict(type="image", x=200, y=106, bgr=np.zeros((24, 60, 3), np.uint8)), dict(type="image", x=200, y=120, bgr=np.zeros((90, 60, 3), np.uint8))]
 check("식 위에 남은 사진 조각만 지운다", overlay.scraps(pics, [m], 900, 300) == 1 and len(pics) == 1)
+im = Image.new("L", (1000, 300), 255)
+d = ImageDraw.Draw(im)
+han, sym = [], []
+put(100, 150, "(2)cos")                                       # cos 5/4 π: 찾기 모델이 놓치고, 분수는 한글 '우'로 읽혔다
+d.line((188, 140, 214, 140), fill=20, width=2)
+f = up.pil(28)
+d.text((194, 132), "5", fill=20, font=f, anchor="ls")
+d.text((194, 166), "4", fill=20, font=f, anchor="ls")
+d.text((218, 150), "π", fill=20, font=up.pil(32), anchor="ls")
+han.append((188, 214, 140))
+put(600, 150, "(3)tanA")
+sym = [q for q in sym if q[2] != "(" or q[0] < 500]           # 번호의 앞 괄호를 못 읽었다
+N, n = math_rows.fix([(600, 120, 720, 160, 0.84, "f")], np.asarray(im) < 128, han, sym, 1.0)
+e = next((q for q in N[:n] if q[0] < 400), None)
+check("놓친 'cos 5/4 π'를 분수까지 찾는다", e is not None and 135 < e[0] < 155 and e[1] < 116 and e[2] > 226 and e[3] > 164, N)
+e = next((q for q in N[:n] if q[0] > 500), None)
+check("반만 읽힌 번호 '3)'도 식에서 뗀다", e is not None and e[0] > 630, N)
+scan = np.full((500, 900, 3), 250, np.uint8)
+scan[100:300, 300:500] = 90
+fig = dict(type="image", x=300, y=100, bgr=np.zeros((200, 200, 3), np.uint8), alpha=np.full((200, 200), 255, np.uint8))
+lab = lambda t, x, y: dict(type="text", text=t, x=float(x), y=float(y), size=24, face=ko, bgr=np.uint8([0, 0, 0]))
+T3 = [lab("P", 285, 120), lab("Q", 505, 130), lab("ya", 390, 96), lab("오른쪽 그림과 같이 놓인 점", 20, 400)]
+pen = [box(310, 105, 320, 115, (0, 0, 0))]
+k = overlay.whole([fig], T3, [], [pen], scan, 0.55, 900, 500)
+check("사진으로 남긴 그래프는 이름표까지 원본 그대로", k == 1 and len(T3) == 1 and not pen and fig["bgr"].shape[1] > 220 and fig["bgr"].max() == 250, [e["text"] for e in T3])
+T3 = [lab("1", 285, 120)]
+check("옆에 숫자 하나뿐인 그림은 두고 본다", overlay.whole([dict(fig, x=300, y=100, bgr=np.zeros((200, 200, 3), np.uint8))], T3, [], [[]], scan, 0.55, 900, 500) == 0)
 m = mk((160, 156, 153))
 w = dict(type="text", text="함수", x=680.0, y=130.0, size=32, face=ko, bgr=np.uint8([0, 0, 0]))
 check("혼자 흐린 식은 줄의 색으로", overlay.tone([m], [w], 900, 300) == 1 and int(m["bgr"].max()) == 0, m["bgr"])

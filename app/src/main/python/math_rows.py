@@ -60,6 +60,11 @@ def _widen(box, C, han, u):
                 break
             x0, x1 = min(x0, c[0]), max(x1, c[0] + c[2])
             t, b = min(t, c[1]), max(b, c[1] + c[3])
+            if c[2] > 0.8 * h and c[3] < 0.3 * h:               # 분수의 가로줄이면 그 위아래의 수도 함께
+                for p in C:
+                    if c[0] - 2 * u <= p[0] + p[2] / 2 <= c[0] + c[2] + 2 * u and 6 * u < p[3] < 2 * h and min(abs(c[1] - p[1] - p[3]), abs(p[1] - c[1] - c[3])) < 0.7 * h:
+                        t, b = min(t, p[1]), max(b, p[1] + p[3])
+                mid = (t + b) / 2
     return x0, t - 2 * u, x1, b + 2 * u
 
 
@@ -67,10 +72,26 @@ def _label(box, sym, u):
     """앞에 붙은 문항 번호 '(1)', '①', '1.'은 식이 아니다 → 그 뒤부터"""
     x0, y0, x1, y1 = box
     S = sorted((q for q in sym if x0 - 3 * u <= q[0] <= x1 and y0 <= q[1] <= y1), key=lambda q: q[0])
-    m = re.match(r"\([0-9가-힣ㄱ-ㅎ]{1,2}\)|[①-⑳㉠-㉻]|\d{1,2}\.(?!\d)", "".join(q[2] for q in S[:5]))
+    m = re.match(r"\(?[0-9가-힣ㄱ-ㅎ]{1,2}\)(?![+=\-−×÷^])|\(\)|[①-⑳㉠-㉻]|\d{1,2}\.(?!\d)", "".join(q[2] for q in S[:5]))
     if m and len(S) > m.end():
         x0 = (S[m.end() - 1][0] + S[m.end()][0]) / 2
     return x0, y0, x1, y1
+
+
+_FN = re.compile("sin|cos|tan|log|lim")
+
+
+def _named(sym, u):
+    """글자로 읽힌 함수 이름(sin, cos, tan, log, lim)의 자리 [(x0, y, x1)]"""
+    out, L = [], sorted(sym, key=lambda q: q[0])
+    for a in (q for q in L if q[2] in "sctl"):
+        w, e = a[2], a
+        for q in L:
+            if len(w) < 3 and 0 < q[0] - e[0] < 32 * u and abs(q[1] - a[1]) < 6 * u:
+                w, e = w + q[2], q
+        if _FN.fullmatch(w):
+            out.append((a[0], a[1], e[0]))
+    return out
 
 
 def fix(boxes, ink, han, sym, u):
@@ -84,6 +105,12 @@ def fix(boxes, ink, han, sym, u):
                 w = _widen((x - 9 * u, y - 7 * u, x + 9 * u, y + 7 * u), C, han, u)
                 if w[2] - w[0] > 60 * u:
                     seed.append((*w, 0.6, boxes[0][5]))
+    words = [q for q in han if any(q is not p and abs(p[2] - q[2]) < 12 * u and min(abs(p[0] - q[1]), abs(q[0] - p[1])) < 22 * u for p in han)]      # 홀로 선 한글은 분수를 잘못 읽은 것('5/4' → '우')
+    for x0, y, x1 in _named(sym, u):                           # 'cos 5/4 π'처럼 찾기 모델이 놓친 함수도 식이다
+        if len(seed) < 16 and not any(b[0] - 2 * u <= (x0 + x1) / 2 <= b[2] + 2 * u and b[1] - 2 * u <= y <= b[3] + 2 * u for b in boxes + seed):
+            w = _widen((x0 - 7 * u, y - 9 * u, x1 + 7 * u, y + 9 * u), C, words, u)
+            if w[2] - w[0] > x1 - x0 + 34 * u:
+                seed.append((*w, 0.6, boxes[0][5] if boxes else "named"))
     for q in list(boxes) + seed:
         for r in _split(q[:4], C, u):
             w = _label(_widen(r, C, han, u), sym, u)

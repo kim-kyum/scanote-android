@@ -61,6 +61,9 @@ q2 = q[0]
 extra = [dict(type="line", b=(q2[0] + 40, q2[1] + 5, q2[0] + 60, q2[3] - 5)), dict(type="path", b=(q2[2] - 6, q2[1] + 2, q2[2], q2[3])), dict(type="image", b=(300, 1000, 500, 1040))]
 t2 = [dict(type="text", b=(q2[0], q2[1], q2[2] - 30, q2[3]), bgr=np.zeros(3, np.uint8))]
 backdrop.settle(b, t2, [t2, extra], box)
+q3 = q[1]
+t3 = [dict(type="text", b=(q3[0] + 90, q3[1], q3[2], q3[3]), bgr=np.zeros(3, np.uint8))]
+check("줄 앞의 낱말이 빠진 줄은 그림에 그대로 둔다", backdrop.settle(b, t3, [t3], box) == [] and not t3)
 check("글 위의 획 조각·흰 네모는 지우고, 글이 빠진 자리의 조각은 남긴다", [e["type"] for e in extra] == ["path"], extra)
 check("글이 놓인 줄만 지운다", done == [q[0]] and len(texts) == 1, done)
 check("안 놓인 줄의 조각, 바탕 그림에 이미 있는 것은 버린다", not junk)

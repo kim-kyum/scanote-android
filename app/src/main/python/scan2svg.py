@@ -8338,7 +8338,7 @@ def place_formulas(flat, labels, u, stats):
         on_ &= (bg_ >= 246) | (cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.int16) < bg_ - 40)
     except Exception as e:
         log(f"    (식의 바탕 가르기 실패: {type(e).__name__})")
-    if boxes and han:
+    if (boxes or sym) and han:
         try:
             import math_rows
             boxes, n_ = math_rows.fix(boxes, on_, han, sym, u)
@@ -8506,7 +8506,10 @@ def place_formulas(flat, labels, u, stats):
         fine = looks(best, sf_)
         n_sym = len(re.sub(r"\\[a-zA-Z]+|\\[,;:! ]|[\s{}]", "", tex))  # 기호 수(명령어·괄호·띄어쓰기 빼고)
         ok = (score >= 0.8 or (score >= 0.74 and n_sym >= 8))
-        if n_sym <= 3:  # 짧은 것(축 이름 x, 낱글자)은 그림 겹침만으로 가리기 어렵다: 찾기 점수도 높아야
+        fn_ = bool(re.match(r"[\s{]*\\(?:sin|cos|tan|log|lim|ln)(?![a-zA-Z])|[\s{]*\\operatorname\s*\{\s*(?:s\s*i\s*n|c\s*o\s*s|t\s*a\s*n|l\s*o\s*g)", tex))      # 함수 이름으로 시작하면 틀림없이 식이다
+        if fn_ and han <= 1:                               # 'cos 5/4 π'의 분수가 한글 '우'로 읽혀 떨어졌다(1063)
+            han = 0
+        if n_sym <= 3 and not fn_:  # 짧은 것(축 이름 x, 낱글자)은 그림 겹침만으로 가리기 어렵다: 찾기 점수도 높아야
             ok = ok and score >= 0.93 and sc >= 0.7
         if "\\begin" in tex:   # 여러 줄짜리: 손글씨 몇 줄을 한 덩이 수식으로 잘못 찾는 일이 많다(1051: 답안 위에 '3k = 21 …'이 겹쳤다)
             ok = ok and sc >= 0.7 and score >= 0.85
@@ -10423,6 +10426,11 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         if marks_:
             log(f"    글 앞의 작은 네모 표시 {len(marks_)}개를 그림으로 떼어 둠")
             pics = pics + marks_
+        import badge
+        odd_ = [q_ for q_ in badge.odd(flat, u) if not any(q_[0] < p_[0] + p_[2] and p_[0] < q_[0] + q_[2] and q_[1] < p_[1] + p_[3] and p_[1] < q_[1] + q_[3] for p_ in pics)]
+        if odd_:
+            log(f"    별난 모양의 색 딱지 {len(odd_)}개를 그림으로 떼어 둠")
+            pics = pics + odd_
         if pics:
             pic_at = pictures.mask(flat.shape, pics, int(math.ceil(3 * u)))
             flat = flat.copy()
@@ -12250,6 +12258,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 글 색 다시 재기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import overlay
+        n_ = overlay.whole(images, texts, maths, [shapes, illus, unread], flat, u, W, H)
+        if n_:
+            log(f"    이름표만 떼어 다시 그린 사진 그림 {n_}개를 원본 그대로")
         n_ = overlay.scraps(images, maths, W, H), overlay.marker([shapes, illus, unread], texts, maths, flat, u, W, H), overlay.tone(maths, texts, W, H)
         if any(n_):
             log(f"    식과 겹친 사진 조각 {n_[0]}개를 지우고, 쪼개진 형광 {n_[1]}줄을 띠로, 혼자 흐린 식 {n_[2]}개를 줄의 색으로")

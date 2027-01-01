@@ -858,6 +858,19 @@ def _slid(texts, b, c, gray, F, small):
     return None
 
 
+def _again(texts, b, c, s):
+    """비스듬한 줄의 낱말: 글은 반듯하게 놓여 끝의 낱말이 제 자리에서 조금 벗어난다. 그 남은 획을 또 읽어 '미분하고'가 겹쳐 찍혔다"""
+    for e in texts:
+        t = e["text"].replace(" ", "")
+        if len(c) < 2 or c not in t or e.get("rot") or min(abs(e["y"] - b[3]), abs(e["y"] - 0.8 * e["size"] - b[1])) > 0.8 * s:
+            continue
+        xs = [q for q, k in zip(edit.char_layout(e)[0], e["text"]) if k != " "]
+        for i in range(len(t) - len(c) + 1):
+            if t[i:i + len(c)] == c and i + len(c) <= len(xs) and abs(xs[i][0] - b[0]) < 0.6 * s and abs(xs[i + len(c) - 1][1] - b[2]) < 0.6 * s:
+                return True
+    return False
+
+
 def words(texts, maths, images, pools, gray, u, W, H, read, S):
     """놓은 글 목록"""
     e0 = leftovers._body(texts)
@@ -901,6 +914,9 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
             if all(p[2] <= q[0] + 1 for p, q in zip(k, k[1:])):
                 t = "(%d)" % ("①②③④⑤⑥⑦⑧⑨".index(t) + 1)
         c = t.replace(" ", "")
+        if _again(texts, b, c.strip(",."), s):
+            _drop(pools, whole, W, H)
+            continue
         if not c or _shaky(ink, t, low):
             continue
         if low >= 0.9 and re.fullmatch("[가-힣]", c) and _tail(texts, b, c, whole, pools, W, H):

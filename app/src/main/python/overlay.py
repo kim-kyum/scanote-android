@@ -91,3 +91,46 @@ def tone(maths, texts, W, H):
             m["bgr"] = np.asarray(L[0]).round().astype(np.uint8)
             n += 1
     return n
+
+
+def whole(images, texts, maths, pools, flat, u, W, H):
+    """사진으로 남긴 그림(그래프)에서 이름표(P, Q, −1, y)만 떼어 다시 그린 것은 그림째 원본으로 돌린다: 떼어 낸 자리에 자국이 남고
+    화살촉을 글자로 읽는다. 사진으로 둘 그림은 안의 것을 하나도 바꾸지 않는다(사용자, 1061). → 돌린 그림 수"""
+    n = 0
+    for e in images:
+        b = edit.bbox(e, W, H)
+        if min(b[2] - b[0], b[3] - b[1]) < 110 * u or (b[2] - b[0]) * (b[3] - b[1]) > 0.4 * W * H or e.get("xf"):
+            continue
+        box, got, go = list(b), [], True
+        L = [(p, q, edit.bbox(q, W, H)) for p in (texts, maths) for q in p if not q.get("rot")]
+        short = lambda q: len(name(q)) <= 3 and not any("가" <= c <= "힣" for c in name(q))
+        while go:
+            go = False
+            for p, q, t in L:
+                h = t[3] - t[1]
+                if any(q is g[1] for g in got) or not short(q) or h > 0.3 * (b[3] - b[1]):
+                    continue
+                if t[0] < box[2] + 0.6 * h and t[2] > box[0] - 0.6 * h and t[1] < box[3] + 0.6 * h and t[3] > box[1] - 0.6 * h:
+                    got.append((p, q, t))
+                    box = [min(box[0], t[0]), min(box[1], t[1]), max(box[2], t[2]), max(box[3], t[3])]
+                    go = True
+        if len(got) < 3 or box[2] - box[0] > 1.5 * (b[2] - b[0]) or box[3] - box[1] > 1.5 * (b[3] - b[1]):
+            continue
+        m = 5 * u
+        x0, y0, x1, y1 = (int(max(0, box[0] - m)), int(max(0, box[1] - m)), int(min(W, box[2] + m)), int(min(H, box[3] + m)))
+        if any(_over(t, (x0, y0, x1, y1)) > 0.02 for p, q, t in L if not any(q is g[1] for g in got)):
+            continue                                                          # 긴 글이 걸친다: 그림만 떼어 둔 대로
+        dead = {id(g[1]) for g in got}
+        for p in (texts, maths):
+            p[:] = [q for q in p if id(q) not in dead]
+        for p in pools:
+            p[:] = [q for q in p if _over(edit.bbox(q, W, H), (x0, y0, x1, y1)) < 0.9]
+        e.update(x=x0, y=y0, bgr=flat[y0:y1, x0:x1].copy(), alpha=np.full((y1 - y0, x1 - x0), 255, np.uint8))
+        n += 1
+    return n
+
+
+def name(e):
+    """글·식의 글자만"""
+    import re
+    return re.sub(r"\\(?:mathrm|operatorname|text|mathbf|mathit|scriptstyle|!|,)|[\s{}\\]", "", e.get("text") or e.get("latex") or e.get("tex") or "")

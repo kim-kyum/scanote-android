@@ -169,12 +169,25 @@ def find(flat, u):
     return b if b.ok else None
 
 
+def _missing(back, q, T):
+    """줄에서 글이 놓이지 않은 획의 너비(px). 줄 앞의 낱말이 통째로 빠졌는데 그림에서 줄을 다 지워 글이 사라졌다(1063)"""
+    x0, y0, x1, y1 = q
+    h = y1 - y0
+    z = cv2.cvtColor(back.src[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    under = back._under(back.src, q)[1].mean(2)
+    col = ((z < 0.66 * under) & back.at[y0:y1, x0:x1])[int(0.15 * h):int(0.85 * h) + 1].sum(0) > max(1, 0.03 * h)
+    for b in T:
+        if b and y0 <= (b[1] + b[3]) / 2 <= y1:
+            col[max(0, int(b[0] - x0 - 0.12 * h)):max(0, int(b[2] - x0 + 0.12 * h) + 1)] = False
+    return int(col.sum())
+
+
 def settle(back, texts, others, box):
     """글자로 바뀐 줄의 상자들. 글이 하나도 놓이지 않은 줄은 그림에 남기므로, 그 자리에 생긴 도형·조각은 지운다. box: 요소의 자리"""
     T, done = [box(e) for e in texts], []
     for x0, y0, x1, y1 in back.lines:
         hit = sum(max(0, min(x1, b[2]) - max(x0, b[0])) for b in T if b and y0 <= (b[1] + b[3]) / 2 <= y1)
-        if hit > 0.55 * (x1 - x0):
+        if hit > 0.55 * (x1 - x0) and _missing(back, (x0, y0, x1, y1), T) < 0.3 * (y1 - y0):
             done.append((x0, y0, x1, y1))
             continue
         for L in others + [texts]:

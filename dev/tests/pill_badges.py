@@ -101,4 +101,19 @@ for blur in (1.2, 2.2, 3.0):
     p = page(digits, blur)
     L, g, at = badge.find(p, 1.0, p)
     check(f"흐린 숫자는 이름표가 아님({blur})", not L and (g == p).all(), str([(b["x"], b["y"], b["w"], b["h"]) for b in L]))
+
+
+def flag(d):                                                                              # 동그라미가 달린 별난 딱지, 보통 알약, 색 네모
+    d.rounded_rectangle((130, 100, 320, 142), 21, fill=(240, 130, 40))
+    d.ellipse((100, 104, 156, 160), fill=(240, 130, 40))
+    d.ellipse((116, 120, 140, 144), fill=(255, 255, 255))
+    d.text((235, 121), "준비학습", font=F(30), fill=(255, 255, 255), anchor="mm")
+    d.rounded_rectangle((500, 100, 690, 142), 21, fill=(240, 130, 40))
+    d.text((595, 121), "생각열기", font=F(30), fill=(255, 255, 255), anchor="mm")
+    d.rectangle((900, 100, 1090, 142), fill=(240, 130, 40))
+    d.text((995, 121), "준비학습", font=F(30), fill=(255, 255, 255), anchor="mm")
+
+
+O = badge.odd(page(flag), 1.0)
+check("별난 모양의 딱지만 그림으로", len(O) == 1 and abs(O[0][0] - 98) < 5 and abs(O[0][0] + O[0][2] - 322) < 5, str(O))
 sys.exit(bad > 0)
