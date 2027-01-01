@@ -352,6 +352,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
     }
 
+    override fun canTurn(dir: Int): Boolean? = if (Settings.swipeTurn(this)) index + dir in doc.pages.indices else null
+    override fun onTurn(dir: Int) { if (index + dir in doc.pages.indices) showPage(index + dir) }
+
     private fun setDock(d: Int) {
         dock = d
         getPreferences(MODE_PRIVATE).edit().putInt("dock", d).apply()

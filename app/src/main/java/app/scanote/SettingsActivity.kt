@@ -58,7 +58,8 @@ class SettingsActivity : Activity() {
             c.setOnClickListener { Settings.setTurnBar(a, v); for ((w, d) in two) Ui.setActive(d, w == v) }
             turn.addView(c, Ui.lp().apply { marginStart = Ui.dpi(a, 6) })
         }
-        row("쪽 넘기기", "단추는 한 쪽씩, 바는 끌어서 먼 쪽까지 한 번에 가요", turn) { two.first { (v, _) -> v != Settings.turnBar(a) }.second.performClick() }
+        switch("쪽을 밀어서 넘기기", "쪽을 옆으로 밀면 앞뒤 쪽으로 가요. 손가락으로 필기할 때는 두 손가락으로 밀어요", Settings.swipeTurn(a)) { Settings.setSwipeTurn(a, it) }
+        row("쪽 넘기기 단추와 바", "단추는 한 쪽씩, 바는 끌어서 먼 쪽까지 한 번에 가요", turn) { two.first { (v, _) -> v != Settings.turnBar(a) }.second.performClick() }
         head("변환", "바꾸면 다음에 변환하는 쪽부터 달라져요")
         switch("A4 비율로 펴기", "영수증이나 카드처럼 A4와 먼 종이는 제 비율로 펴요", Settings.paperA4(a)) { Settings.setPaperA4(a, it) }
         switch("틀린 낱말 고치기", "사전에 없는 낱말을 모양이 비슷한 낱말로 바꿔요(목묘일 → 목요일)", Settings.contextCheck(a)) { Settings.setContextCheck(a, it) }

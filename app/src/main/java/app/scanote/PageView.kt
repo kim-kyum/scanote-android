@@ -43,6 +43,10 @@ class PageView(ctx: Context) : View(ctx) {
         fun onSelectionChanged(count: Int)
         /** 필기를 감춘 보기(변환이 끝난 쪽의 스캔)에 펜을 댔다 */
         fun onInkBlocked() {}
+        /** 옆으로 밀어 넘길 쪽이 있는가(+1 다음, -1 앞). 설정에서 껐으면 언제나 null */
+        fun canTurn(dir: Int): Boolean? = null
+        /** 옆으로 밀어 쪽을 넘겼다 */
+        fun onTurn(dir: Int) {}
         /** 고르기 도구: 쪽 좌표 (x, y)를 톡 눌렀다 */
         fun onSelectTap(x: Float, y: Float) {}
         /** 고르기 도구: 쪽 좌표 (x, y)를 길게 눌렀다(글자를 고치지 않고 고르기만) */
@@ -658,6 +662,10 @@ class PageView(ctx: Context) : View(ctx) {
     private var lastSpan = 0f
     private var panOn = false
     private var zoomOn = false
+    private var turning = false       // 쪽을 옆으로 밀어 넘기는 중(쪽이 손가락을 따라온다)
+    private var turnX = 0f            // 민 거리(화면에서 잰 것: 밀리는 동안 이 View도 함께 움직이므로)
+    private var turnBase = 0f
+    private var turnAt = 0L
     private var wasMulti = false      // 두 손가락을 쓴 뒤 한 손가락만 남은 것은 이동으로 보지 않는다
     private var palm = false          // 넓게 닿은 것(손바닥)
     private var ignoreSeq = false     // 펜을 쓰는 중에 닿은 손: 뗄 때까지 무시
@@ -850,6 +858,7 @@ class PageView(ctx: Context) : View(ctx) {
         val act = e.actionMasked
         if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
             panPointers = 0
+            if (turning) { endTurn(act == MotionEvent.ACTION_UP); panOn = false; zoomOn = false; return true }
             // 맞춤 크기에 거의 맞게 놓았으면 딱 맞춘다
             if (zoomOn || wasMulti && panOn) { val r = scale() / fitScale(); if (r in 0.9f..1.06f) fit() }
             panOn = false; zoomOn = false
@@ -862,8 +871,14 @@ class PageView(ctx: Context) : View(ctx) {
         var span = 0f
         for (i in 0 until e.pointerCount) if (i != skip) span += hypot(e.getX(i) - sx, e.getY(i) - sy)
         span = 2 * span / max(1, c)
+        val rawX = sx + translationX
+        if (turning) {
+            if (act == MotionEvent.ACTION_MOVE && c == panPointers) { turnX = rawX - turnBase; follow() }
+            else { turnBase = rawX - turnX; panPointers = c }      // 손가락 수가 바뀌어도 쪽이 튀지 않게
+            return true
+        }
         if (act != MotionEvent.ACTION_MOVE) {
-            if (act == MotionEvent.ACTION_DOWN) { wasMulti = false; palm = e.touchMajor > Ui.dp(context, 42f) }
+            if (act == MotionEvent.ACTION_DOWN) { turnAt = System.currentTimeMillis(); wasMulti = false; palm = e.touchMajor > Ui.dp(context, 42f) }
             if (c > 1) wasMulti = true
             baseX = sx; baseY = sy; baseSpan = span; panOn = false; zoomOn = false; panPointers = c
             return true
@@ -871,6 +886,16 @@ class PageView(ctx: Context) : View(ctx) {
         if (locked) return true
         val writing = inkTool() && System.currentTimeMillis() - lastStylus < 1500
         var moved = false
+        // 옆으로 밀어 쪽 넘기기(1064, 사용자): 쪽 너비가 다 보일 때, 뚜렷이 옆으로 갈 때만(위아래로 옮기기·확대와 섞이지 않게)
+        if (!panOn && !zoomOn && !palm && !writing && (c > 1 || !wasMulti) && widthShown()) {
+            val dx = sx - baseX
+            if (abs(dx) > Ui.dp(context, if (c > 1) 32f else 20f) && abs(dx) > 1.8f * abs(sy - baseY) &&
+                (c == 1 || abs(span / max(1f, baseSpan) - 1f) < 0.1f) && callback?.canTurn(if (dx < 0) 1 else -1) != null) {
+                turning = true; turnBase = rawX; turnX = 0f; panPointers = c
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+        }
         if (c > 1) {
             if (zoomOn) {
                 val s = scale()
@@ -898,6 +923,31 @@ class PageView(ctx: Context) : View(ctx) {
         }
         if (moved) { clampPan(); afterMove() }
         return true
+    }
+
+    private fun widthShown(): Boolean {
+        val r = RectF(0f, 0f, viewW, viewH)
+        m.mapRect(r)
+        return r.width() <= width + 1
+    }
+
+    /** 쪽이 손가락을 따라온다. 넘길 쪽이 없으면 조금만 따라오다 만다 */
+    private fun follow() {
+        val ok = callback?.canTurn(if (turnX < 0) 1 else -1) == true
+        translationX = if (ok) turnX else turnX * 0.2f
+    }
+
+    private fun endTurn(up: Boolean) {
+        turning = false
+        val dir = if (turnX < 0) 1 else -1
+        val quick = abs(turnX) > Ui.dp(context, 36f) && System.currentTimeMillis() - turnAt < 350
+        if (up && (quick || abs(turnX) > width * 0.25f) && callback?.canTurn(dir) == true) {
+            animate().translationX(-dir * width.toFloat()).setDuration(110).withEndAction {
+                callback?.onTurn(dir)
+                translationX = dir * width * 0.3f; alpha = 0f
+                animate().translationX(0f).alpha(1f).setDuration(170).start()
+            }.start()
+        } else animate().translationX(0f).alpha(1f).setDuration(140).start()
     }
 
     /** 쪽 전체가 화면에 다 보이는가(그러면 한 손가락으로 옮길 일이 없다) */

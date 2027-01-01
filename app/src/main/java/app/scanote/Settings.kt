@@ -31,6 +31,10 @@ object Settings {
     fun turnBar(ctx: Context) = pr(ctx).getBoolean("turn_bar", false)
     fun setTurnBar(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("turn_bar", v).apply()
 
+    /** 쪽을 손가락으로 옆으로 밀어 넘긴다(1064) */
+    fun swipeTurn(ctx: Context) = pr(ctx).getBoolean("swipe_turn", true)
+    fun setSwipeTurn(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("swipe_turn", v).apply()
+
     /** 저장 파일 이름의 앞부분(마지막에 쓴 것) */
     fun saveName(ctx: Context) = pr(ctx).getString("save_name", "") ?: ""
     fun setSaveName(ctx: Context, v: String) = pr(ctx).edit().putString("save_name", v).apply()
