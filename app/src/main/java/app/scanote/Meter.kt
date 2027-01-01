@@ -61,6 +61,9 @@ class Meter(private val avg: LinkedHashMap<String, Double>, private val now: () 
         return shown
     }
 
+    /** 이 쪽에서 단계마다 실제로 걸린 시간(초) */
+    fun spent(): Map<String, Double> = took + (stage to (took[stage] ?: 0.0) + now() - since)
+
     /** 다 끝났다: 이 쪽에서 걸린 시간을 평균에 섞어 돌려준다 */
     fun learned(): LinkedHashMap<String, Double> {
         took[stage] = (took[stage] ?: 0.0) + now() - since

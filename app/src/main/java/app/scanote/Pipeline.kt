@@ -69,7 +69,11 @@ object Pipeline {
     fun fontDirs(ctx: Context): Array<String> =
         arrayOf(userFontDir(ctx).absolutePath, bundledFontDir(ctx).absolutePath)
 
-    fun cacheDir(ctx: Context) = File(ctx.cacheDir, "scan2svg").apply { mkdirs() }
+    /** 일꾼 프로세스의 번호(Crew.kt). 앱 프로세스는 0 */
+    @Volatile var lane = 0
+
+    /** 일꾼마다 따로: 그림·배열을 주고받는 임시 파일이 겹치지 않게. 글꼴 색인·사전처럼 함께 쓰는 것은 파이썬이 위 폴더에 둔다 */
+    fun cacheDir(ctx: Context) = File(ctx.cacheDir, if (lane == 0) "scan2svg" else "scan2svg/w$lane").apply { mkdirs() }
 
     /** 검사·내보내기용 폴더(앱 외부 저장공간, 앱을 지우면 같이 지워진다) */
     fun outDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "out").apply { mkdirs() }
@@ -104,10 +108,10 @@ object Pipeline {
     /** 사진 한 장을 변환해 page_dir에 결과를 남긴다. 오래 걸린다(수십 초): 백그라운드 스레드에서만 부른다. */
     fun runPage(ctx: Context, input: File, pageDir: File, onLog: (String) -> Unit,
                 onProgress: (Float, String) -> Unit = { _, _ -> }, onScan: (Int, Int) -> Unit = { _, _ -> },
-                noRectify: Boolean = false, debug: Boolean = false): JSONObject = try {
+                noRectify: Boolean = false, debug: Boolean = false, options: String? = null): JSONObject = try {
         pageDir.mkdirs()
         // 불러온 PDF 쪽은 이미 반듯한 종이 → 용지 찾기·펴기를 건너뛴다. debug: 시험용 중간 그림·OCR 원자료를 page_dir/debug에
-        val opts = JSONObject(Settings.options(ctx)).apply {
+        val opts = JSONObject(options ?: Settings.options(ctx)).apply {
             if (noRectify) put("no_rectify", true)
             if (debug) put("debug", true)
         }.toString()
@@ -287,7 +291,7 @@ object Engine {
         fun onPageChanged(docId: String, pageId: String)
     }
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
     private val listeners = mutableSetOf<Listener>()
     private val queued = mutableSetOf<String>()
@@ -309,16 +313,17 @@ object Engine {
     private val QUIET_MS = SLOW * 4 * 60_000L     // 이만큼 아무 소식이 없거나
     private val TOTAL_MS = SLOW * 12 * 60_000L    // 이만큼 걸리면 그 쪽은 그만두고 다음 쪽으로
     private val stopped = java.util.concurrent.ConcurrentHashMap<String, String>()   // 멈춘 쪽 → 보여 줄 말
-    @Volatile private var runKey: String? = null
-    @Volatile private var runStart = 0L
-    @Volatile private var lastNews = 0L
 
-    private fun watch(app: Context, doc: Doc, page: Page, key: String) {
+    /** 지금 변환하는 쪽(1064부터 여럿): 시작한 때, 마지막 소식, 일꾼 번호(-1이면 앱 안에서) */
+    private class Run(val doc: Doc, val lane: Int) { @Volatile var start = 0L; @Volatile var news = 0L }
+    private val runs = java.util.concurrent.ConcurrentHashMap<String, Run>()
+
+    private fun watch(app: Context, doc: Doc, page: Page, key: String, run: Run) {
         main.postDelayed({
-            if (runKey == key && !stopped.containsKey(key)) {
+            if (runs[key] === run && !stopped.containsKey(key)) {
                 val now = System.currentTimeMillis()
-                if (now - lastNews > QUIET_MS || now - runStart > TOTAL_MS) stop(app, doc, page, "너무 오래 걸려서 멈췄어요. '다시 변환'으로 다시 할 수 있어요")
-                else watch(app, doc, page, key)
+                if (now - run.news > QUIET_MS || now - run.start > TOTAL_MS) stop(app, doc, page, "너무 오래 걸려서 멈췄어요. '다시 변환'으로 다시 할 수 있어요")
+                else watch(app, doc, page, key, run)
             }
         }, 15_000)
     }
@@ -333,8 +338,10 @@ object Engine {
         halt(page, why)
         Store.save(doc)
         notify(doc, page)
-        val run = runStart
-        if (runKey == key) side.execute { if (runKey == key && runStart == run) Pipeline.stop(app) }   // 그 사이 다시 시작한 변환은 멈추지 않는다
+        val run = runs[key] ?: return
+        if (run.start == 0L) return                        // 아직 시작 전: 일꾼이 스스로 그만둔다
+        if (run.lane >= 0) Crew.stop(run.lane)
+        else side.execute { if (runs[key] === run) Pipeline.stop(app) }   // 그 사이 다시 시작한 변환은 멈추지 않는다
     }
 
     /** 멈춘 쪽의 상태. 한 번도 바꾸지 않은 PDF 쪽을 사용자가 멈췄으면 실패가 아니라 넣었을 때의 모습(보고 필기하는 쪽)으로 돌아간다 */
@@ -351,7 +358,7 @@ object Engine {
     /** 이 문서에서 변환 중이거나 기다리는 쪽을 모두 멈춘다. 기다리는 쪽부터(지금 쪽이 멈추자마자 다음 쪽이 시작되지 않게) */
     fun stopAll(ctx: Context, doc: Doc) {
         val busy = doc.pages.filter { it.status == Page.STATUS_QUEUED || it.status == Page.STATUS_RUNNING }
-        for (p in busy.sortedBy { if (runKey == doc.id + "/" + it.id) 1 else 0 }) stop(ctx, doc, p)
+        for (p in busy.sortedBy { if (runs.containsKey(doc.id + "/" + it.id)) 1 else 0 }) stop(ctx, doc, p)
     }
 
     /** 대기 중인 쪽 수(문서 전체) */
@@ -436,12 +443,30 @@ object Engine {
 
     // 기다리는 변환 일. 일꾼은 차례가 올 때마다 여기서 가장 앞선 것을 고른다(1062): 먼저 시작한 문서가 먼저, 문서 안에서는 쪽 차례대로.
     // 멈췄다 다시 변환한 쪽, 두 쪽으로 나눈 쪽도 제 문서의 제자리로 돌아간다(줄 끝에 서거나 남의 문서 앞으로 끼어들지 않는다)
-    private class Wait(val doc: Doc, val page: Page, val job: () -> Unit)
+    private class Wait(val doc: Doc, val page: Page, val job: (Run) -> Unit)
     private val order = ArrayList<Wait>()
     private val again = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()      // 멈추는 중에 다시 변환을 누른 쪽
 
-    private fun next(): Wait? = synchronized(order) {
-        order.minWithOrNull(compareBy<Wait>({ it.page.turn }, { it.doc.created }, { it.doc.id }, { it.doc.pages.indexOf(it.page) }))?.also { order.remove(it) }
+    private val first = compareBy<Wait>({ it.page.turn }, { it.doc.created }, { it.doc.id }, { it.doc.pages.indexOf(it.page) })
+    private var crew = -1
+
+    /** 빈 일꾼에게 다음 쪽을 맡긴다. 여러 쪽을 함께 변환하는 것은 한 문서 안에서만: 먼저 시작한 문서가 반드시 먼저 끝나야 한다 */
+    private fun pump(app: Context): Unit = synchronized(order) {
+        if (crew < 0) crew = Crew.size(app)
+        while (runs.size < maxOf(1, crew)) {
+            val w = order.minWithOrNull(first) ?: return
+            if (runs.isNotEmpty() && runs.values.none { it.doc.id == w.doc.id }) return
+            order.remove(w)
+            val run = Run(w.doc, if (crew == 0) -1 else (0 until crew).first { n -> runs.values.none { it.lane == n } })
+            val key = w.doc.id + "/" + w.page.id
+            runs[key] = run
+            worker.execute {
+                try { w.job(run) } finally {
+                    runs.remove(key, run)
+                    pump(app)
+                }
+            }
+        }
     }
 
     /** 문서가 변환을 시작한 때를 쪽마다 적어 둔다. 아직 끝나지 않은 쪽이 있는 문서에 더한 쪽은 그 문서의 차례를 따른다 */
@@ -456,7 +481,7 @@ object Engine {
         turn(doc, page)
         val (fresh, late) = synchronized(queued) {
             if (queued.add(key)) true to false
-            else false to (runKey == key && stopped.containsKey(key)).also { if (it) again.add(key) }
+            else false to (runs.containsKey(key) && stopped.containsKey(key)).also { if (it) again.add(key) }
         }
         if (!fresh) {
             if (late) {       // 아직 멈추는 중이다: 다 멈추면 제 차례에 다시
@@ -466,7 +491,7 @@ object Engine {
                 notify(doc, page)
                 return
             }
-            if (runKey != key && (stopped.remove(key) != null || page.status == Page.STATUS_ASK)) {   // 기다리다 멈춘 쪽, 나눌지 답한 쪽: 줄에는 아직 서 있다
+            if (!runs.containsKey(key) && (stopped.remove(key) != null || page.status == Page.STATUS_ASK)) {   // 기다리다 멈춘 쪽, 나눌지 답한 쪽: 줄에는 아직 서 있다
                 page.status = Page.STATUS_QUEUED
                 page.message = "변환 대기 중"
                 Store.save(doc)
@@ -483,7 +508,7 @@ object Engine {
         val app = ctx.applicationContext
         quick(app, doc, page)
         ConvertService.sync(app)   // 다른 앱으로 가도 변환이 이어지게(알림의 '변환 중')
-        val job: () -> Unit = job@{
+        val job: (Run) -> Unit = job@{ run ->
             var held = false
             try {
                 if (Store.get(app, doc.id)?.page(page.id) == null) return@job  // 그 사이 지워짐
@@ -500,8 +525,8 @@ object Engine {
                     }
                 }
                 if (stopped.containsKey(key)) { held = true; return@job }
-                runStart = System.currentTimeMillis(); lastNews = runStart; runKey = key
-                watch(app, doc, page, key)
+                run.news = System.currentTimeMillis(); run.start = run.news
+                watch(app, doc, page, key, run)
                 page.status = Page.STATUS_RUNNING
                 page.message = "변환 시작"
                 page.tries += 1
@@ -511,26 +536,38 @@ object Engine {
                 notify(doc, page)
                 var last = 0L
                 synchronized(progressMap) { progressMap[key] = Meter(Meter.load(app)) }
-                val r = Pipeline.runPage(app, page.src(doc), page.dir(doc), { msg ->
-                    lastNews = System.currentTimeMillis()
+                val onLog: (String) -> Unit = { msg ->
+                    run.news = System.currentTimeMillis()
                     if (!stopped.containsKey(key)) page.message = msg.trim().lines().firstOrNull() ?: ""
                     val now = System.currentTimeMillis()
                     if (now - last > 300) {
                         last = now
                         notify(doc, page)
                     }
-                }, { frac, label ->
-                    lastNews = System.currentTimeMillis()
+                }
+                val onProgress: (Float, String) -> Unit = { frac, label ->
+                    run.news = System.currentTimeMillis()
                     synchronized(progressMap) { progressMap[key]?.news(frac.toDouble(), label) }
                     CrashLog.mark(app, CrashLog.context + " · 단계: $label")
                     last = System.currentTimeMillis()
                     notify(doc, page)
-                }, { w, h ->
+                }
+                val onScan: (Int, Int) -> Unit = { w, h ->
                     page.widthPx = w; page.heightPx = h; page.scanReady = true
                     if (!stopped.containsKey(key)) page.message = "변환하는 동안 스캔에 필기할 수 있어요"
                     Store.save(doc)
                     notify(doc, page)
-                }, noRectify = page.kind == Page.KIND_PDF || page.flat)
+                }
+                val flat = page.kind == Page.KIND_PDF || page.flat
+                fun go() = if (run.lane < 0) Pipeline.runPage(app, page.src(doc), page.dir(doc), onLog, onProgress, onScan, noRectify = flat)
+                    else Crew.run(app, run.lane, page.src(doc), page.dir(doc), onLog, onProgress, onScan, flat)
+                var r = go()
+                if (r.optBoolean("died") && !stopped.containsKey(key)) {           // 일꾼이 꺼졌다(메모리 부족, 그림 처리 오류): 새 일꾼으로 한 번만 더
+                    note(page.dir(doc), "변환 일꾼이 꺼져 다시 시작함")
+                    run.news = System.currentTimeMillis()
+                    r = go()
+                }
+                synchronized(progressMap) { progressMap[key] }?.let { m -> r.put("stages", JSONObject(m.spent().mapValues { Math.round(it.value * 10) / 10.0 })) }      // 단계마다 걸린 시간(인식 자료에 함께)
                 File(page.dir(doc), "log.txt").writeText(r.toString(1))
                 if (r.optBoolean("ok") && page.svg(doc).exists()) {
                     val st = r.optJSONObject("stats") ?: JSONObject()
@@ -560,11 +597,13 @@ object Engine {
                 synchronized(progressMap) { progressMap.remove(key) }
                 stopped[key]?.let { if (page.status != Page.STATUS_DONE) halt(page, it) }
                 page.tries = 0
-                CrashLog.context = ""
-                CrashLog.mark(app, null)
+                if (runs.size <= 1) {
+                    CrashLog.context = ""
+                    CrashLog.mark(app, null)
+                }
                 if (page.status == Page.STATUS_DONE) page.turn = 0
                 val redo = synchronized(queued) {
-                    if (runKey == key) runKey = null
+                    runs.remove(key, run)
                     queued.remove(key)
                     again.remove(key)
                 }
@@ -582,7 +621,7 @@ object Engine {
             }
         }
         synchronized(order) { order.add(Wait(doc, page, job)) }
-        worker.execute { next()?.job?.invoke() }
+        pump(app)
     }
 
     /** 백그라운드에서 일을 하고 결과를 메인 스레드로 돌려준다(내보내기 등). 변환과 같은 줄에 서지 않도록 따로 돈다. */

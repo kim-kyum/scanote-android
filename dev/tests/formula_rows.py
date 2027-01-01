@@ -131,4 +131,7 @@ check("혼자 흐린 식은 줄의 색으로", overlay.tone([m], [w], 900, 300) 
 m = mk((160, 156, 153))
 w["bgr"] = np.uint8([150, 150, 150])
 check("줄 전체가 회색이면 그대로", overlay.tone([m], [w], 900, 300) == 0)
+import math_ocr  # noqa: E402
+check("같은 말을 되풀이하면 첫 번만 남기고 멈춘다", math_ocr.looping([0, 5, 6, 7] + [9] * 12) == 5 and math_ocr.looping([0, 5, 6] + [1, 2, 3] * 6) == 6)
+check("보통 식은 자르지 않는다", math_ocr.looping([0] + [4, 5] * 7) == 0 and math_ocr.looping([0] + list(range(50))) == 0)
 sys.exit(bad)

@@ -65,5 +65,36 @@ xs = sorted((m["tx"], m["tx"] + max(p[:, 0].max() for p in m["polys"]) * m["s"])
 check("서로 겹치지 않는다", all(a[1] < b[0] for a, b in zip(xs, xs[1:])), xs)
 check("β와 나란한 Ω는 α", variables.alpha("두 각 Ω, β를") == "두 각 α, β를" and variables.alpha("저항 4Ω, β") == "저항 4Ω, β" and variables.alpha("β, Ω의") == "β, α의")
 
+# 프라임이 붙은 글자(사용자, 1064: "일반 글씨에 프라임이 붙으면 찌그러진다"): 수학 글꼴로 찍힌 것을 한글 글로 읽은 줄
+pr = lambda t: [t[a:b] for a, b in formula.primes(t)]
+for t, want in [("점 P'의 좌표", ["P'"]), ("점 A′(x′, y′)", ["A′", "x′", "y′"]), ("선분 A'B'과 AB'", ["A'B'", "AB'"]), ("함수 f'(x)=2이고", ["f'(x)=2"]), ("α'과 β'", ["α'", "β'"]),
+                ("‘행렬 A’의", []), ("'점 A'는", []), ("'A'와 'B'", []), ("students' books", []), ("it's Tom's", []), ("don't", [])]:
+    check("프라임 " + t, pr(t) == want, pr(t))
+up, it = variables._find(faces, ("stixtwotext-regular",)), variables._find(faces, ("stixtwotext-italic",))
+
+
+def mixed(parts, text, size=44):
+    im = Image.new("L", (1700, 320), 255)
+    d, x = ImageDraw.Draw(im), 150.0
+    for t, f in parts:
+        d.text((x, 200), t, fill=20, font=f.pil(size), anchor="ls")
+        x += f.pil(size).getlength(t)
+    w = serif.pil(size).getlength(text)
+    return np.asarray(im), [dict(type="text", id="p", text=text, x=150.0, y=200.0, size=float(size), face=serif, bgr=np.zeros(3, np.uint8), wsp=(x - 150 - w) / max(1, text.count(" ")))], x
+
+
+for name, cap, want in (("곧은 P′", up, r"\mathrm{P}"), ("기운 P′", it, "P'")):
+    g, T, end = mixed([("점 ", serif), ("P", cap), ("′", up), ("의 좌표와 변 ", serif), ("A", cap), ("′", up), ("B", cap), ("′", up), ("의 길이", serif)], "점 P'의 좌표와 변 A'B'의 길이")
+    M = []
+    variables.slant(T, M, faces, g, font, S, False)
+    text = " ".join(e["text"] for e in sorted(T, key=lambda e: e["x"]))
+    check(name + "도 수식", len(M) == 2 and any(m["latex"].startswith(want) for m in M), [m["latex"] for m in M])
+    check(name + ": 글에는 남지 않는다", "P" not in text and "'" not in text and "좌표와 변" in text, text)
+    check(name + ": 줄 끝이 그대로", abs(max(edit._right(e) for e in T) - end) < 12, (max(edit._right(e) for e in T), end))
+    m = min(M, key=lambda m: m["tx"])
+    q = np.vstack(m["polys"]) * m["s"]
+    ink = np.nonzero((g[150:202, 205:] < 128).any(0))[0]
+    check(name + ": 글자 크기가 스캔과 같다", abs((q[:, 1].max() - q[:, 1].min()) / 44 - 0.7) < 0.12, (q[:, 1].max() - q[:, 1].min()) / 44)
+
 print("틀린 것", bad)
 sys.exit(1 if bad else 0)

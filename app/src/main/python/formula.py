@@ -16,6 +16,9 @@ _FN = r"%s(?![c-wD-Z])\s?(?:[²³]|[−-]¹)?%s" % (_NAME, _ARG)       # 붙은 
 _CORE = r"(?:\d{1,3}\s?)?(?:(?<![A-Za-z])[a-zα-ω]\s?)??%s(?:\s?%s)*" % (_FN, _FN)
 _TERM = r"(?:%s|\d+(?![\d.]|\s*[점개명번])|[a-zα-ω](?![A-Za-z]))" % _CORE
 FUNC = re.compile(r"(?:(?<![A-Za-z\d.])%s\s*[+−=-]\s*){0,4}%s(?:\s*[+−=-]\s*%s){0,4}|(?<![A-Za-z])(?:%s)(?![A-Za-z(])" % (_TERM, _CORE, _TERM, NAMES))      # 뒤는 홀로 선 sin, cos, tan
+# 프라임이 붙은 글자: P′, x″, A′B′C′, AB′. 글로 두면 한글 글꼴의 넓은 프라임 때문에 글자가 찌그러졌다(사용자, 1064)
+_P = "[′'’`´]"
+PRIME = re.compile(r"(?<![A-Za-z'‘’′])(?:(?=[A-Z]{0,3}%s)(?:[A-Z]%s{0,2}){2,4}|[A-Za-zα-ω]%s{1,2})(?![A-Za-z'’′])" % (_P, _P, _P))
 PAIR = re.compile(r"\(\s*[−-]?\s*\d{1,3}\s*,\s*[−-]?\s*\d{1,3}\s*\)")
 
 
@@ -41,12 +44,28 @@ def greek(tex):
     return "".join(("\\alpha " if p and q == "a" else q) for p, q in zip(plain, T))
 
 
-def latex(t):
-    return greek(_latex(t))
+def primes(t):
+    """글 속의 프라임 붙은 글자들의 자리 [(시작, 끝)]. f′(x) = 2처럼 이어지면 거기까지. 닫는 따옴표('점 A')와 영어의 's·students'는 뺀다"""
+    out, runs = [], [m.span() for m in RUN.finditer(t)]
+    for m in PRIME.finditer(t):
+        a, b = m.span()
+        q = m.group()[-1]
+        if q in "'’" and not re.search("[′'’`´].", m.group()):
+            left = t[:a]
+            if left.count("‘") > left.count("’") or q == "'" and len(re.findall(r"(?<![A-Za-zα-ω'])'", left)) % 2:
+                continue
+        out.append(next(((c, d) for c, d in runs if c <= a and d > b), (a, b)))
+    return out
+
+
+def latex(t, upright=False):
+    """upright: 대문자를 곧게(점 P′)"""
+    tex = greek(_latex(t))
+    return re.sub(r"(?<!\\)[A-Z](?![a-z])", r"\\mathrm{\g<0>}", tex) if upright else tex
 
 
 def _latex(t):
-    t = re.sub(r"\s+", "", t).replace("’", "'").replace("′", "'")
+    t = re.sub(r"\s+", "", t).replace("’", "'").replace("′", "'").replace("`", "'").replace("´", "'")
     t = re.sub(r"(?<![A-Za-z\\])(Sin|Cos|Tan)(?=[^A-Za-z]|[a-z](?![a-z]))", lambda m: m[1].lower(), t)
     t = re.sub("(%s)" % NAMES, r"\\\1 ", t).replace("°", r"^{\circ}").replace("⁻¹", "^{-1}").replace("−¹", "^{-1}").replace("-¹", "^{-1}")
     t = t.replace("²", "^{2}").replace("³", "^{3}")

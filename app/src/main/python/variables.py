@@ -217,6 +217,18 @@ def funcs(t, maths):
     return [m for m in formula.FUNC.finditer(t) if maths or re.search("[가-힣]", t) or re.search("[0-9α-ω]", m.group()) or not re.sub("%s|[^A-Za-z]" % formula.NAMES, "", t)]
 
 
+def _stands(gray, e, t, spans, it, up):
+    """프라임이 붙은 대문자(점 P′)가 곧게 찍혔나: 스캔의 획을 기운 꼴·곧은 꼴과 견준다. 모르겠으면 곧은 것(교과서의 점 이름)"""
+    xs, d = edit.char_layout(e)[0], []
+    for a, b in spans:
+        for i in range(a, b):
+            if t[i].isupper() and up is not None:
+                r = max(_each(gray, *xs[i], e["y"] - 0.95 * e["size"], e["y"] + 0.3 * e["size"], 0.3 * e["size"]), key=lambda k: max(_match(k[0], up, t[i]), _match(k[0], it, t[i])), default=None)
+                if r:
+                    d.append(_match(r[0], up, t[i]) - _match(r[0], it, t[i]))
+    return not d or float(np.median(d)) > -0.02
+
+
 def alpha(t):
     """β와 나란한 Ω는 둥근 α를 잘못 읽은 것이다('두 각 Ω, β를')"""
     return re.sub(r"(?<![0-9kMm])Ω(?=\s*[,+−–-]\s*β)|(?<=β[,+−–-])Ω|(?<=β[,+−–-] )Ω", "α", t)
@@ -233,10 +245,13 @@ def slant(texts, maths, faces, gray, font, S, light=False):
     seen, named = [], {}                                   # named: 이름 있는 함수(sin 2α)가 든 글
     for e in texts:
         fc = e["face"]
-        if e.get("rot") or e.get("rise") or fc.italic or e.get("sk") or not (re.search("[가-힣]", e["text"]) or FORMULA.fullmatch(e["text"].strip()) or formula.FUNC.search(e["text"])):
+        if e.get("rot") or e.get("rise") or fc.italic or e.get("sk") or not (re.search("[가-힣]", e["text"]) or FORMULA.fullmatch(e["text"].strip()) or formula.FUNC.search(e["text"]) or formula.primes(e["text"])):
             continue
         xs, top, bot = edit.char_layout(e)
-        named.update({id(e): (e, {m.start(): None for m in funcs(e["text"], maths)})} if funcs(e["text"], maths) else {})
+        own = {m.start(): None for m in funcs(e["text"], maths)}
+        own.update({a: None for a, _ in formula.primes(e["text"])})
+        if own:
+            named[id(e)] = (e, own)
         for m in list((TWO if FORMULA.fullmatch(e["text"].strip()) else ONE).finditer(e["text"])):
             i, c = m.start(), m.group()
             r = _scan(gray, *xs[i], e["y"] - 0.95 * e["size"], e["y"] + 0.35 * e["size"])
@@ -272,6 +287,8 @@ def slant(texts, maths, faces, gray, font, S, light=False):
     for e, at in pick.values():
         xs, t, s = edit.char_layout(e)[0], e["text"], e["size"]
         fn = [(m.start(), m.end()) for m in funcs(t, maths)] if id(e) in named else []
+        pr = [(a, b) for a, b in formula.primes(t) if not any(a < q and b > p for p, q in fn)] if id(e) in named else []
+        fn += pr
         runs = sorted(fn + [(m.start(), m.end()) for m in formula.RUN.finditer(t) if any(m.start() <= i < m.end() for i in at) and not any(m.start() < q and m.end() > p for p, q in fn)])
         for n in range(len(runs) - 1, 0, -1):              # 붙은 두 글자(ab)는 한 식으로
             if runs[n - 1][1] == runs[n][0]:
@@ -279,6 +296,7 @@ def slant(texts, maths, faces, gray, font, S, light=False):
         whole = FORMULA.fullmatch(t.strip()) is not None
         if whole:
             runs = [(len(t) - len(t.lstrip()), len(t.rstrip()))]
+        stand = bool(pr) and _stands(gray, e, t, pr, it, _find(faces, ("lmroman10-regular", "stixtwotext-regular") if light else ("stixtwotext-regular", "lmroman10-regular")))
         parts, k, end = [], 0, None
         for a_, b_ in runs + [(len(t), len(t))]:
             a = k + len(t[k:a_]) - len(t[k:a_].lstrip())
@@ -300,7 +318,7 @@ def slant(texts, maths, faces, gray, font, S, light=False):
                 if first > a_:                             # 앞 글자는 스캔에서 못 찾았다: 찾은 변수에서 앞쪽 폭만큼 거슬러 간다
                     r = formula.make(formula.latex(t[a_:first]), 0.0, 0.0, body * k_, font, e["bgr"], S)
                     x0 -= r[1] + 0.03 * s if r else 0.5 * s
-                r = formula.make(formula.latex(t[a_:b_]), x0, e["y"], (body if abs(s / body - 1) < 0.35 else s) * k_, font, e["bgr"], S)
+                r = formula.make(formula.latex(t[a_:b_], stand), x0, e["y"], (body if abs(s / body - 1) < 0.35 else s) * k_, font, e["bgr"], S)
                 if r is None:
                     parts = None
                     break

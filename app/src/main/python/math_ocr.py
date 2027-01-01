@@ -258,7 +258,23 @@ class MathReader:
             if nxt == self.eos:
                 break
             ids.append(nxt)
+            n = looping(ids)
+            if n:                                          # 되풀이의 첫 한 번만 남긴다
+                ids = ids[:n]
+                break
         return self.decode(ids[1:])
+
+
+def looping(ids, most=8, times=6):
+    """같은 토막을 끝없이 되풀이하고 있으면 첫 토막까지의 길이, 아니면 0. 그냥 두면 한도(1024자)까지 가서 식 하나에 몇 분이 걸린다(1063)"""
+    for k in range(1, most + 1):
+        n = k * times if k > 2 else 12 if k == 1 else 16
+        if len(ids) > n and all(ids[-i] == ids[-i - k] for i in range(1, n - k + 1)):
+            i = len(ids) - n
+            while i > 1 and ids[i - 1] == ids[i - 1 + k]:
+                i -= 1
+            return i + k
+    return 0
 
 
 # ───────────────────────── 다시 그리기 ─────────────────────────

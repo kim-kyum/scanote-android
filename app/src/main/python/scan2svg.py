@@ -97,6 +97,8 @@ REREAD_BUDGET = 12.0  # 다시 읽기에 쓸 최대 시간(초)
 SCRIPT_BUDGET = 25  # 첨자 낱말 읽기에 쓰는 시간(초). 폰에서 하나에 0.5초쯤
 MATH_BACKEND = None  # 수식: find(bgr) -> [(x1,y1,x2,y2,점수,종류)], read(bgr 조각) -> LaTeX, font = 수식 글꼴 경로
 LOG_SINK = None     # 진행 메시지를 받을 함수(문자열 하나). 없으면 stderr로 찍는다
+DOC_FONTS = None    # 같은 문서의 앞 쪽에서 찾은 글꼴 {"hangul": [[글꼴 이름…], 평균 점수]}(1064). 먼저 견줘 보고 맞으면 처음부터 찾지 않는다
+FOUND_FONTS = {}    # 이번 쪽에서 찾은 것(같은 꼴): 다음 쪽에 넘긴다
 CACHE_DIR = None    # 글꼴 색인 캐시를 둘 폴더. 없으면 ~/.cache/scan2svg
 FONT_NET = None     # 글꼴 고르기 모델(fontnet.FontNet). 없으면 글꼴을 하나씩 그려 견준다
 LINE_READER = None  # 둘째 읽기(ppocr.LineReader): read(줄 잉크 0..1) -> dict(words, conf, chars, probs). 없으면 첫 읽기만 쓴다
@@ -1886,10 +1888,22 @@ def flatten_illumination(img):
     return np.clip(out, 0, 255, out=out).astype(np.uint8)
 
 
+def even(img):
+    """종이가 이미 고르게 흰가: 다른 앱이 보정한 스캔이나 글로 만든 PDF(사용자, 1064: "색 변환이나 크기 맞추기는 다른 앱들도 거치는 과정이니")"""
+    h, w = img.shape[:2]
+    gw, gh = 80, max(20, int(80 * h / w))
+    s = cv2.resize(img, (gw * 6, gh * 6), interpolation=cv2.INTER_AREA).reshape(gh, 6, gw, 6, 3).transpose(0, 2, 1, 3, 4).reshape(gh, gw, 36, 3)
+    t = np.percentile(s, 85, axis=2)                       # 칸마다 글자 사이의 바탕 밝기
+    pale = (t.min(2) > 205) & (np.ptp(t, axis=2) < 10)     # 종이로 보이는 데(옅은 그늘까지)
+    return bool(pale.mean() > 0.4 and (t.min(2)[pale] >= 251).mean() > 0.97)
+
+
 def light_flat(img):
     """이미 편 그림(불러온 PDF)의 조명 고르기(1063). 종이가 흰 데는 사진과 똑같이 고르지만, 꾸민 바탕(노란 머리말, 전면 사진)은
     그대로 둔다: 바탕색을 그늘로 보고 나누면 노랑이 하얗게 날아가며 글자까지 가늘어졌다"""
     import backdrop
+    if even(img):
+        return img.copy()
     h, w = img.shape[:2]
     k = min(1.0, 1000 / w)
     s = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
@@ -2768,8 +2782,10 @@ def load_fonts(dirs, cache_path=None):
     if dirty:
         try:
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-            with open(cache_path, "w", encoding="utf-8") as fh:
+            tmp = f"{cache_path}.{os.getpid()}"           # 일꾼 프로세스 여럿이 함께 쓴다(1064)
+            with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(cache, fh, ensure_ascii=False)
+            os.replace(tmp, cache_path)
         except Exception:
             pass
     _GLYPH_ROOM[0] = 48 << 20   # 그려 둔 글자는 글꼴 객체에 달려 있어 목록을 새로 만들면 함께 사라진다
@@ -3331,6 +3347,35 @@ def _match(scan_pad, s2, templ, cos=False):
     return float(mx / math.sqrt(s2 * t2) if cos else 2 * mx / (s2 + t2)), loc
 
 
+def _near(scan, t, starts, lim=None, moves=14):
+    """자리를 대강 알 때: 그 둘레를 한 칸씩 옮겨 가며 가장 잘 겹치는 자리를 찾는다 (ΣST, (x, y)). 줄 전체를 다 밀어 보는 것보다 몇 배 빠르다(1064).
+    lim=(왼쪽, 위, 오른쪽, 아래): 왼쪽 위 모서리가 놓일 수 있는 범위"""
+    h, w = t.shape
+    X1, Y1 = scan.shape[1] - w, scan.shape[0] - h
+    if X1 < 0 or Y1 < 0:
+        return None
+    x0, y0, x1, y1 = (0, 0, X1, Y1) if lim is None else (max(0, lim[0]), max(0, lim[1]), min(X1, lim[2]), min(Y1, lim[3]))
+    if x1 < x0 or y1 < y0:
+        return None
+    seen = {}
+
+    def v(x, y):
+        k = (x, y)
+        if k not in seen:
+            seen[k] = float(np.vdot(scan[y:y + h, x:x + w], t)) if x0 <= x <= x1 and y0 <= y <= y1 else -1.0
+        return seen[k]
+    at = max({(min(max(int(round(x)), x0), x1), min(max(int(round(y)), y0), y1)) for x, y in starts}, key=lambda k: v(*k))
+    for _ in range(moves):
+        x, y = at
+        n = max(((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)), key=lambda k: v(*k))
+        if v(*n) <= v(*at):
+            n = max(((x - 1, y - 1), (x + 1, y + 1), (x + 1, y - 1), (x - 1, y + 1), (x - 2, y), (x + 2, y)), key=lambda k: v(*k))
+            if v(*n) <= v(*at):
+                break
+        at = n
+    return v(*at), at
+
+
 def _blur(a, sigma):
     return cv2.GaussianBlur(a, (0, 0), sigma) if sigma > 0.25 else a
 
@@ -3430,6 +3475,17 @@ class LineFit:
         self.scan_small = _resize(self.scan_pad, self.c) if self.c < 1 else self.scan_pad
         self.s2, self.s2_small = float((self.scan_pad ** 2).sum()), float((self.scan_small ** 2).sum())
         self._ref = {}
+        self.q = 20.0 / self.H      # 크기를 어림할 때의 더 작은 그림(1064). 처음 쓸 때 만든다
+        self.tiny = self.s2_tiny = None
+
+    def _tiny(self):
+        """크기를 어림할 작은 그림이 쓸모 있으면(줄이 충분히 크면) 만들어 두고 True"""
+        if self.q > 0.82:
+            return False
+        if self.tiny is None:
+            self.tiny = _resize(self.scan_pad, self.q)
+            self.s2_tiny = float((self.tiny ** 2).sum())
+        return True
 
     def ref(self, face, size=REF, cuts=True):
         """이 줄의 글을 그 글꼴로 그린 기준 그림 (잉크 배열, 원점 좌표, 공백 위치). 공백 위치는 필요할 때만 잰다."""
@@ -3468,11 +3524,21 @@ class LineFit:
         """띄어쓰기를 손봐야만 맞는 가설은 조금 불리하게(글꼴 본래 간격으로 맞는 글꼴이 우선)."""
         return 0.06 * min(1.0, abs(d) / (0.3 * unit))
 
-    def _eval(self, arr, off, cuts, s, d, small=False, sigma=None, penalize=True, unit=REF):
+    def _eval(self, arr, off, cuts, s, d, small=False, sigma=None, penalize=True, unit=REF, near=None):
+        """near=(앞서 찾은 자리, 그때의 그림 크기): 크기만 조금 바꾼 것이면 그 둘레에서만 찾는다"""
         sigma = self.sigma if sigma is None else sigma
-        c = self.c if small else 1.0
+        c = self.q if small == "tiny" else self.c if small else 1.0
         t = _blur(spread(arr, off, cuts, d, s * c), sigma * c)
-        sc, loc = _match(self.scan_small if small else self.scan_pad, self.s2_small if small else self.s2, t, self.amp_free and self.black is None)
+        self._shape = t.shape
+        if near is not None:
+            (lx, ly), (h, w) = near
+            dx, y = w - t.shape[1], ly + (h - t.shape[0]) / 2
+            q, t2 = _near(self.scan_pad, t, ((lx, y), (lx + dx / 2, y), (lx + dx, y))), float(np.vdot(t, t))
+            if q is not None and t2 > 1e-6:
+                sc = q[0] / math.sqrt(self.s2 * t2) if self.amp_free and self.black is None else 2 * q[0] / (self.s2 + t2)
+                return sc - (self._penalty(d, unit) if penalize else 0.0), q[1]
+        pic, s2 = (self.tiny, self.s2_tiny) if small == "tiny" else (self.scan_small, self.s2_small) if small else (self.scan_pad, self.s2)
+        sc, loc = _match(pic, s2, t, self.amp_free and self.black is None)
         return sc - (self._penalty(d, unit) if penalize else 0.0), loc
 
     def coarse(self, face, small=True):
@@ -3510,17 +3576,28 @@ class LineFit:
                 s = (sh if s0 == sw else sw) * (1 + 0.03 * q)
                 if min(abs(math.log(s / v)) for v in first) > 0.012:
                     first.append(s)
-        best = None
-        for step, rel in ((0.0, first), (0.01, (-2, -1, 1, 2)), (0.004, (-2, -1, 1, 2))):
+        best = near = None
+
+        def gap(s):
+            d = self._delta(arr, s)
+            return 0.0 if abs(d) < 0.035 * REF else d
+        # 시작점은 작은 그림으로 고른다. 제 크기 그림은 그 둘레에서만 견준다(1064). 짧은 줄(문항 번호, 머리글)은 아낄 것이 없고
+        # 0.01 차이로 글꼴이 뒤집히므로 예전처럼 모두 견준다
+        quick = self.W > 7 * self.H and self._tiny()
+        if quick:
+            rank = sorted(((self._eval(arr, off, cuts, s, gap(s), "tiny", sigma, penalize=False)[0], s) for s in first), reverse=True)
+            first = [s for v, s in rank[:2] if v > rank[0][0] - 0.02]
+        for step, rel in ((0.0, first), (0.01, (-1, 1, -2, 2, -3, 3, -4, 4) if quick else (-2, -1, 1, 2)), (0.004, (-1, 1, -2, 2) if quick else (-2, -1, 1, 2))):
             base = best[1] if best else s0
             for kk in rel:
+                if quick and step and abs(kk) > 1 and best[1] != base * (1 + (abs(kk) - 1) * (1 if kk > 0 else -1) * step):
+                    continue                             # 한 걸음 옮겨 나아진 쪽으로만 한 걸음 더
                 s = base * (1 + kk * step) if step else kk
-                d = self._delta(arr, s)
-                if abs(d) < 0.035 * REF:
-                    d = 0.0
-                sc, loc = self._eval(arr, off, cuts, s, d, False, sigma, penalize=False)  # 크기는 겹침만 보고 고른다
+                d = gap(s)
+                sc, loc = self._eval(arr, off, cuts, s, d, False, sigma, penalize=False, near=near)  # 크기는 겹침만 보고 고른다
                 if best is None or sc > best[0]:
-                    best = (sc, s, d, loc)
+                    best, at_ = (sc, s, d, loc), (loc, self._shape)
+            near = at_ if quick else None
         sc, s, d, loc = best
         sc -= self._penalty(d)
         if self.wordy and sc < 0.86:
@@ -4150,9 +4227,10 @@ def font_tree(faces, kind):
     _TREE_CACHE[key] = t
     if path:
         try:
-            with open(path + ".tmp", "wb") as fh:
+            tmp = f"{path}.{os.getpid()}"
+            with open(tmp, "wb") as fh:
                 pickle.dump((key, t), fh, pickle.HIGHEST_PROTOCOL)
-            os.replace(path + ".tmp", path)
+            os.replace(tmp, path)
         except Exception:
             pass
     return t
@@ -4486,6 +4564,20 @@ def match_fonts(fits, faces, stats, blur=None):
                     table[i][fc] = dict(score=r[0], face=fc)
 
     known = defaultdict(list)   # 문자 체계 → [(앞 묶음에서 찾은 글꼴들, 그 점수)]
+    FOUND_FONTS.clear()
+    weight_of, by_label = {}, {fc.label: fc for fc in faces} if DOC_FONTS else {}
+    for k_, (names, m) in (DOC_FONTS or {}).items():
+        got_ = [by_label[n] for n in names if n in by_label]
+        if got_:
+            known[tuple(k_.split("+"))].append((got_, m))
+    seeded = {k_ for k_ in known}
+
+    def found(L, top, m):
+        """이 쪽에서 글자가 가장 많은 묶음의 글꼴을 남긴다"""
+        n, k_ = sum(len(fits[i].text) for i in L), script[L[0]]
+        if n > weight_of.get(k_, 0):
+            weight_of[k_] = n
+            FOUND_FONTS["+".join(k_)] = [[fc.label for fc in top[:3]], round(float(m), 4)]
 
     def kin_of(i):
         """이 쪽에서 이미 찾은 글꼴과 그 가족의 다른 굵기들"""
@@ -4503,7 +4595,7 @@ def match_fonts(fits, faces, stats, blur=None):
             fine(i, pool)
         mean = {fc: float(np.mean([_adj(table[i][fc]["score"], fc, need[i]) if fc in table[i] else 0.0 for i in L])) for fc in pool}
         top = sorted(pool, key=lambda fc: -mean[fc])[:5]
-        return (top, mean[top[0]]) if top and mean[top[0]] >= max(0.86, base - 0.02) else None
+        return (top, mean[top[0]]) if top and mean[top[0]] >= max(0.78 if script[L[0]] in seeded else 0.86, base - 0.02) else None
 
     def page_scan(cl, nsample=4):
         """같은 묶음(본문)이 5줄 이상이면 대표 줄 몇 개를 **모든** 글꼴과 견줘 그 묶음의 글꼴 후보를 정한다(1051).
@@ -4526,6 +4618,7 @@ def match_fonts(fits, faces, stats, blur=None):
         L = L[:nsample]
         got = from_known(L)
         if got is not None:
+            found(cl, *got)
             return got
         few = by_net([i for i in cl if len(fits[i].text) >= 6][:10], 20)
         if few is not None:
@@ -4544,6 +4637,7 @@ def match_fonts(fits, faces, stats, blur=None):
         mean = {fc: float(np.mean([_adj(table[i][fc]["score"], fc, need[i]) if fc in table[i] else 0.0 for i in L])) for fc in top}
         top.sort(key=lambda fc: -mean[fc])
         known[script[L[0]]].append((top[:3], mean[top[0]]))
+        found(cl, top, mean[top[0]])
         return top[:5], mean[top[0]]
 
     # 0) 스캔 흐림: 면 가장자리에서 잰 값이 있으면 그것을 쓰고, 없으면(글자뿐인 문서) 가장 긴 줄 몇 개에
@@ -8304,7 +8398,7 @@ def without_josa(flat, box, u):
     return x1, y1, x2, y2
 
 
-def place_formulas(flat, labels, u, stats):
+def place_formulas(flat, labels, u, stats, seen=None):
     """수식을 찾아 LaTeX로 읽고, 다시 그려 원본 잉크와 겹쳐 본 뒤 잘 맞는 것만 채택한다.
     채택한 수식의 잉크는 labels에서 지운다(글자 줄·도형으로 다시 다루지 않게). 돌려주는 값: 수식 요소 목록"""
     mb = MATH_BACKEND
@@ -8317,7 +8411,7 @@ def place_formulas(flat, labels, u, stats):
     H, W = labels.shape
     t0 = time.time()
     try:
-        boxes = [b for b in mb.find(flat) if b[4] >= 0.55]
+        boxes = [b for b in (mb.find(flat) if seen is None else seen) if b[4] >= 0.55]
     except Exception as e:
         log(f"    ! 수식 찾기 실패({type(e).__name__}: {e})")
         return []
@@ -10395,7 +10489,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     raw = flat      # 또렷하게 고치기 전: 얼마나 흐린지는 이것으로 잰다
     try:   # 초점이 흐린 줄은 다른 줄만큼 또렷하게(저장하는 스캔도 이 그림)
         import focus
-        flat, n_ = focus.sharpen(flat, u)
+        flat, n_ = focus.sharpen(flat, u) if do_rectify or found else (flat, 0)      # PDF 쪽은 이미 스캔을 마친 그림이다(1064)
         if n_:
             stats["refocus"] = n_
             log(f"    초점이 흐린 글자를 또렷하게(쪽의 {n_ * (28 * u) ** 2 / (W * H):.0%})")
@@ -10558,6 +10652,17 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
 
     # 2) 색 면 분할
     t = time.time()
+    held, seen_ = [], None
+    if MATH_BACKEND is not None:
+        try:                                               # 루트의 지붕·긴 분수선은 표의 선이 아니다(1064)
+            import mathbars
+            if mathbars.suspects(rules, flat, W, u):
+                seen_ = MATH_BACKEND.find(flat)
+                held = mathbars.hold(rules, flat, work, seen_, u)
+                if held:
+                    log(f"    수식 속의 가로줄 {len(held)}개(루트·분수)를 수식에 되돌림")
+        except Exception as e:
+            log(f"    ! 수식 속의 줄 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     try:                                                   # 프린터의 망점·얼룩은 칠을 고르게 한 뒤 나눈다(1060)
         import descreen
         work, n_ = descreen.flat(work, u)
@@ -10573,7 +10678,11 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         palette = np.vstack([palette, WHITE[None]])
         pal_bgr, pal_thick = pal_bgr + [np.array([255, 255, 255], np.uint8)], np.append(pal_thick, True)
         paper_ink = len(palette)
-    maths = place_formulas(work, labels, u, stats) if MATH_BACKEND is not None else []
+    maths = place_formulas(work, labels, u, stats, seen_ if held else None) if MATH_BACKEND is not None else []
+    if held:
+        n_ = mathbars.settle(held, maths, rules, labels, lambda m: el_bbox(m, W, H))
+        if n_:
+            log(f"    그 가운데 {n_}개는 수식이 아니어서 다시 선으로")
     cmap, comps = label_components(labels, len(palette), max(4, int(6 * u * u)))
     T["segment"] = time.time() - t
     progress(0.32, "색 나누기")

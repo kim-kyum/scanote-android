@@ -205,10 +205,11 @@ class Lexicon:
         try:
             import marshal
             p, sig = self._fast
-            with open(p + ".tmp", "wb") as f:
+            tmp = f"{p}.{os.getpid()}"
+            with open(tmp, "wb") as f:
                 marshal.dump(sig, f)
                 marshal.dump([getattr(self, k) for k in self._KEEP], f)
-            os.replace(p + ".tmp", p)
+            os.replace(tmp, p)
         except Exception:
             pass
 

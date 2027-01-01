@@ -1,6 +1,6 @@
 ﻿"""목업용: 예시 문서(합성)를 펴진 상태 그대로 작은 그림으로 저장한다."""
 import os, random, sys
-sys.path.insert(0, "D:/Projects/AndroidBuild/scan2svg-android/dev/tests")
+sys.path.insert(0, "D:/Projects/AndroidBuild/scanote-android/dev/tests")
 import make_samples as M
 
 out = sys.argv[1]

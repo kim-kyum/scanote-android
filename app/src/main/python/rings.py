@@ -12,7 +12,8 @@ def spots(flat, u, black=False):
     L = lab[..., 0].astype(np.int16)
     a, b = lab[..., 1].astype(np.int16) - 128, lab[..., 2].astype(np.int16) - 128
     paper = int(np.percentile(L[::4, ::4], 90))
-    ink = ((paper - L > 14) if black else (paper - L > 9) & (np.abs(a) + np.abs(b) > 6)).astype(np.uint8)
+    tint = np.abs(a) + np.abs(b)                           # 고리마다 쪽 전체를 다시 계산하지 않게 한 번만(1064)
+    ink = ((paper - L > 14) if black else (paper - L > 9) & (tint > 6)).astype(np.uint8)
     n, cc, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     lo, hi, out = 17 * u, 46 * u, []
     for i in np.flatnonzero((st[:, 2] >= lo) & (st[:, 2] <= hi) & (st[:, 3] >= lo) & (st[:, 3] <= hi)):
@@ -24,7 +25,7 @@ def spots(flat, u, black=False):
         dx, dy = xs - (w - 1) / 2, ys - (h - 1) / 2
         d = np.hypot(dx, dy) / R
         rim = d > 0.74
-        if black and float(np.median((np.abs(a) + np.abs(b))[y:y + h, x:x + w][ys[rim], xs[rim]])) > 8:
+        if black and float(np.median(tint[y:y + h, x:x + w][ys[rim], xs[rim]])) > 8:
             continue
         turn = np.unique(((np.arctan2(dy, dx) + np.pi) / (2 * np.pi) * 24).astype(int)[rim] % 24)
         band = float(((d > 0.62) & (d <= 0.74)).sum()) / (np.pi * R * R * (0.74 ** 2 - 0.62 ** 2))

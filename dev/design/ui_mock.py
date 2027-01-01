@@ -5,7 +5,7 @@ import json, os, random, re, sys
 from PIL import ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DRAW = "D:/Projects/AndroidBuild/scan2svg-android/app/src/main/res/drawable"
+DRAW = "D:/Projects/AndroidBuild/scanote-android/app/src/main/res/drawable"
 PAGES = os.path.join(HERE, "pages")
 
 BG, SURFACE, SURFACE2 = "#F7F2E8", "#F0E9DB", "#E7DECB"

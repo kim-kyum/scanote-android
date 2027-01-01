@@ -207,6 +207,23 @@ def _objects(page, items):
     return objects.annotate(page, items)
 
 
+def _axes(page, items):
+    """그래프의 축(1064): 한 축의 선·화살촉·눈금은 조각으로 골라도 함께 다닌다"""
+    import axes
+    import objects
+    W = page["W"]
+    top = [(e["id"], it["bbox"], e) for lid, _, els in page["layers"] if lid in ("shapes", "illustrations", "rules") for e in els
+           for it in [next((q for q in items if q["id"] == e["id"]), None)] if it is not None and not e.get("deleted")]
+    found = axes.find(page, items, [b for _, b in objects._boxes(top, W)])
+    by = {it["id"]: it for it in items}
+    for f in found:
+        for ids in f["parts"].values():
+            if len(ids) > 1 and not any(by[i].get("mates") for i in ids):
+                for i in ids:
+                    by[i]["mates"] = ids
+    return found
+
+
 def _fmt_of(e):
     """굵게·기울임·밑줄… 켜져 있는 것만(앱의 단추 표시와 모양 복사에 쓴다)"""
     q = dict(bold=e["face"].weight >= 600 or bool(e.get("fb")), ital=bool(e["face"].italic) or bool(e.get("sk")), ul=e.get("ul"), st=e.get("st"),
@@ -214,7 +231,7 @@ def _fmt_of(e):
     return {k: v for k, v in q.items() if v}
 
 
-INDEX = 62      # elements.json에 적는 목록의 판. 묶는 법이 바뀌면 올린다(앱은 낮은 판이면 처음 누를 때 다시 만든다: Editor.INDEX)
+INDEX = 63      # elements.json에 적는 목록의 판. 묶는 법이 바뀌면 올린다(앱은 낮은 판이면 처음 누를 때 다시 만든다: Editor.INDEX)
 
 
 def write_index(page_dir, page):
@@ -262,7 +279,7 @@ def write_index(page_dir, page):
     blocks = _blocks_index(page.get("blocks") or [], items, held)
     paras = _paras_index(page)
     more = {}
-    for name, fn in (("objs", lambda: _objects(page, items)), ("lines", lambda: _lines_index(page, items)), ("cells", lambda: _cells_index(page)), ("inl", lambda: _inline_index(page)), ("fonts", lambda: _fonts_index(page))):
+    for name, fn in (("objs", lambda: _objects(page, items)), ("axes", lambda: _axes(page, items)), ("lines", lambda: _lines_index(page, items)), ("cells", lambda: _cells_index(page)), ("inl", lambda: _inline_index(page)), ("fonts", lambda: _fonts_index(page))):
         try:
             more[name] = fn()
         except Exception as e:   # 줄·칸 목록이 없어도 예전처럼 문단째 고칠 수 있다

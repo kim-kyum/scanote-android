@@ -91,7 +91,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             paras = if (pa == null) emptyList() else List(pa.length()) { pa.getJSONObject(it) }
             hasParas = pa != null
             fun list(k: String) = o.optJSONArray(k)?.let { l -> List(l.length()) { l.getJSONObject(it) } }
-            hasLines = (o.has("lines") || o.has("lines_error")) && o.optInt("ver") >= 62   // edit.INDEX
+            hasLines = (o.has("lines") || o.has("lines_error")) && o.optInt("ver") >= 63   // edit.INDEX
             lines = list("lines") ?: emptyList()
             cells = list("cells") ?: emptyList()
             objs = list("objs") ?: emptyList()
@@ -1103,6 +1103,15 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         return all.map { it to leaves(it) }.filter { (_, l) -> l.size > mine.size && l.containsAll(mine) }.minByOrNull { it.second.size }?.first
     }
 
+    /** 그래프의 축이면 그 이름(1064: 선으로 읽힌 뒤 axes.py가 축인지, 어느 축인지 알아본다) */
+    private fun axisName(s: JSONObject): String? = when ((item(s.optString("id")) ?: s).optString("axis")) {
+        "x" -> "그래프 가로축"
+        "y" -> "그래프 세로축"
+        "y2" -> "오른쪽 세로축"
+        "z" -> "그래프의 비스듬한 축"
+        else -> null
+    }
+
     private fun goUp() {
         val s = sel ?: return
         val u = upper(s) ?: return
@@ -2101,9 +2110,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             "hand" -> "빈칸 손글씨"
             "image" -> "사진"
             "obj" -> "그림"
-            "mates" -> "도형"
-            "part" -> "조각"
-            else -> if (s.optBoolean("group")) "그림 묶음" else "도형"
+            "mates" -> axisName(s) ?: "도형"
+            "part" -> axisName(s) ?: "조각"
+            else -> if (s.optBoolean("group")) "그림 묶음" else axisName(s) ?: "도형"
         }
         val nar = a.resources.configuration.screenWidthDp < 600
         // 좁은 화면의 그림: '그림째·조각' 칩이 이름을 겸하고, 크기는 손잡이로 바꾼다(단추가 한 줄에 다 들어오게)

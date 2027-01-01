@@ -36,7 +36,8 @@ class App : PyApplication() {
 }
 
 object CrashLog {
-    private fun file(ctx: Context) = File(ctx.filesDir, "crash.txt")
+    private fun file(ctx: Context) = if (Pipeline.lane > 0) crewFile(ctx) else File(ctx.filesDir, "crash.txt")
+    private fun crewFile(ctx: Context) = File(ctx.filesDir, "crash_w.txt")      // 변환 일꾼 프로세스의 것
     private fun doingFile(ctx: Context) = File(ctx.filesDir, "doing.txt")
     private fun pyFault(ctx: Context) = File(File(ctx.cacheDir, "scan2svg"), "py_fault.txt")
 
@@ -75,6 +76,7 @@ object CrashLog {
     /** 지난번 실행이 비정상으로 끝났으면 그 기록(없으면 null). 한 번 읽으면 지운다. */
     fun takePending(ctx: Context): String? {
         val parts = mutableListOf<String>()
+        val crew = mutableListOf<String>()      // 변환 일꾼이 꺼진 기록: 앱은 꺼지지 않았고 그 쪽은 다시 했으므로 화면에 알리지 않고 자료로만 보낸다
         val f = file(ctx)
         if (f.exists()) {
             parts += f.readText()
@@ -101,7 +103,8 @@ object CrashLog {
                     if (x.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && Build.VERSION.SDK_INT >= 31) {
                         extra = try { x.traceInputStream?.use { val b = it.readBytes(); crashFrames(b).ifEmpty { nativeFrames(b) } } ?: "" } catch (_: Exception) { "" }
                     }
-                    parts += "${stamp(x.timestamp)}  $why\n" + info(ctx) +
+                    val to = if (':' in x.processName) crew else parts
+                    to += "${stamp(x.timestamp)}  $why\n" + info(ctx) +
                         "기록: ${x.description ?: "-"} (상태 ${x.status}, 메모리 ${x.pss / 1024}MB, 중요도 ${x.importance})" +
                         (if (extra.isNotEmpty()) "\n$extra" else "")
                 }
@@ -117,6 +120,11 @@ object CrashLog {
                 parts += "파이썬 위치:\n" + it.readText().take(6000)
                 it.writeText("")
             }
+        }
+        crewFile(ctx).takeIf { it.exists() }?.let { crew += it.readText(); it.delete() }
+        if (crew.isNotEmpty()) {
+            for (n in 1..3) File(File(ctx.cacheDir, "scan2svg/w$n"), "py_fault.txt").takeIf { it.exists() && it.length() > 0 }?.let { crew += "일꾼 $n 파이썬 위치:\n" + it.readText().take(4000); it.writeText("") }
+            Outbox.addCrash(ctx, crew.joinToString("\n\n"))
         }
         if (parts.isEmpty()) return null
         val txt = parts.joinToString("\n\n")

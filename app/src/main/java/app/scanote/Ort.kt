@@ -65,7 +65,7 @@ object Ort {
 
     private fun session(ctx: Context, name: String): OrtSession = synchronized(mapLock) { sessions.getOrPut(name) {
         val opts = OrtSession.SessionOptions()
-        opts.setIntraOpNumThreads(4)
+        opts.setIntraOpNumThreads(if (Pipeline.lane > 0 && Crew.size(ctx) > 1) 3 else 4)
         opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         if (name == "mfd" || name == "hand" || name == "unwarp") {   // 쪽마다 한 번만 도는 큰 모델: 쓴 메모리를 붙잡아 두지 않는다(메모리가 적은 기기에서 변환 중 앱이 꺼졌다)
             opts.setCPUArenaAllocator(false)

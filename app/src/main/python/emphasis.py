@@ -1,11 +1,13 @@
 """줄 안의 강조(1061): 다 정해진 줄에서 낱말마다 잉크를 재어, 뚜렷이 굵은 낱말만 굵게 나눈다. 가로지르는 줄이 있으면 취소선.
 사용자: "하나의 글상자는 거의 동일한 글꼴이기는 하되, 큰 차이가 있을 때 다른 굵기, 강조, 기울임, 밑줄, 취소선, 글꼴 사용을 허락해야 할듯."
 글자마다 나누면 '모으기 위해'가 '모 | 으기위 | 해'로 갈라졌다 → 강조는 낱말 첫머리에서 시작하고 낱말 끝이나 조사 앞에서 끝난다."""
+import functools
 import math
 import re
 
 import cv2
 import numpy as np
+from PIL import Image
 
 import edit
 import variables
@@ -16,6 +18,13 @@ JOSA = re.compile(r"(?:은|는|이|가|을|를|의|에|과|와|도|로|으로|�
 def ends(word):
     """그 낱말에서 강조가 끝날 수 있는 자리들(긴 것부터)"""
     return [k for k in range(len(word), 0, -1) if k == len(word) or JOSA.fullmatch(word[k:]) and re.search(r"[0-9A-Za-z가-힣]", word[:k])]
+
+
+@functools.lru_cache(8192)
+def _mass(face, t):
+    """200px로 그린 글의 잉크 합. 그림을 배열로 바로 옮긴다(점 하나씩 옮기면 한 쪽에 몇 초가 든다, 1064)"""
+    m = face.pil(200).getmask(t)
+    return float(np.asarray(Image.Image()._new(m), np.float32).sum()) if m.size[0] and m.size[1] else 0.0
 
 
 def _ink(e, X, a, b, gray, face):
@@ -32,8 +41,7 @@ def _ink(e, X, a, b, gray, face):
     b_ = variables.tight(face, e["text"][a:b])
     if not b_:
         return None
-    im = np.asarray(face.pil(200).getmask(e["text"][a:b]), np.float32)
-    want = float(im.sum()) / 255 * (s / 200) ** 2
+    want = _mass(face, e["text"][a:b]) / 255 * (s / 200) ** 2
     return (math.log(float(k.sum()) / want), k) if want > 4 and k.sum() > 4 else None
 
 

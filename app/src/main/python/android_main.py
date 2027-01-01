@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 import traceback
 
 import cv2
@@ -103,6 +104,12 @@ def _fault_on(cache_dir):
         pass
 
 
+def _shared(cache_dir):
+    """글꼴 색인·사전을 두는 폴더: 일꾼(…/w1)마다 새로 만들지 않고 위 폴더의 것을 함께 쓴다(1064)"""
+    d = str(cache_dir)
+    return os.path.dirname(d) if re.fullmatch(r"w\d", os.path.basename(d)) else d
+
+
 def _options(opts):
     """앱 설정(JSON 문자열): {"fallback_font": true, "context_check": true}"""
     try:
@@ -174,7 +181,7 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
         S.PROGRESS = _progress(bridge)
         o = _options(opts)
         rect = not bool(o.get("no_rectify"))  # 불러온 PDF 쪽: 이미 반듯하다
-        S.CACHE_DIR = cache_dir
+        S.CACHE_DIR = _shared(cache_dir)
         try:   # 사전은 용지를 펴는 동안 옆에서 미리 읽어 둔다
             import threading
             import korean_lm
@@ -227,6 +234,13 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
                 S.FONT_NET = fontnet.FontNet(math_ocr.DeviceRunner(bridge, os.path.join(cache_dir, "ort")), str(model_dir))
         except Exception as e:
             bridge.log(f"    ! 둘째 읽기를 준비하지 못함({type(e).__name__}: {e})")
+        seen = os.path.join(os.path.dirname(os.path.abspath(out_dir)), "fonts_seen.json")   # 같은 문서의 앞 쪽에서 찾은 글꼴(1064)
+        S.DOC_FONTS = None
+        try:
+            with open(seen, encoding="utf-8") as fp:
+                S.DOC_FONTS = json.load(fp)
+        except Exception:
+            pass
         # 1단계: 펴기·보정만 먼저 해서 '스캔'을 내놓는다(앱이 바로 열고 필기할 수 있게)
         import time as _t
         t0 = _t.time()
@@ -280,6 +294,13 @@ def run(image_path, out_dir, font_dirs, cache_dir, bridge, model_dir="", opts=""
                 for key in ("tottime", "cumulative"):
                     pstats.Stats(prof, stream=fp).strip_dirs().sort_stats(key).print_stats(60)
         stats["ocr_calls"] = ocr.n
+        if S.FOUND_FONTS:
+            try:
+                with open(f"{seen}.{os.getpid()}", "w", encoding="utf-8") as fp:
+                    json.dump({**(S.DOC_FONTS or {}), **S.FOUND_FONTS}, fp, ensure_ascii=False)
+                os.replace(f"{seen}.{os.getpid()}", seen)
+            except Exception:
+                pass
         return json.dumps(dict(ok=True, stats=stats), ensure_ascii=False, default=str)
     except BaseException as e:  # process()는 입력이 잘못되면 SystemExit를 던진다
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)
@@ -319,7 +340,7 @@ _FACES = {}
 
 def _faces(font_dirs, cache_dir):
     """글꼴 목록. 고치기마다 글꼴 폴더 수백 개를 다시 훑지 않게, 폴더의 파일 목록이 그대로면 기억해 둔 것을 쓴다."""
-    S.CACHE_DIR = str(cache_dir)
+    S.CACHE_DIR = _shared(cache_dir)
     dirs = [str(d) for d in font_dirs] + S.default_font_dirs()
     sig = []
     for d in dirs:
