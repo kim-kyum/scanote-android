@@ -57,7 +57,7 @@ class SettingsActivity : Activity() {
         val n = Pipeline.userFontDir(a).listFiles()?.count { it.isFile } ?: 0
         row("글꼴 추가", if (n > 0) "지금까지 ${n}개 추가했어요" else "원본에 쓰인 글꼴 파일을 넣으면 더 똑같아져요", null) { pickFonts() }
         head("앱")
-        if (Outbox.available) switch("스캔 자료 보내기", "변환한 쪽의 사진과 결과를 개발자에게 보내 인식을 더 정확하게 고쳐요. 한 쪽에 몇 MB이고 모바일 데이터도 써요. " +
+        if (Outbox.available) switch("스캔 자료 보내기", "변환한 쪽(불러온 PDF도)의 사진과 결과를 개발자에게 보내 인식을 더 정확하게 고쳐요. 한 쪽에 몇 MB이고 모바일 데이터도 써요. " +
             "앱이 갑자기 꺼졌을 때의 기록도 함께 보내요. 필기와 문서 이름은 보내지 않아요" + (Outbox.count(a).let { if (it > 0) ". ${it}쪽이 남았어요" else "" }),
             Settings.sendScans(a)) { Settings.setSendScans(a, it); if (!it) Outbox.clear(a) }
         row("예시 시험지로 해 보기", "연습용 사진으로 새 문서를 만들어요", null) {

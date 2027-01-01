@@ -24,6 +24,7 @@ import app.scanote.Ui.say
  * 저장: 기기의 '문서/Scanote' 폴더(내 파일 → 내장 저장공간 → Documents → Scanote)에 정해진 이름으로 넣는다.
  * (앱 이름을 바꾸기 전 0.1.1001까지는 'Documents/Scan2SVG'에 저장했다. 그 파일은 그대로 남는다)
  * 형식은 셋뿐이다(사용자, 1060): JPG(변환본·스캔본·원본 사진 가운데 하나) · PDF · 문서(DOCX, 워드·한글·구글 독스에서 고친다).
+ * 범위는 이 쪽·모든 쪽·고른 쪽(1063), PDF도 변환본과 스캔본 가운데 고른다(1063).
  *   이름_3쪽.jpg · 이름_3쪽.pdf · 이름_3쪽.docx · (모든 쪽) 이름.pdf · 이름.docx
  * 같은 이름이 이미 있으면 한 번 묻는다(덮어쓰기 / 둘 다 두기 / 취소).
  */
@@ -58,7 +59,7 @@ object Saver {
         box.addView(name)
         var kind = Settings.saveKind(ctx)
         var look = "rec"
-        var all = false
+        var picked = listOf(current)
         val desc = Ui.text(ctx, "", 13f, Ui.DIM).apply { setPadding(0, Ui.dpi(ctx, 8), 0, Ui.dpi(ctx, 4)) }
         val tiles = Ui.row(ctx).apply { setPadding(0, Ui.dpi(ctx, 12), 0, 0) }
         val looks = Ui.row(ctx).apply { setPadding(0, Ui.dpi(ctx, 6), 0, 0) }
@@ -68,7 +69,10 @@ object Saver {
             for ((k, t) in tv) Ui.setTileOn(t, k == kind)
             for ((k, t) in lv) Ui.setActive(t, k == look)
             desc.text = DESC[kind]
-            looks.visibility = if (kind == "jpg") android.view.View.VISIBLE else android.view.View.GONE
+            if (kind == "pdf" && look == "ori") { look = "rec"; refresh(); return }
+            if (kind == "pdf" && look == "scn") desc.text = "스캔한 모습 그대로예요. 글자는 그림이라 고칠 수 없어요."
+            looks.visibility = if (kind != "docx") android.view.View.VISIBLE else android.view.View.GONE
+            lv["ori"]?.visibility = if (kind == "jpg") android.view.View.VISIBLE else android.view.View.GONE
         }
         for ((k, res, label) in KINDS) {
             val t = Ui.tile(ctx, res, label, k == kind) { kind = k; refresh() }
@@ -83,15 +87,20 @@ object Saver {
         box.addView(tiles); box.addView(desc); box.addView(looks)
         if (doc.pages.size > 1) {
             val scope = Ui.row(ctx).apply { setPadding(0, Ui.dpi(ctx, 10), 0, 0) }
-            lateinit var c1: android.widget.Button
-            lateinit var c2: android.widget.Button
-            c1 = Ui.chip(ctx, "이 쪽(${current + 1}쪽)", true) { all = false; Ui.setActive(c1, true); Ui.setActive(c2, false) }
-            c2 = Ui.chip(ctx, "모든 쪽(${doc.pages.size})", false) { all = true; Ui.setActive(c1, false); Ui.setActive(c2, true) }
-            scope.addView(c1, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 6) }); scope.addView(c2)
+            val cs = ArrayList<android.widget.Button>()
+            fun on(k: Int) { for ((i, c) in cs.withIndex()) Ui.setActive(c, i == k) }
+            cs += Ui.chip(ctx, "이 쪽", true) { picked = listOf(current); on(0) }
+            cs += Ui.chip(ctx, "모든 쪽(${doc.pages.size})", false) { picked = doc.pages.indices.toList(); on(1) }
+            cs += Ui.chip(ctx, "쪽 고르기", false) {
+                PagePicker(a, doc, current) {}.choose(if (picked.size in 2 until doc.pages.size) picked else emptyList()) { l ->
+                    picked = l; cs[2].text = "고른 ${l.size}쪽"; on(2)
+                }
+            }
+            for (c in cs) scope.addView(c, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 6) })
             box.addView(scope)
         }
         refresh()
-        fun run(share: Boolean) = go(a, doc, current, all, kind, look, clean(name.text.toString()), share, beforeWork)
+        fun run(share: Boolean) = go(a, doc, picked, kind, look, clean(name.text.toString()), share, beforeWork)
         AlertDialog.Builder(ctx).setTitle("저장하기").setView(android.widget.ScrollView(ctx).apply { addView(box) })
             .setPositiveButton("저장") { _, _ -> run(false) }
             .setNeutralButton("공유") { _, _ -> run(true) }
@@ -149,11 +158,13 @@ object Saver {
         val w = if (doc.pages.size >= 10) 2 else 1
         fun num(i: Int) = if (doc.pages.size == 1) base else "${base}_${(i + 1).toString().padStart(w, '0')}쪽"
         if (kind != "jpg") {
-            val ok = pages.filter { doc.pages.getOrNull(it)?.let { p -> p.done || p.isSheet } == true }
+            val scan = kind == "pdf" && look == "scn"
+            val ok = pages.filter { doc.pages.getOrNull(it)?.let { p -> usable(doc, p, scan) } == true }
+            val tail = if (scan) "_스캔" else ""
             return when {
                 ok.isEmpty() -> emptyList()
-                pages.size == 1 -> listOf(Triple(kind, "${num(ok[0])}.$kind", ok[0]))
-                else -> listOf(Triple(kind, "$base.$kind", -1))
+                pages.size == 1 -> listOf(Triple(if (scan) "pdfscan" else kind, "${num(ok[0])}$tail.$kind", ok[0]))
+                else -> listOf(Triple(if (scan) "pdfscan" else kind, base + (if (pages.size < doc.pages.size) "_${span(ok)}" else "") + "$tail.$kind", -1))
             }
         }
         val tail = mapOf("rec" to "", "scn" to "_스캔", "ori" to "_원본")[look]
@@ -163,10 +174,19 @@ object Saver {
         }.map { Triple(look, "${num(it)}$tail.jpg", it) }
     }
 
-    private fun go(a: Activity, doc: Doc, current: Int, all: Boolean, kind: String, look: String, base: String, share: Boolean,
+    private fun usable(doc: Doc, p: Page, scan: Boolean) = if (scan) p.isSheet || p.scannable && (p.scan(doc).exists() || p.viewScan(doc).exists()) else p.done || p.isSheet
+
+    /** 고른 쪽들을 파일 이름에: 이어지면 1-12쪽, 띄엄띄엄이면 첫 쪽과 개수 */
+    private fun span(ps: List<Int>) = when {
+        ps.size == 1 -> "${ps[0] + 1}쪽"
+        ps.last() - ps.first() == ps.size - 1 -> "${ps.first() + 1}-${ps.last() + 1}쪽"
+        else -> "${ps.first() + 1}쪽_외_${ps.size - 1}쪽"
+    }
+
+    private fun go(a: Activity, doc: Doc, pages: List<Int>, kind: String, look: String, base: String, share: Boolean,
                    beforeWork: () -> Unit) {
         Settings.setSaveKind(a, kind)
-        val plan = plan(doc, if (all) doc.pages.indices.toList() else listOf(current), kind, look, base)
+        val plan = plan(doc, pages, kind, look, base)
         if (plan.isEmpty()) { Ui.toast(a, "아직 변환하지 않은 쪽이에요. 변환이 끝나면 저장할 수 있어요"); return }
         if (Build.VERSION.SDK_INT < 29 && !share &&
             a.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -174,9 +194,9 @@ object Saver {
             Ui.toast(a, "저장 권한을 허용한 뒤 다시 눌러 주세요"); return
         }
         beforeWork()
-        val left = if (all && kind != "jpg" || all && look == "rec") doc.pages.count { !it.done && !it.isSheet } else 0
+        val left = if (pages.size > 1 && look != "ori") pages.count { doc.pages.getOrNull(it)?.let { p -> !usable(doc, p, kind != "docx" && look == "scn") } == true } else 0
         val dlg = AlertDialog.Builder(a).say("파일 만드는 중…").setCancelable(false).show()
-        Engine.background({ build(a, doc, plan) }) { (items, failed) ->
+        Engine.background({ build(a, doc, plan, pages) }) { (items, failed) ->
             dlg.dismiss()
             if (items.isEmpty()) {
                 AlertDialog.Builder(a).setTitle("만들지 못했어요").say("잠시 뒤 다시 시도해 주세요. 계속 안 되면 이 쪽을 다시 변환해 보세요.")
@@ -190,14 +210,14 @@ object Saver {
     }
 
     /** 실제 파일들을 앱 폴더(out/export)에 만든다. 백그라운드에서. (만든 것, 못 만든 개수) */
-    private fun build(a: Activity, doc: Doc, plan: List<Triple<String, String, Int>>): Pair<List<Item>, Int> {
+    private fun build(a: Activity, doc: Doc, plan: List<Triple<String, String, Int>>, pages: List<Int>): Pair<List<Item>, Int> {
         val dir = File(Pipeline.outDir(a), "export").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val items = mutableListOf<Item>()
         var failed = 0
         for ((kind, name, i) in plan) {
             try {
                 val out = File(dir, name)
-                val ps = if (i >= 0) listOf(doc.pages[i]) else doc.pages.filter { it.done || it.isSheet }
+                val ps = if (i >= 0) listOf(doc.pages[i]) else pages.mapNotNull { doc.pages.getOrNull(it) }.filter { usable(doc, it, kind == "pdfscan") }
                 when (kind) {
                     "ori" -> { doc.pages[i].src(doc).copyTo(out, true); items += Item(out, name, "image/jpeg") }
                     "scn" -> { doc.pages[i].let { q -> if (q.scan(doc).exists()) q.scan(doc) else q.viewScan(doc) }.copyTo(out, true); items += Item(out, name, "image/jpeg") }
@@ -209,8 +229,8 @@ object Saver {
                         tmp.delete()
                         items += Item(out, name, "image/jpeg")
                     }
-                    "pdf" -> {
-                        val r = Pipeline.exportPdf(a, doc, ps, out)
+                    "pdf", "pdfscan" -> {
+                        val r = if (kind == "pdf") Pipeline.exportPdf(a, doc, ps, out, forceVector = true) else Pipeline.exportScans(a, doc, ps, out)
                         if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))
                         items += Item(out, name, "application/pdf")
                     }

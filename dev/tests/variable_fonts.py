@@ -38,6 +38,13 @@ def page(rows):
     return T, cv2.GaussianBlur(np.asarray(im), (0, 0), 0.9)
 
 
+for key, want in (("stixtwotext-italic", False), ("lmroman10-italic", True)):      # 쪽의 수식 글꼴 고르기(1063)
+    keep, it = it, face(key)
+    T, g = page([("상수 a의 값은", {3}, "상수 a의 값은"), ("함수 y의 값과 x의 값", {3, 9}, "함수 y의 값과 x의 값"), ("두 상수 b에 대하여", {5}, "두 상수 b에 대하여")])
+    it = keep
+    check(f"{key}로 찍힌 변수를 알아봄", variables.rounded(T, F, g) is want)
+check("변수가 없으면 흔히 쓰이는 둥근 꼴", variables.rounded([], F, g) is True)
+
 import math_ocr
 font = math_ocr.math_font([os.path.join(ROOT, "assets", "fonts")])
 T, g = page([("상수 a의 값은", {3}, "상수 a의 값은"), ("함수 f(x)의 값", {3, 5}, "함수 f(x)의 값"), ("두 상수 α, b에 대하여", {5, 8}, "두 상수 a, b에 대하여"), ("점 P의 시각 t에서", {8}, "점 P의 시각 t에서")])

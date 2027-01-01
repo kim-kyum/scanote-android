@@ -8,11 +8,47 @@ import edit
 import math_ocr
 
 RUN = re.compile(r"(?:[a-z][′'’]{0,2}\((?:[a-z]|[−-]?\d{1,2})\)){2,3}(?:\s*[<>=≤≥]\s*[−-]?\s*\d+(?![\d.]))?|[a-z][′'’]{0,2}\s*\(\s*(?:[a-z]|[−-]?\s*\d{1,3})\s*\)(?:\s*=\s*[−-]?\s*\d+(?![\d.]))?|[a-z]\s*=\s*[−-]?\s*\d+(?:\.\d+)?|[A-Za-zα-ω]")
+# 이름이 있는 함수: sin 2α, cos²x, tan(α+β), log 3 …(사용자, 1063: "sin, cos, tan이 개별적으로 나왔을 때에도 수식인 것을 확인하도록")
+NAMES = "arcsin|arccos|arctan|sin|cos|tan|cosec|sec|csc|cot|log|ln"
+_ARG = r"\s*(?:\([^()가-힣]{1,24}\)|\d{0,3}\s*[a-zA-Zα-ωπ](?![A-Za-z가-힣]*[A-Za-z])[²³]?|\d+(?:\.\d+)?°?)"
+_NAME = r"(?<![A-Za-z])(?:[Ss]in|[Cc]os|[Tt]an|%s)" % NAMES
+_FN = r"%s(?![c-wD-Z])\s?(?:[²³]|[−-]¹)?%s" % (_NAME, _ARG)       # 붙은 로마자는 a·b·x·y·z만(tank·cost는 낱말)
+_CORE = r"(?:\d{1,3}\s?)?(?:(?<![A-Za-z])[a-zα-ω]\s?)??%s(?:\s?%s)*" % (_FN, _FN)
+_TERM = r"(?:%s|\d+(?![\d.]|\s*[점개명번])|[a-zα-ω](?![A-Za-z]))" % _CORE
+FUNC = re.compile(r"(?:(?<![A-Za-z\d.])%s\s*[+−=-]\s*){0,4}%s(?:\s*[+−=-]\s*%s){0,4}|(?<![A-Za-z])(?:%s)(?![A-Za-z(])" % (_TERM, _CORE, _TERM, NAMES))      # 뒤는 홀로 선 sin, cos, tan
 PAIR = re.compile(r"\(\s*[−-]?\s*\d{1,3}\s*,\s*[−-]?\s*\d{1,3}\s*\)")
 
 
+def greek(tex):
+    """각 α, β의 식에서 기운 α는 a로 읽히곤 한다(sin a cos β): β는 있고 b·c는 없는 식의 홀로 선 a는 α다(1063)"""
+    if r"\beta" not in tex:
+        return tex
+    T, out, skip = re.findall(r"\\[a-zA-Z]+|\\.|\s+|.", tex), [], 0
+    name = re.compile(r"\\(operatorname|mathrm|text|mathbf|rm)\*?")
+    plain, wait = [], False
+    for k, q in enumerate(T):                                  # skip: 이름({c o s}) 안의 깊이
+        if name.fullmatch(q):
+            wait = True
+        elif q == "{" and (wait or skip):
+            skip, wait = skip + 1, False
+        elif q == "}" and skip:
+            skip -= 1
+        elif not q.isspace():
+            wait = False
+        plain.append(len(q) == 1 and q.isalpha() and not skip)
+    if any(p and q in "bcd" for p, q in zip(plain, T)):
+        return tex
+    return "".join(("\\alpha " if p and q == "a" else q) for p, q in zip(plain, T))
+
+
 def latex(t):
+    return greek(_latex(t))
+
+
+def _latex(t):
     t = re.sub(r"\s+", "", t).replace("’", "'").replace("′", "'")
+    t = re.sub(r"(?<![A-Za-z\\])(Sin|Cos|Tan)(?=[^A-Za-z]|[a-z](?![a-z]))", lambda m: m[1].lower(), t)
+    t = re.sub("(%s)" % NAMES, r"\\\1 ", t).replace("°", r"^{\circ}").replace("⁻¹", "^{-1}").replace("−¹", "^{-1}").replace("-¹", "^{-1}")
     t = t.replace("²", "^{2}").replace("³", "^{3}")
     t = re.sub(r"([=(,]|^)[−-]", r"\1{-}", t).replace("−", "-")
     return re.sub("[α-ω]", lambda m: "\\" + {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "θ": "theta", "λ": "lambda", "μ": "mu", "π": "pi", "ρ": "rho", "σ": "sigma",

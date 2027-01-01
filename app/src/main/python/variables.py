@@ -149,6 +149,23 @@ def _find(faces, names):
     return next((f for k in names for f in faces if name(f).startswith(k)), None)
 
 
+def rounded(texts, faces, gray):
+    """식을 하나도 못 찾은 쪽의 수식 글꼴: 글 속의 홀로 선 변수들이 곧은 꼴(STIX)과 뚜렷이 더 닮았으면 False, 아니면 흔히 쓰이는 둥근 꼴(True)"""
+    st, lm, d = _find(faces, ("stixtwotext-italic",)), _find(faces, ("lmroman10-italic",)), []
+    if st is None or lm is None:
+        return lm is not None
+    for e in texts:
+        if e.get("rot") or e.get("rise") or len(d) >= 40:
+            continue
+        for m in ONE.finditer(e["text"]):
+            if m.group() in "xyabcfgkntvzpqr":
+                r = _scan(gray, *edit.char_layout(e)[0][m.start()], e["y"] - 0.95 * e["size"], e["y"] + 0.35 * e["size"])
+                a, b = (_match(r[0], st, m.group()), _match(r[0], lm, m.group())) if r else (0, 0)
+                if max(a, b) > 0.75:                       # 바로 선 글자나 잘못 읽은 것은 세지 않는다
+                    d.append(b - a)
+    return not d or float(np.median(d)) > -0.08
+
+
 def numbers(texts, faces, gray, light=False):
     """보기의 수('② −1')와 표 칸의 수: 스캔의 숫자가 수식 글꼴(STIX)에 더 닮았으면 그 글꼴로. 바꾼 수"""
     up = _find(faces, ("lmroman10-regular", "stixtwotext-regular") if light else ("stixtwotext-regular", "lmroman10-regular"))
@@ -195,17 +212,23 @@ def numbers(texts, faces, gray, light=False):
     return len(seen)
 
 
+def funcs(t, maths):
+    """글 속의 sin 2α, cos²x + 1 …. 로마자 변수만 붙은 것(sin x)은 식이 있는 쪽이거나 한글 글일 때만(영어 낱말 tan·sin과 헷갈리지 않게)"""
+    return [m for m in formula.FUNC.finditer(t) if maths or re.search("[가-힣]", t) or re.search("[0-9α-ω]", m.group()) or not re.sub("%s|[^A-Za-z]" % formula.NAMES, "", t)]
+
+
 def slant(texts, maths, faces, gray, font, S, light=False):
     """수식 요소로 바꾼 짧은 식들. light: 이 쪽의 수식이 가는 TeX 글꼴이다"""
     it = _find(faces, ("lmroman10-italic", "stixtwotext-italic") if light else ("stixtwotext-italic", "lmroman10-italic"))
     if it is None:
         return []
-    seen = []
+    seen, named = [], {}                                   # named: 이름 있는 함수(sin 2α)가 든 글
     for e in texts:
         fc = e["face"]
-        if e.get("rot") or e.get("rise") or fc.italic or e.get("sk") or not (re.search("[가-힣]", e["text"]) or FORMULA.fullmatch(e["text"].strip())):
+        if e.get("rot") or e.get("rise") or fc.italic or e.get("sk") or not (re.search("[가-힣]", e["text"]) or FORMULA.fullmatch(e["text"].strip()) or formula.FUNC.search(e["text"])):
             continue
         xs, top, bot = edit.char_layout(e)
+        named.update({id(e): (e, {m.start(): None for m in funcs(e["text"], maths)})} if funcs(e["text"], maths) else {})
         for m in list((TWO if FORMULA.fullmatch(e["text"].strip()) else ONE).finditer(e["text"])):
             i, c = m.start(), m.group()
             r = _scan(gray, *xs[i], e["y"] - 0.95 * e["size"], e["y"] + 0.35 * e["size"])
@@ -214,12 +237,12 @@ def slant(texts, maths, faces, gray, font, S, light=False):
                 r = r if r and _match(r[0], it, c) > 0.8 else None
             if r is None and maths and c in "abckmnptxyzα":
                 r = _slice(gray, *xs[i], e["y"], e["size"], it, "a" if c == "α" else c)
-            if r and c == "α" and _match(r[0], it, "a") > _match(r[0], it, c):     # 기운 a를 α로 읽은 것
+            if r and c == "α" and it.supports("α") and "β" not in e["text"] and _match(r[0], it, "a") > _match(r[0], it, c):     # 기운 a를 α로 읽은 것
                 c = "a"
                 e["text"] = e["text"][:i] + c + e["text"][i + 1:]
             if r:
                 seen.append((e, i, c, _match(r[0], it, c) - _match(r[0], fc, c), r[1]))
-    if not seen:
+    if not seen and not named:
         return []
     need = {}                                              # 쪽의 소문자가 대체로 기울었으면 한 글자의 흔들림은 봐준다. 대문자(점 P, 물질 X)는 따로 본다
     lone = 0.02 if maths else 0.1                          # 식이 있는 쪽의 홀로 선 소문자는 대개 변수다
@@ -230,12 +253,18 @@ def slant(texts, maths, faces, gray, font, S, light=False):
     for e, i, c, d, b in seen:
         if d > (0.03 if len(e["text"].strip()) == 1 and maths else need[c.isupper()]):
             pick.setdefault(id(e), (e, {}))[1][i] = b
+    for k, (e, at) in named.items():
+        q, xs = pick.setdefault(k, (e, {}))[1], edit.char_layout(e)[0]
+        for i in at:
+            x = _start(gray, xs[i][0] - 0.12 * e["size"], e["y"], e["size"])
+            q[i] = (xs[i][0] + 0.04 * e["size"] if x is None or abs(x - xs[i][0]) > 0.35 * e["size"] else x, 0, 0, 0)
     done, k_ = [], formula.scale(maths, texts, font)
     body = [e["size"] for e in texts if len(e["text"]) > 7]
     body = float(np.median(body)) if body else 1.0
     for e, at in pick.values():
         xs, t, s = edit.char_layout(e)[0], e["text"], e["size"]
-        runs = [(m.start(), m.end()) for m in formula.RUN.finditer(t) if any(m.start() <= i < m.end() for i in at)]
+        fn = [(m.start(), m.end()) for m in funcs(t, maths)] if id(e) in named else []
+        runs = sorted(fn + [(m.start(), m.end()) for m in formula.RUN.finditer(t) if any(m.start() <= i < m.end() for i in at) and not any(m.start() < q and m.end() > p for p, q in fn)])
         for n in range(len(runs) - 1, 0, -1):              # 붙은 두 글자(ab)는 한 식으로
             if runs[n - 1][1] == runs[n][0]:
                 runs[n - 1:n + 1] = [(runs[n - 1][0], runs[n][1])]

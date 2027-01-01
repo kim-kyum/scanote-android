@@ -39,7 +39,7 @@ class LibraryActivity : Activity(), Engine.Listener {
     private lateinit var updBtn: android.widget.Button
     private val adapter = DocAdapter()
     private val thumbs = HashMap<String, Bitmap?>()
-    private val thumbInk = HashMap<String, Long>()
+    private val thumbKey = HashMap<String, String>()     // 그림을 만들 때의 모습(Thumbs.key). 문서를 열어 둔 사이 변환이 끝나도 알아챈다
     private val thumbPool = Executors.newSingleThreadExecutor()
     private var byName = false
 
@@ -209,6 +209,7 @@ class LibraryActivity : Activity(), Engine.Listener {
     override fun onResume() {
         super.onResume()
         Engine.addListener(this)
+        window.decorView.removeCallbacks(tick); window.decorView.postDelayed(tick, 200)
         refresh()
         Updater.onChange = { showUpdate() }
         showUpdate()
@@ -219,6 +220,16 @@ class LibraryActivity : Activity(), Engine.Listener {
         super.onPause()
         Updater.onChange = null
         Engine.removeListener(this)
+        window.decorView.removeCallbacks(tick)
+    }
+
+    /** 변환 중인 문서의 막대를 쉬지 않고 올린다(1063) */
+    private val tick = object : Runnable {
+        override fun run() {
+            fun walk(v: View) { if (v is Card) v.step() else if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
+            walk(window.decorView)
+            window.decorView.postDelayed(this, 200)
+        }
     }
 
     override fun onPageChanged(docId: String, pageId: String) {
@@ -376,7 +387,17 @@ class LibraryActivity : Activity(), Engine.Listener {
             addView(paper, LayoutParams(-1, 0)); addView(title); addView(meta)
         }
 
+        private var shown: Doc? = null
+        /** 막대만 다시 */
+        fun step() {
+            val d = shown ?: return
+            if (d.pages.none { it.status == Page.STATUS_RUNNING }) return
+            val done = d.pages.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
+            paper.set(d.id in selected, ((done + d.pages.sumOf { (Engine.progress(d.id, it.id)?.first ?: 0f).toDouble() }) / d.pages.size).toFloat())
+        }
+
         fun bind(d: Doc, cw: Int) {
+            shown = d
             val h = (cw * 1.24f).toInt()
             if (paper.layoutParams.height != h) { paper.layoutParams.height = h; paper.requestLayout() }
             title.text = d.title
@@ -389,7 +410,7 @@ class LibraryActivity : Activity(), Engine.Listener {
             val ask = d.pages.count { it.status == Page.STATUS_ASK }
             val day = dayName(d.created)
             meta.text = when {
-                failed > 0 && busy == 0 -> "${failed}쪽 실패"
+                failed > 0 && busy == 0 -> "${failed}쪽 " + if (d.pages.all { it.status != Page.STATUS_FAILED || "멈췄" in it.message }) "멈춤" else "실패"
                 busy > 0 -> "${n}쪽 중 ${busy}쪽 변환 중"
                 ask > 0 -> "나눌지 물어볼 쪽 $ask"
                 n == 0 -> "아직 쪽이 없어요"
@@ -402,17 +423,15 @@ class LibraryActivity : Activity(), Engine.Listener {
             setOnLongClickListener { toggle(d); true }
             tag = d.id
             val first = d.pages.firstOrNull()
-            // 첫 쪽에 필기를 더하거나 지웠으면 그림을 다시 만든다
-            val inkAt = first?.ink(d)?.lastModified() ?: 0L
-            if (thumbs.containsKey(d.id) && thumbInk[d.id] == inkAt) { paper.empty = first == null; paper.bmp = thumbs[d.id]; return }
-            paper.bmp = null; paper.empty = first == null
-            if (first == null) return
-            thumbInk[d.id] = inkAt
-            thumbs[d.id] = null
+            // 첫 쪽이 달라졌으면(변환이 끝남·고침·필기) 그림을 다시 만든다. 만드는 동안에는 앞의 그림을 둔다
+            val key = first?.let { Thumbs.key(d, it) } ?: ""
+            paper.empty = first == null
+            paper.bmp = if (first == null) null else thumbs[d.id]
+            if (first == null || thumbs.containsKey(d.id) && thumbKey[d.id] == key) return
+            thumbKey[d.id] = key
+            if (!thumbs.containsKey(d.id)) thumbs[d.id] = null
             thumbPool.execute {
-                val f = listOf(if (first.done) first.preview(d) else first.viewScan(d), first.preview(d), first.src(d)).firstOrNull { it.exists() }
-                val small = f?.let { decodeSmall(it, 480) }
-                val b = if (f == first.src(d)) small else Ink.onto(small, first.ink(d), first.inkW, first.inkH)
+                val b = Thumbs.make(d, first, 480)
                 runOnUiThread {
                     thumbs[d.id] = b
                     if (tag == d.id) paper.bmp = b
@@ -486,14 +505,5 @@ class LibraryActivity : Activity(), Engine.Listener {
         val y = c.get(java.util.Calendar.YEAR)
         c.timeInMillis = t
         return c.get(java.util.Calendar.YEAR) == y
-    }
-
-    private fun decodeSmall(f: File, target: Int): Bitmap? {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.absolutePath, o)
-        var s = 1
-        while (maxOf(o.outWidth, o.outHeight) / s > target * 2) s *= 2
-        // 찍은 사진은 돌리는 방향을 EXIF에만 적어 둔다(1052: 변환을 기다리는 동안 작은 그림이 90도 누워 보였다)
-        return BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s })?.let { PageView.rotateByExif(f, it) }
     }
 }

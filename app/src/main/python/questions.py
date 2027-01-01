@@ -44,6 +44,8 @@ class _Join:
 
     def join(self, a, b):
         a, b = self.root(a), self.root(b)
+        if a[:1] == "+" and b[:1] != "+":       # 되살린 글자('ㄱ.')의 임시 번호가 대표가 되면 어느 상자 속인지를 잃어 ㄱ과 ㄴ·ㄷ이 갈라졌다
+            a, b = b, a
         if a != b:
             self.up[b] = a
 
@@ -282,6 +284,12 @@ class Item:
             e["y"] += dy
 
 
+def _several(t):
+    """한 조각에 선지가 여럿 든 글인가('① 1 ② 2'). 글 속에서 번호를 말한 것('⑤ … ①~④를 되풀이한다')은 선지 하나다(1063)"""
+    n = [CIRC.index(c) for c in t if c in CIRC]
+    return len(n) > 1 and n[1] == n[0] + 1
+
+
 def choice_rows(page, only=None):
     """선지 묶음들: 묶음마다 줄 목록, 줄마다 Item들. only: 이 글상자의 것만"""
     T = [e for e in _live(page, "text") if _plain(e)]
@@ -291,8 +299,7 @@ def choice_rows(page, only=None):
     if only is not None:
         E = [e for e in E if (e["blk"] if e["type"] == "obj" else edit._block_of(page, e["id"])) == only]
     heads = [e for e in E if e["type"] != "obj" and e["text"].strip()[:1] in CIRC and e["text"].strip()]
-    if not heads or any(len(re.findall("[" + CIRC + "]", e["text"])) > 1 for e in heads):
-        heads = [e for e in heads if len(re.findall("[" + CIRC + "]", e["text"])) == 1]
+    heads = [e for e in heads if not _several(e["text"])]
     if len(heads) < 3:
         return []
     items = []
@@ -447,6 +454,36 @@ def _grid(rows):
     return float(a), float(d), float(np.abs(A @ (a, d) - x).max())
 
 
+def _hang(page, items, sz):
+    """한 줄에 하나씩인 ①~⑤: 번호와 글이 떨어져 놓인 줄이 둘 넘으면, '② 글'로 붙어 읽힌 줄도 번호를 떼어 글의 왼쪽 끝을 맞춘다(1063).
+    줄의 오른쪽 끝은 그대로 두고 그만큼 낱말 사이를 좁힌다"""
+    off = [i.els[1]["x"] - i.x for i in items if len(i.els) > 1 and i.els[0]["text"].strip() in CIRC and i.els[1]["type"] != "obj"]
+    if len(off) < 2 or np.ptp(off) > 0.25 * sz:
+        return 0
+    d, n = float(np.median(off)), 0
+    layer = next(L for lid, _, L in page["layers"] if lid == "text")
+    for i in items:
+        e = i.els[0]
+        m = re.match(r"\s*([" + CIRC + r"])\s*(?=\S)", e["text"])
+        if not m:
+            continue
+        x, r = edit.char_layout(e)[0][m.end()][0], edit._right(e)
+        if abs(e["x"] + d - x) > 0.45 * sz:
+            continue
+        h = dict(e, id=e["id"] + ":n", text=m.group(1), wsp=0.0, fit=None)
+        layer.insert(next(k for k, q in enumerate(layer) if q is e), h)
+        home = next((B for B in page.get("blocks") or [] if e["id"] in B["members"]), None)
+        if home is not None:
+            home["members"].append(h["id"])
+        e["text"], e["x"], e["fit"] = e["text"][m.end():], e["x"] + d, None
+        k = e["text"].strip().count(" ")
+        if k and len(i.els) == 1:
+            e["wsp"] = e.get("wsp", 0.0) + (r - edit._right(e)) / k
+        i.els.insert(0, h)
+        n += 1
+    return n
+
+
 def choices(page):
     """①~⑤를 한 글상자로 묶고 간격을 똑같이. 돌려주는 값: (묶음 수, 옮긴 선지 수)"""
     sets = choice_rows(page)
@@ -478,6 +515,8 @@ def choices(page):
                     if abs(dx) > 0.05 or abs(dy) > 0.05:
                         i.move(dx, dy)
                         moved += 1
+        if max(map(len, rows)) == 1:
+            _hang(page, [r[0] for r in rows], sz)
         # 번호와 값 사이의 빈칸도 고르게
         near = [(i, i.els[1]["x"] - edit._right(i.els[0])) for r in rows for i in r if len(i.els) > 1 and i.els[0]["text"].strip() in CIRC]
         if len(near) > 2:
@@ -636,6 +675,60 @@ def align(page):
             body.append((L[0][1]["x"], L[0][1:]))
             body += [(r[0]["x"], r) for r in L[1:] if r[0]["type"] != "obj" and abs(r[0]["x"] - L[0][1]["x"]) < 0.5 * em]
     put(body, 0.5 * em)
+    return n
+
+
+def center(page):
+    """표의 가운데 놓인 글을 칸의 정확한 가운데로, 같은 줄의 글은 같은 높이로(1063, 사용자: "저 표 보면 가운데 정렬이 완전히 된 건 아닌것 아닌가?").
+    글 너비가 저마다 다른데도 가운데가 칸 가운데와 거의 같으면 가운데 정렬한 열이다. 왼쪽 끝이 나란한 열은 두고 왼쪽 끝만 맞춘다. 옮긴 수"""
+    n, tabs = 0, {}
+    for c in edit._cells(page):
+        if c["kind"] != "cell" or not c["els"] or c["more"] or any(e["type"] != "text" or e.get("rot") or e.get("rise") for e in c["els"]):
+            continue
+        for L in edit._line_groups(c["els"]):
+            tabs.setdefault(c["table"], []).append((c["box"], L, L[0]["x"], edit._right(L[-1]), edit._word(L)["size"]))
+
+    def shift(L, dx, dy):
+        nonlocal n
+        if abs(dx) > 0.05 or abs(dy) > 0.05:
+            n += 1
+            for e in L:
+                e["x"] += dx
+                e["y"] += dy
+                e["fit"] = None
+    for Q in tabs.values():
+        cols, rows = {}, {}
+        for q in Q:
+            k = next((k for k in cols if abs(k[0] - q[0][0]) < 6 and abs(k[1] - q[0][2]) < 6), (q[0][0], q[0][2]))
+            cols.setdefault(k, []).append(q)
+        for C in cols.values():
+            sz = float(np.median([q[4] for q in C]))
+            off = np.float64([0.5 * (x0 + x1) - 0.5 * (b[0] + b[2]) for b, _, x0, x1, _ in C])
+            left = np.float64([x0 - b[0] for b, _, x0, _, _ in C])
+            mid = np.abs(off) < 0.5 * sz
+            if len(C) > 2 and np.ptp(left[1:]) < 0.25 * sz and np.abs(off[1:]).max() > 0.3 * sz:        # 제목 칸 아래로 왼쪽 끝이 나란하다
+                x = float(np.median(left[1:]))
+                for q, d in zip(C[1:], left[1:]):
+                    shift(q[1], x - d, 0.0)
+                if mid[0]:
+                    shift(C[0][1], -off[0], 0.0)
+                continue
+            room = np.float64([(b[2] - b[0]) - (x1 - x0) for b, _, x0, x1, _ in C])
+            if mid.mean() < 0.75 or mid.sum() < 2 and (abs(off[0]) > 0.3 * sz or room[0] < 1.5 * sz):
+                continue
+            for q, o, ok in zip(C, off, mid):
+                if ok:
+                    shift(q[1], -o, 0.0)
+        one = [q for q in Q if sum(z[0] == q[0] for z in Q) == 1]               # 한 줄짜리 칸
+        for q in one:
+            k = next((k for k in rows if abs(k[0] - q[0][1]) < 6 and abs(k[1] - q[0][3]) < 6), (q[0][1], q[0][3]))
+            rows.setdefault(k, []).append(q)
+        for R in rows.values():
+            ys = np.float64([edit._word(q[1])["y"] for q in R])
+            y, sz = float(np.median(ys)), float(np.median([q[4] for q in R]))
+            for q, v in zip(R, ys):
+                if abs(v - y) < 0.2 * sz and abs(q[4] / sz - 1) < 0.1:
+                    shift(q[1], 0.0, y - v)
     return n
 
 

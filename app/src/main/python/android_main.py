@@ -117,6 +117,8 @@ def _options(opts):
 
 def _progress(bridge):
     def p(frac, label=""):
+        import turn
+        turn.breathe()
         try:
             bridge.progress(float(frac), str(label))
         except Exception:
@@ -338,13 +340,16 @@ def run_page(image_path, page_dir, font_dirs, cache_dir, bridge, model_dir="", o
     result_report.json을 남긴다. 돌려주는 값은 run()과 같은 JSON."""
     import threading
     import time
+    import turn
     _RUN.update(tid=threading.get_ident(), stop=False)
+    turn.converting(True)
     try:
         r = json.loads(run(image_path, page_dir, font_dirs, cache_dir, bridge, model_dir, opts))
     except Stopped:
         r = dict(ok=False, error="Stopped")
     finally:
         _RUN["tid"] = None
+        turn.converting(False)
     if not r.get("ok"):
         return json.dumps(r, ensure_ascii=False)
     try:
@@ -369,7 +374,9 @@ def apply_edits(page_dir, edits_json, font_dirs, cache_dir):
         import edit
         _fault_on(cache_dir)
         edits = json.loads(str(edits_json)) if edits_json else []
-        r = edit.apply_edits(str(page_dir), edits, _faces(font_dirs, cache_dir))
+        import turn
+        with turn.first():
+            r = edit.apply_edits(str(page_dir), edits, _faces(font_dirs, cache_dir))
         return json.dumps(dict(ok=True, **r), ensure_ascii=False)
     except BaseException as e:
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)

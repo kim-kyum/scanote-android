@@ -222,6 +222,32 @@ object Pipeline {
         JSONObject().put("ok", false).put("error", e.toString())
     }
 
+    /** 스캔본 그대로의 PDF(1063, 사용자: "pdf는 무조건 변환본인 게 마음에 안 드네"). 필기는 변환하기 전이거나 스캔에도 보이게 켠 쪽만 */
+    fun exportScans(ctx: Context, doc: Doc, pages: List<Page>, out: File): JSONObject = try {
+        val arr = JSONArray()
+        for (p in pages) {
+            val jpg = if (p.scan(doc).exists()) p.scan(doc) else p.viewScan(doc)
+            if (p.isSheet && !jpg.exists()) {          // 노트 쪽, 변환하지 않은 PDF 쪽: 있는 그대로
+                if (!p.svg(doc).exists()) continue
+                arr.put(JSONObject().put("svg", p.svg(doc).absolutePath).also { if (p.ink(doc).exists()) it.put("ink", p.ink(doc).absolutePath) })
+                continue
+            }
+            val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(jpg.absolutePath, b)
+            val w = if (p.inkW > 0) p.inkW else b.outWidth
+            val o = JSONObject().put("scan", jpg.absolutePath).put("size", JSONArray().put(w).put(if (p.inkH > 0) p.inkH else b.outHeight))
+            if (p.ink(doc).exists() && (!p.done || p.inkOnScan)) o.put("ink", p.ink(doc).absolutePath)
+            arr.put(o)
+        }
+        if (arr.length() == 0) throw RuntimeException("스캔이 있는 쪽이 없어요")
+        out.parentFile?.mkdirs()
+        val spec = JSONObject().put("title", doc.title).put("pages", arr)
+        JSONObject(python(ctx).getModule("android_main").callAttr("export_pdf", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath).toString())
+    } catch (e: Throwable) {
+        Log.e(TAG, "scan pdf failed", e)
+        JSONObject().put("ok", false).put("error", e.toString())
+    }
+
     /** 여러 묶음의 쪽들을 PDF 하나로(문서함에서 여러 개를 골라 합쳐 내보낼 때) */
     fun exportPdfMulti(ctx: Context, pages: List<Pair<Doc, Page>>, out: File, title: String, forceVector: Boolean = false): JSONObject = try {
         val arr = JSONArray()
@@ -265,10 +291,18 @@ object Engine {
     private val main = Handler(Looper.getMainLooper())
     private val listeners = mutableSetOf<Listener>()
     private val queued = mutableSetOf<String>()
-    private val progressMap = HashMap<String, Pair<Float, String>>()
+    private val progressMap = HashMap<String, Meter>()
 
     /** 변환 중인 쪽의 진행도(0~1)와 단계 이름. 변환 중이 아니면 null. */
-    fun progress(docId: String, pageId: String): Pair<Float, String>? = synchronized(progressMap) { progressMap["$docId/$pageId"] }
+    fun progress(docId: String, pageId: String): Pair<Float, String>? = synchronized(progressMap) { progressMap["$docId/$pageId"]?.let { it.value().toFloat() to it.label } }
+
+    /** 문서 전체의 진행도(1063): (끝난 쪽, 변환할 쪽, 0~1). 변환하기로 한 쪽만 센다 */
+    fun whole(doc: Doc): Triple<Int, Int, Float> {
+        val ps = doc.pages.filter { it.kind != Page.KIND_NOTE && it.status != Page.STATUS_SHEET }
+        val done = ps.count { it.status == Page.STATUS_DONE || it.status == Page.STATUS_FAILED }
+        val run = ps.sumOf { (progress(doc.id, it.id)?.first ?: 0f).toDouble() }
+        return Triple(done, ps.size, if (ps.isEmpty()) 0f else ((done + run) / ps.size).toFloat())
+    }
 
     // ── 멈추기(1057): 한 쪽이 멈춰도 뒤의 쪽이 막히지 않게 한다
     private val SLOW = if (android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) 4 else 1   // 에뮬레이터는 폰보다 열 배쯤 느리다
@@ -296,12 +330,28 @@ object Engine {
         synchronized(queued) { if (key !in queued) return }
         stopped[key] = why
         // 앱을 껐다 켜도 이 쪽이 다시 맨 앞에서 막지 않게 바로 적어 둔다
-        page.status = Page.STATUS_FAILED
-        page.message = why
+        halt(page, why)
         Store.save(doc)
         notify(doc, page)
         val run = runStart
         if (runKey == key) side.execute { if (runKey == key && runStart == run) Pipeline.stop(app) }   // 그 사이 다시 시작한 변환은 멈추지 않는다
+    }
+
+    /** 멈춘 쪽의 상태. 한 번도 바꾸지 않은 PDF 쪽을 사용자가 멈췄으면 실패가 아니라 넣었을 때의 모습(보고 필기하는 쪽)으로 돌아간다 */
+    private fun halt(page: Page, why: String) {
+        if (page.kind == Page.KIND_PDF && page.bg != Page.BG_VECTOR && !why.startsWith("너무 오래")) {
+            page.status = Page.STATUS_SHEET
+            page.message = "PDF ${page.pdfIndex + 1}쪽"
+        } else {
+            page.status = Page.STATUS_FAILED
+            page.message = why
+        }
+    }
+
+    /** 이 문서에서 변환 중이거나 기다리는 쪽을 모두 멈춘다. 기다리는 쪽부터(지금 쪽이 멈추자마자 다음 쪽이 시작되지 않게) */
+    fun stopAll(ctx: Context, doc: Doc) {
+        val busy = doc.pages.filter { it.status == Page.STATUS_QUEUED || it.status == Page.STATUS_RUNNING }
+        for (p in busy.sortedBy { if (runKey == doc.id + "/" + it.id) 1 else 0 }) stop(ctx, doc, p)
     }
 
     /** 대기 중인 쪽 수(문서 전체) */
@@ -460,7 +510,7 @@ object Engine {
                 CrashLog.mark(app, CrashLog.context + " (사진 ${page.src(doc).length() / 1024}KB)")
                 notify(doc, page)
                 var last = 0L
-                synchronized(progressMap) { progressMap[key] = 0.02f to "준비" }
+                synchronized(progressMap) { progressMap[key] = Meter(Meter.load(app)) }
                 val r = Pipeline.runPage(app, page.src(doc), page.dir(doc), { msg ->
                     lastNews = System.currentTimeMillis()
                     if (!stopped.containsKey(key)) page.message = msg.trim().lines().firstOrNull() ?: ""
@@ -471,7 +521,7 @@ object Engine {
                     }
                 }, { frac, label ->
                     lastNews = System.currentTimeMillis()
-                    synchronized(progressMap) { progressMap[key] = frac.coerceIn(0f, 1f) to label }
+                    synchronized(progressMap) { progressMap[key]?.news(frac.toDouble(), label) }
                     CrashLog.mark(app, CrashLog.context + " · 단계: $label")
                     last = System.currentTimeMillis()
                     notify(doc, page)
@@ -490,6 +540,7 @@ object Engine {
                     page.seconds = st.optDouble("total_sec", 0.0)
                     page.textLines = st.optJSONObject("counts")?.optInt("text_lines") ?: 0
                     page.spread = st.optDouble("spread", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                    synchronized(progressMap) { progressMap[key] }?.let { Meter.save(app, it.learned()) }
                     page.status = Page.STATUS_DONE
                     if (page.kind == Page.KIND_PDF) page.bg = Page.BG_VECTOR   // 재구성한 PDF 쪽은 재구성 보기로
                     page.message = "다 됐어요. 글자 ${page.textLines}줄 (${"%.0f".format(page.seconds)}초)"
@@ -507,7 +558,7 @@ object Engine {
                 note(page.dir(doc), android.util.Log.getStackTraceString(e))
             } finally {
                 synchronized(progressMap) { progressMap.remove(key) }
-                stopped[key]?.let { if (page.status != Page.STATUS_DONE) { page.status = Page.STATUS_FAILED; page.message = it } }
+                stopped[key]?.let { if (page.status != Page.STATUS_DONE) halt(page, it) }
                 page.tries = 0
                 CrashLog.context = ""
                 CrashLog.mark(app, null)

@@ -14,6 +14,8 @@ import time
 import cv2
 import numpy as np
 
+import turn
+
 
 # ───────────────────────── 모델 실행기 ─────────────────────────
 class LocalRunner:
@@ -67,6 +69,7 @@ class DeviceRunner:
         self.n = 0
 
     def run(self, model, feeds, outputs, keep=None, argmax_last=(), argmax_seq=(), topk_seq=()):
+        turn.breathe()
         req = {"model": model, "inputs": {}, "outputs": []}
         for k, v in feeds.items():
             if isinstance(v, tuple):

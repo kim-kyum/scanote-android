@@ -182,3 +182,127 @@ def settle(page):
     for e, s in inner.values():
         _shift(e, s.tx - s.x, s.ty - s.y)
     return groups, len(todo)
+
+
+# ───────────────────────── 막대그래프 ─────────────────────────
+def _fill_of(e, W, H):
+    """칠한 넓이와 색: [(넓이, bgr)]. 테두리 선은 넣지 않는다"""
+    if e["type"] == "group":
+        return [q for i in e["items"] for q in _fill_of(i, W, H)]
+    b = edit.bbox(e, W, H)
+    if e["type"] == "image":
+        a = np.asarray(e["bgr"])
+        on = np.asarray(e["alpha"]) > 127 if e.get("alpha") is not None else np.ones(a.shape[:2], bool)
+        if on.mean() < 0.6:
+            return []
+        import cv2
+        k = max(3, min(a.shape[:2]) // 6)
+        soft = cv2.blur(a.astype(np.float32).mean(axis=2), (k, k))[k:-k, k:-k]
+        if not soft.size or soft.std() > 14:             # 무늬를 뭉개도 고르지 않으면 진짜 사진이다
+            return []
+        return [((b[2] - b[0]) * (b[3] - b[1]), np.median(a[on].reshape(-1, 3), axis=0))]
+    if e.get("stroke") or e["type"] == "line":
+        return []
+    return [((b[2] - b[0]) * (b[3] - b[1]), np.asarray(e["bgr"], float))]
+
+
+def _edges_of(e):
+    if e["type"] == "group":
+        return [q for i in e["items"] for q in _edges_of(i)]
+    return [e] if e["type"] == "rect" and e.get("stroke") else []
+
+
+def bars(page):
+    """막대그래프의 막대(1063, 사용자: "화학 결과 보고서도 그래프 쪽에 문제 있잖아"): 아래 끝과 너비가 같은 네모가 셋 이상 나란하면 한 그래프의 막대다.
+    그러면 모두 '칠 하나 + 같은 굵기의 테두리 하나'로: 어느 막대만 사진으로 남거나 테두리가 두껍거나 조각나지 않게.
+    높이(값)와 일부러 달리한 색은 그대로 둔다. 고친 막대 수"""
+    W, H = page["W"], page["H"]
+    u = W / 1700.0
+    lay = {lid: L for lid, _, L in page["layers"]}
+    pool = []
+    for lid in ("images", "shapes", "illustrations", "unread"):
+        for e in lay.get(lid, ()):
+            if e.get("deleted") or e.get("table") or e.get("xf") or e.get("rot") or e["type"] == "line":
+                continue
+            b = edit.bbox(e, W, H)
+            if lid == "unread" and max(b[2] - b[0], b[3] - b[1]) > 30 * u:
+                continue
+            pool.append([list(b), [(lid, e)]])
+    pool.sort(key=lambda q: -(q[0][2] - q[0][0]) * (q[0][3] - q[0][1]))
+    units = []
+    for b, E in pool:
+        for U in units:
+            z = U[0]
+            if b[0] > z[0] - 4 * u and b[2] < z[2] + 4 * u and b[1] > z[1] - 4 * u and b[3] < z[3] + 4 * u and (z[2] - z[0]) < 0.2 * W:
+                U[1] += E
+                break
+        else:
+            units.append([b, E])
+    cand = []
+    for b, E in units:
+        w, h = b[2] - b[0], b[3] - b[1]
+        if not 16 * u < w < 0.15 * W or h < 0.15 * w or all(lid == "unread" for lid, _ in E):
+            continue
+        F = [q for _, e in E for q in _fill_of(e, W, H)]
+        if sum(a for a, _ in F) < 0.6 * w * h:
+            continue
+        cand.append(dict(b=b, E=E, fill=max(F, key=lambda q: q[0])[1], edge=[q for _, e in E for q in _edges_of(e)]))
+    n = 0
+    while cand:
+        a = cand[0]
+        w = a["b"][2] - a["b"][0]
+        kin = [q for q in cand if abs(q["b"][3] - a["b"][3]) < 5 * u and abs(q["b"][2] - q["b"][0] - w) < 0.1 * w + 2 * u]
+        cand = [q for q in cand if q not in kin]
+        kin.sort(key=lambda q: q["b"][0])
+        if len(kin) < 3 or any(q["b"][0] < p["b"][2] for p, q in zip(kin, kin[1:])):
+            continue
+        hs = [q["b"][3] - q["b"][1] for q in kin]
+        mid = [0.5 * (q["b"][0] + q["b"][2]) for q in kin]
+        even = _even(mid, 0.08 * w + 2 * u)
+        if max(hs) < 1.25 * min(hs) or even is None:      # 높이가 다 같으면 그냥 상자들이다
+            continue
+        lined = [q for q in kin if q["edge"]]
+        if len(lined) < 0.5 * len(kin):
+            continue
+        sw = float(np.median([min(float(z["sw"]) for z in q["edge"]) for q in lined]))
+        ink = np.median([q["edge"][0]["bgr"] for q in lined], axis=0)
+        ww = float(np.median([q["edge"][0]["w"] for q in lined]))
+        low = float(np.median([q["edge"][0]["y"] + q["edge"][0]["h"] for q in lined]))
+        col = np.float64([q["fill"] for q in kin])
+        for i in range(len(kin)):                         # 거의 같은 색은 한 색으로
+            near = np.abs(col - col[i]).max(axis=1) < 14
+            col[near] = np.median(col[near], axis=0)
+        like = lined[0]["edge"][0]
+        no = max([int(e["id"][1:]) for e in lay["illustrations"] if str(e.get("id", ""))[1:].isdigit()] or [0])
+        for q, x, c in zip(kin, even, col):
+            top = float(q["edge"][0]["y"]) if q["edge"] else q["b"][1]
+            no += 1
+            kind = np.asarray(like["bgr"]).dtype
+            box = dict(x=float(x) - 0.5 * ww, y=top, w=ww, h=low - top)
+            edge = dict(like, **box, sw=sw, bgr=np.round(ink).astype(kind), id=f"g{no}.2")
+            fill = {k: v for k, v in like.items() if k not in ("sw", "stroke")}
+            fill.update(box, bgr=np.round(c).astype(kind), id=f"g{no}.1")
+            gone = {id(e) for _, e in q["E"]}
+            for L in lay.values():
+                L[:] = [e for e in L if id(e) not in gone]
+            lay["illustrations"].append(dict(type="group", id=f"g{no}", items=[fill, edge]))
+            n += 1
+    return n
+
+
+def doubled(page):
+    """더 긴 선에 그대로 얹힌 짧은 선(축의 한 토막이 한 번 더 그려진 것)을 뺀다. 뺀 수"""
+    u, n = page["W"] / 1700.0, 0
+    for lid, _, L in page["layers"]:
+        if lid != "shapes":
+            continue
+        S = [e for e in L if e["type"] == "line" and not e.get("dash") and not e.get("xf") and not e.get("deleted")]
+        for ax in (0, 1):
+            k = ("x", "y") if ax == 0 else ("y", "x")
+            R = [(min(e[k[0] + "1"], e[k[0] + "2"]), max(e[k[0] + "1"], e[k[0] + "2"]), 0.5 * (e[k[1] + "1"] + e[k[1] + "2"]), e) for e in S if abs(e[k[1] + "1"] - e[k[1] + "2"]) < 1.5 * u]
+            for a, z, t, e in R:
+                if any(q is not e and p < a + 3 * u and r > z - 3 * u and r - p > 1.5 * (z - a) and abs(v - t) < 1.5 * u and np.abs(np.asarray(q["bgr"], float) - np.asarray(e["bgr"], float)).max() < 40
+                       for p, r, v, q in R):
+                    L[:] = [q for q in L if q is not e]
+                    n += 1
+    return n

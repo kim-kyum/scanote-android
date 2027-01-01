@@ -53,7 +53,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     private fun editsFile() = page?.let { p -> doc?.let { File(p.dir(it), "edits.json") } }
     private fun indexFile() = page?.let { p -> doc?.let { File(p.dir(it), "elements.json") } }
 
-    val active get() = page != null && items.isNotEmpty()
+    val active get() = page != null && items.isNotEmpty() && pageView.mode == PageView.Mode.VECTOR
 
     init { pageView.maskProvider = { selectionMask() } }
 
@@ -63,7 +63,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         doc = d
         inside = ""
         page = if (p != null && p.done) p else null
-        edits.clear(); redo.clear()
+        edits.clear(); redo.clear(); applied = null
+        steps = if (page != null) Steps(a, page!!.dir(d)) else null
         editsFile()?.takeIf { it.exists() }?.let { f ->
             try {
                 val arr = JSONArray(f.readText())
@@ -71,9 +72,13 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             } catch (_: Exception) {
             }
         }
+        openKey = JSONArray().apply { edits.forEach { put(it) } }.toString()
         loadIndex()
         clear()
     }
+
+    private var steps: Steps? = null
+    private var openKey = "[]"          // 쪽을 열었을 때의 작업 목록
 
     private fun loadIndex() {
         try {
@@ -332,6 +337,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     private fun switchTo(mode: String, o: JSONObject, at: Int) {
         val op = pendingOp()
         val dirty = previewApplied
+        if (op != null) keepShown(seq + 1)
         openBox(mode, o, o.optString("text"), at, at)
         if (op != null || dirty) commit(op)
     }
@@ -441,7 +447,10 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             setText(styled(text, o.optJSONArray("runs"), size, o.optJSONArray("gaps")))
             contentDescription = if (mode == "cell") "표의 칸" else "글 줄"
             setOnKeyListener { _, code, ev ->   // 자판을 붙여 쓸 때: 탭 = 다음 칸
-                if (code == android.view.KeyEvent.KEYCODE_TAB && mode == "cell") { if (ev.action == android.view.KeyEvent.ACTION_DOWN) nextCell(); true } else false
+                if (ev.isCtrlPressed && (code == android.view.KeyEvent.KEYCODE_Z || code == android.view.KeyEvent.KEYCODE_Y)) {
+                    if (ev.action == android.view.KeyEvent.ACTION_DOWN) { if (code == android.view.KeyEvent.KEYCODE_Y || ev.isShiftPressed) redo() else undo() }
+                    true
+                } else if (code == android.view.KeyEvent.KEYCODE_TAB && mode == "cell") { if (ev.action == android.view.KeyEvent.ACTION_DOWN) nextCell(); true } else false
             }
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
@@ -450,11 +459,13 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
                     if (widening) return
                     usePend(s)
                     if (peMode == "para") applyIndent(s) else if (peMode == "line") post { widen() }
+                    mark(true)
                     schedulePreview()
                 }
             })
             onCursor = { refreshFmt() }
         }
+        host.clipChildren = false      // 고친 글이 줄을 바꾸면 쪽에는 글 칸 밖에도 이 글이 놓인다: 거기까지 덮어야 옛 글자가 두 번 보이지 않는다(1063)
         pe = e
         host.addView(e, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
         layoutPara()
@@ -468,6 +479,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         keyboard(e)
         buildBar()
         barStart()
+        startHistory()
     }
 
     private var widening = false
@@ -579,6 +591,10 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             s.insert(0, all.subSequence(0, from))
             for ((r, sp) in keep) s.setSpan(sp, r[0] + from, r[1] + from, android.text.Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
             e.setSelection((at + from).coerceIn(0, s.length), (end + from).coerceIn(0, s.length))
+            // 지나온 모습들도 문단째로 넓혀 둔다: 되돌려도 문단이 줄 하나로 줄지 않게
+            val wide = { q: Snap -> Snap(android.text.SpannableStringBuilder(all.subSequence(0, from)).append(q.text).append(all.subSequence(to, full.length)), q.sel + from, q.fmt) }
+            past.replaceAll { wide(it) }; future.replaceAll { wide(it) }
+            now = snap(e)
         } finally { widening = false }
         layoutPara()
         buildBar()
@@ -596,6 +612,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     }
 
     /** 막대를 맨 앞('완료')부터 보이게 */
+    private var barKey = ""
     private fun barStart() { (bar.parent as? android.widget.HorizontalScrollView)?.let { it.post { it.scrollTo(0, 0) } } }
 
     private fun layoutBox(e: EditText) {
@@ -730,7 +747,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val p = page ?: return
         if (busy) return
         val list = JSONArray().apply { edits.forEach { put(it) } }
-        busy = true
+        busy = true; applied = null
         onBusy("문단 정보를 만드는 중…")
         Engine.background({ Pipeline.applyEdits(a, p.dir(d), list) }) { r ->
             busy = false
@@ -782,10 +799,11 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { typed(st, b, c) }
-                override fun afterTextChanged(s: android.text.Editable) { usePend(s); applyIndent(s); schedulePreview() }
+                override fun afterTextChanged(s: android.text.Editable) { usePend(s); applyIndent(s); mark(true); schedulePreview() }
             })
             onCursor = { refreshFmt() }
         }
+        host.clipChildren = false      // 고친 글이 줄을 바꾸면 쪽에는 글 칸 밖에도 이 글이 놓인다: 거기까지 덮어야 옛 글자가 두 번 보이지 않는다(1063)
         pe = e
         host.addView(e, android.widget.FrameLayout.LayoutParams(10, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
         layoutPara()
@@ -797,6 +815,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         keyboard(e)
         buildBar()
         barStart()
+        startHistory()
     }
 
     /** 첫 줄 들여쓰기·내어쓰기: 모든 문단의 첫 줄은 x_first, 나머지 줄은 x_rest에서 시작 */
@@ -904,12 +923,17 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val known = items.mapTo(HashSet()) { it.optString("id") }
         val index = indexFile()
         val my = seq
+        val key = list.toString()
+        flying = key
+        val st = steps; val ok = openKey
         Engine.background({
-            Pipeline.applyEdits(a, p.dir(d), list)
-            listOf(if (shown && mine.isNotEmpty() && index != null) drawnOnPage(index, mine, known) else null)
-        }) { q ->
-            val rows = if (shown) q[0]?.takeIf { it.isNotEmpty() } ?: guess else null
-            previewing = false
+            val r = st?.apply(list, key, ok) ?: Pipeline.applyEdits(a, p.dir(d), list)
+            r to if (shown && mine.isNotEmpty() && index != null) drawnOnPage(index, mine, known) else null
+        }) { (r, q) ->
+            val rows = if (shown) q?.takeIf { it.isNotEmpty() } ?: guess else null
+            previewing = false; flying = null
+            if (page === p) applied = if (r.optBoolean("ok")) key to r else null
+            afterFlight?.let { afterFlight = null; it() }
             if (page !== p || my != seq) return@background   // 그 사이 확정된 작업이 있으면 그쪽 그림이 맞다
             if (pe != null) { pageView.reload(); onPage = rows; pe?.invalidate() }
             if (previewDirty && pe != null) { previewDirty = false; schedulePreview() }
@@ -957,6 +981,27 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     private val onLayoutChange = android.view.ViewTreeObserver.OnGlobalLayoutListener { if (pe != null) placeBar() }
     private var watching = false
 
+    /** 닫기 전에 지금 보이는 고친 글을 쪽 위에 붙들어 둔다: 저장이 끝날 때까지 옛 글로 돌아가 보이지 않게(1063) */
+    private fun keepShown(seq: Int) {
+        val e = pe as? PeEdit ?: return
+        if (!e.live || e.width <= 0) return
+        try {
+            val u = RectF(0f, 0f, e.width.toFloat(), e.height.toFloat())
+            for (r in e.cover()) u.union(r)
+            for (r in e.pieces()) u.union(r)
+            val x = e.left + e.translationX; val y = e.top + e.translationY
+            u.offset(x, y)
+            if (!u.intersect(0f, 0f, pageView.width.toFloat(), pageView.height.toFloat()) || u.width() < 2 || u.height() < 2) return
+            val l = kotlin.math.floor(u.left); val t = kotlin.math.floor(u.top)
+            val b = android.graphics.Bitmap.createBitmap((u.right - l).toInt() + 1, (u.bottom - t).toInt() + 1, android.graphics.Bitmap.Config.ARGB_8888)
+            e.isCursorVisible = false
+            e.setSelection(e.text.length)
+            e.draw(android.graphics.Canvas(b).apply { translate(x - l, y - t) })
+            val p = pageView.toPagePoint(l, t); val q = pageView.toPagePoint(l + b.width, t + b.height)
+            pageView.hold(b, RectF(p[0], p[1], q[0], q[1]), seq)
+        } catch (_: Throwable) {}
+    }
+
     private fun closePara() {
         pageView.removeCallbacks(previewRun)
         val e = pe ?: return
@@ -975,7 +1020,9 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val txt = e.text.toString().replace("\r", "")
         val op = if (apply && dirty(txt)) opFor(txt) else null
         val shown = previewApplied
-        previewApplied = false; previewDirty = false; onPage = null
+        previewDirty = false
+        if (op != null) keepShown(seq + 1)
+        previewApplied = false; onPage = null
         closePara()
         buildBar()
         if (op == null) {
@@ -1033,22 +1080,111 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         return (0 until m.length()).mapNotNull { item(m.getString(it)) }
     }
 
+    /** 고른 것을 품은 바로 위의 묶음(1063, 사용자: "상위 그룹이 있으면 그 상위 그룹 선택"): 조각 → 묶음 → 그림, 글 → 글상자 → 테두리 상자.
+     *  어떤 종류의 묶음이든 '지금 고른 것을 모두 품으면서 가장 작은 것'이 한 단계 위다. 없으면 null */
+    private fun upper(s: JSONObject): JSONObject? {
+        if (s.optString("kind") == "cells") return item(s.optString("id"))
+        val kids = HashMap<String, MutableList<String>>()
+        for (q in items) q.optString("parent").let { if (it.isNotEmpty()) kids.getOrPut(it) { mutableListOf() }.add(q.optString("id")) }
+        fun leaves(o: JSONObject): Set<String> {
+            val m = o.optJSONArray("members")
+            val ids = if (m != null) (0 until m.length()).map { m.getString(it) } else listOf(o.optString("id"))
+            return ids.flatMap { kids[it] ?: listOf(it) }.toSet()
+        }
+        val mine = leaves(s)
+        val all = ArrayList<JSONObject>()
+        for (id in kids.keys) item(id)?.let { all += it }
+        for (q in members(s)) mateSel(q)?.let { all += it }
+        for (o in objs) objSel(o.optString("id"))?.let { all += it }
+        for (b in blocks) {
+            all += blockSel(b)
+            b.optString("frame").let { if (it.isNotEmpty()) frameSel(it)?.let { f -> all += f } }
+        }
+        return all.map { it to leaves(it) }.filter { (_, l) -> l.size > mine.size && l.containsAll(mine) }.minByOrNull { it.second.size }?.first
+    }
+
+    private fun goUp() {
+        val s = sel ?: return
+        val u = upper(s) ?: return
+        ra = 0; rb = 0
+        groupMode = true; inside = ""
+        if (u.optString("kind") == "block") unit = Unit_.BLOCK
+        select(u)
+    }
+
     private fun isGroupSel() = sel?.has("members") == true
     private fun isDrawing() = sel?.optString("kind").let { it == "obj" || it == "mates" }
 
-    fun canUndo() = edits.isNotEmpty() && !busy
-    fun canRedo() = redo.isNotEmpty() && !busy
+    // 되돌리기(1063, 사용자: "저장되기 전에도 뒤로가기가 활성화되면 좋겠어"): 글을 고치는 중에는 그 안에서 한 걸음씩, 다 되돌리면 앞서 저장한 작업으로.
+    // 저장하는 중에도 눌린다 — 엔진은 늘 가장 나중 목록만 적용하므로 기다릴 까닭이 없다.
+    private class Snap(val text: android.text.SpannableStringBuilder, val sel: Int, val fmt: String)
+    private val past = ArrayList<Snap>()
+    private val future = ArrayList<Snap>()
+    private var now: Snap? = null
+    private var typedLast = 0L
+    private var rewinding = false
+    var onHistory: (() -> Unit)? = null
+    private var undoView: View? = null
+    private var redoView: View? = null
+    private fun fadeHistory() { undoView?.alpha = if (canUndo()) 1f else 0.35f; redoView?.alpha = if (canRedo()) 1f else 0.35f; onHistory?.invoke() }
+
+    private fun snap(e: EditText) = Snap(android.text.SpannableStringBuilder(e.text).also { android.view.inputmethod.BaseInputConnection.removeComposingSpans(it) },
+        maxOf(0, e.selectionEnd), peFmt.toString())
+
+    /** 글 칸을 새로 열었을 때 */
+    private fun startHistory() { past.clear(); future.clear(); now = pe?.let { snap(it) }; typedLast = 0L; fadeHistory() }
+
+    /** 글 칸에서 무엇이 바뀐 뒤. 이어서 친 글자는 한 걸음으로 묶는다(잠깐 쉬거나 낱말이 끝나면 새 걸음) */
+    private fun mark(typing: Boolean) {
+        val e = pe ?: return
+        if (rewinding || widening) return
+        val was = now ?: return
+        val t = android.os.SystemClock.uptimeMillis()
+        val more = typing && past.isNotEmpty() && t - typedLast < 900 && (was.sel == 0 || !was.text.getOrElse(was.sel - 1) { 'x' }.isWhitespace())
+        if (!more) { past.add(was); if (past.size > 200) past.removeAt(0) }
+        now = snap(e); future.clear()
+        typedLast = if (typing) t else 0L
+        fadeHistory()
+    }
+
+    private fun rewind(from: ArrayList<Snap>, to: ArrayList<Snap>) {
+        val e = pe ?: return
+        val s = from.removeAt(from.size - 1)
+        now?.let { to.add(it) }
+        now = s; typedLast = 0L; pend.clear()
+        rewinding = true
+        try {
+            peFmt = JSONObject(s.fmt)
+            e.setText(android.text.SpannableStringBuilder(s.text))
+            e.setSelection(s.sel.coerceIn(0, e.text.length))
+        } finally { rewinding = false }
+        layoutPara(); schedulePreview(); refreshFmt()
+        fadeHistory()
+    }
+
+    fun canUndo() = pe != null && past.isNotEmpty() || edits.isNotEmpty()
+    fun canRedo() = if (pe != null && past.isNotEmpty()) future.isNotEmpty() else pe != null && future.isNotEmpty() || redo.isNotEmpty()
 
     fun undo() {
-        if (pe != null) { finishPara(false); return }   // 문단 고치는 중이면 되돌리기 = 그 고치기 취소
-        if (!canUndo()) return
+        if (pe != null) {
+            if (past.isNotEmpty()) { rewind(past, future); return }
+            finishPara(false)
+        }
+        if (edits.isEmpty()) return
         redo.add(edits.removeAt(edits.size - 1))
+        afterCommit = null; pageView.dropHeld()
         commit(null)
     }
 
     fun redo() {
-        if (!canRedo()) return
+        if (pe != null) {
+            if (future.isNotEmpty()) { rewind(future, past); return }
+            if (past.isNotEmpty()) return
+            finishPara(false)
+        }
+        if (redo.isEmpty()) return
         edits.add(redo.removeAt(redo.size - 1))
+        afterCommit = null; pageView.dropHeld()
         commit(null)
     }
 
@@ -1203,11 +1339,11 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val e = pe ?: return
         val r = fmtRange()
         if (r == null) pend[k] = v to face
-        else { Fmt.set(e.text, r[0], r[1], k, v, face) { pageView.viewScale() }; e.requestLayout(); schedulePreview() }
+        else { Fmt.set(e.text, r[0], r[1], k, v, face) { pageView.viewScale() }; e.requestLayout(); mark(false); schedulePreview() }
         refreshFmt()
     }
 
-    private fun refreshFmt() { for ((v, on) in fmtViews) Ui.setActive(v, on()) }
+    private fun refreshFmt() { for ((v, on) in fmtViews) { Ui.setActive(v, on()); if (!on() && v is android.widget.Button) plain(v) } }
 
     /** 고른 글(낱말·줄·글상자·칸)에 바로 입힌다. f: 문단 모양을 적는 일 */
     private fun styleSel(k: String, v: Any?, f: ((JSONObject) -> Unit)?) {
@@ -1360,11 +1496,11 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             val p = paraOfLine(id)
             if (p != null && p.optInt("lines") > 1) {
                 val at = offsetIn(p, id, pe?.selectionStart ?: 0)
-                thenDo { paraOfLine(id)?.let { q -> openParas(listOf(q), at, at); f(peFmt); layoutPara(); schedulePreview() } }
+                thenDo { paraOfLine(id)?.let { q -> openParas(listOf(q), at, at); f(peFmt); mark(false); layoutPara(); schedulePreview() } }
                 return
             }
         }
-        f(peFmt); layoutPara(); schedulePreview()
+        f(peFmt); mark(false); layoutPara(); schedulePreview()
     }
 
     private fun paraPopup(anchor: View, cell: Boolean, get: (String) -> Any?, put: ((JSONObject) -> Unit) -> Unit) {
@@ -1697,6 +1833,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     }
 
     private fun select(it: JSONObject) {
+        if (pageView.mode != PageView.Mode.VECTOR) { clear(); return }     // 저장이 끝나기 전에 스캔으로 넘어갔다(1063)
         sel = it
         val rects = mutableListOf<RectF>()
         if (it.optString("kind") == "text") {
@@ -1829,37 +1966,50 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         // 옮기기는 놓은 자리에 그림이 이미 보이므로(PageView가 새 그림이 올 때까지 붙잡아 둔다) '고치는 중'을 띄우지 않고 조용히 저장한다
         val quiet = op != null && (op.optString("op") == "move" ||
             (op.optString("op") == "multi" && op.optJSONArray("ops")?.optJSONObject(0)?.optString("op") == "move"))
-        if (!quiet && pe == null) onBusy("고치는 중…")   // 다음 줄로 커서를 옮긴 채 저장할 때는 조용히
+        // 고친 모습은 이미 보이므로 오래 걸릴 때만 알린다. 다음 줄로 커서를 옮긴 채 저장할 때는 조용히
+        pageView.removeCallbacks(busyNote)
+        if (!quiet && pe == null) pageView.postDelayed(busyNote, 1200)
         // 엔진은 늘 작업 목록 전체를 처음부터 적용한다 → 앞 작업이 도는 동안 들어온 것은 가장 나중 목록 하나만 돌리면 된다
         // (전에는 끌 때마다 한 번씩 줄을 서서, 연달아 옮기면 몇 초씩 밀렸다)
-        queued = Job(p.dir(d), p, list, keepId, my, op != null)
+        queued = Job(p.dir(d), p, list, keepId, my, op != null, list.toString())
         if (!running) runQueued()
     }
 
-    private class Job(val dir: java.io.File, val page: Page, val list: JSONArray, val keepId: String?, val seq: Int, val hasOp: Boolean)
+    private class Job(val dir: java.io.File, val page: Page, val list: JSONArray, val keepId: String?, val seq: Int, val hasOp: Boolean, val key: String)
+    private val busyNote = Runnable { if (busy && pe == null) onBusy("저장하는 중…") }
     private var queued: Job? = null
     private var running = false
     /** 옮기는 중(손가락이 아직 화면에)에 끝난 작업의 '다시 고르기' — 놓은 뒤에 한다 */
     private var reselectAfterDrag: (() -> Unit)? = null
 
+    // 미리 보기가 이미 만든 결과: 같은 목록이면 저장할 때 다시 만들지 않는다(1063, 사용자: "수정이 바로바로 안되는데?")
+    private var applied: Pair<String, JSONObject>? = null
+    private var flying: String? = null
+    private var afterFlight: (() -> Unit)? = null
+
     private fun runQueued() {
         val j = queued ?: return
-        queued = null
         running = true
-        Engine.background({ Pipeline.applyEdits(a, j.dir, j.list) }) { r ->
+        if (previewing && flying == j.key) { afterFlight = { runQueued() }; return }      // 지금 만들고 있는 것이 바로 이것이다
+        queued = null
+        val have = applied?.takeIf { it.first == j.key && page === j.page }?.second
+        val st = steps.takeIf { page === j.page }; val ok = openKey
+        Engine.background({ have ?: st?.apply(j.list, j.key, ok) ?: Pipeline.applyEdits(a, j.dir, j.list) }) { r ->
             running = false
+            if (page === j.page) applied = if (r.optBoolean("ok")) j.key to r else null
             if (queued != null) { runQueued(); return@background }   // 더 새 목록이 있다 — 이 결과는 건너뛴다
             busy = false
-            onBusy(null)
+            pageView.removeCallbacks(busyNote); onBusy(null)
             if (page !== j.page) return@background
             if (!r.optBoolean("ok")) {
+                pageView.dropHeld()
                 Ui.toast(a, "고치지 못했어요: " + r.optString("error"))
             } else if ((r.optJSONArray("failed")?.length() ?: 0) > 0 && j.hasOp) {
                 Ui.toast(a, "이 작업은 적용되지 않았어요")
             }
             if (j.seq != seq) return@background
             loadIndex()
-            pageView.reload()
+            pageView.reload(j.seq)
             if (pe != null) { relocate(); return@background }
             afterCommit?.let { afterCommit = null; it(); return@background }
             val keepId = j.keepId
@@ -1910,7 +2060,11 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         if (pe != null) {   // 글 고치는 중
             bar.visibility = View.VISIBLE
             fun chip(t: String, on: Boolean, f: () -> Unit) = bar.addView(plain(Ui.chip(a, t, on) { f() }), Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
-            bar.addView(Ui.button(a, "완료", 0) { finishPara(true) }, Ui.lp().apply { marginEnd = Ui.dpi(a, 8) })
+            bar.addView(Ui.button(a, "완료", 0) { finishPara(true) }, Ui.lp().apply { marginEnd = Ui.dpi(a, 6) })
+            // 아래 도구 줄의 되돌리기는 자판에 가려진다 → 여기에도(1063, 사용자: "저장되기 전에는 뒤로가기가 안 눌리는데")
+            undoView = Ui.icon(a, R.drawable.ic_undo, "되돌리기", 40) { undo() }.also { bar.addView(it) }
+            redoView = Ui.icon(a, R.drawable.ic_redo, "다시 하기", 40) { redo() }.also { bar.addView(it, Ui.lp().apply { marginEnd = Ui.dpi(a, 6) }) }
+            fadeHistory()
             fmtBar(::curFmt, ::putFmt, true)
             chip("문단 모양", false) { paraPopup(bar.findViewWithTag<View>("para") ?: bar, peMode == "cell", ::curPara, ::putPara) }
             bar.getChildAt(bar.childCount - 1).tag = "para"
@@ -1935,6 +2089,8 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         }
         bar.visibility = View.VISIBLE
         val kind = s.optString("kind")
+        val key = kind + s.optString("id") + s.optString("block")
+        if (key != barKey) { barKey = key; barStart() }        // 새로 고르면 도구 줄은 처음부터(밀어 둔 자리에 남아 '상위 그룹'이 가려졌다)
         if (kind == "cells") { cellBar(s); return }
         val label = when (kind) {
             "block" -> "글상자 (${members(s).size}줄)"
@@ -1976,6 +2132,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             bar.addView(if (nar || res == R.drawable.ic_close) Ui.icon(a, res, d, 40, f)
                 else Ui.labeled(a, res, short, d, danger = res == R.drawable.ic_delete, onClick = f))
         }
+        if (upper(s) != null) chip("상위 그룹", false) { goUp() }
         val inBlock = kind == "block" || kind == "frame" || s.optString("block", "").isNotEmpty()
         if (kind == "text" || kind == "block" || kind == "frame") {
             chip("글자", unit == Unit_.CHAR) { unit = Unit_.CHAR; reselect() }

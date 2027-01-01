@@ -715,10 +715,14 @@ class _Converter:
         elif tag == "text":
             self.text(el, inh)
 
-    def add_page(self, svg_path, ink=None, scan_path=None):
+    def add_page(self, svg_path, ink=None, scan_path=None, size=None):
         """한 쪽을 더한다. scan_path를 주면 재구성 대신 그 사진을 바탕으로 쓴다(크기는 SVG의 viewBox에 맞춤).
         ink는 필기 자료(dict 또는 JSON 파일 경로) — 맨 위에 벡터로 그린다."""
-        root = ET.parse(svg_path).getroot()
+        if svg_path:
+            root = ET.parse(svg_path).getroot()
+        else:          # 스캔만(size: 쪽의 화소 크기): 짧은 변을 A4 너비로(1063)
+            k = 595.28 / min(size)
+            root = {"viewBox": f"0 0 {size[0]} {size[1]}", "width": f"{size[0] * k:.2f}pt", "height": f"{size[1] * k:.2f}pt"}
         vb = [float(v) for v in re.split(r"[\s,]+", (root.get("viewBox") or "").strip()) if v]
         if len(vb) != 4:
             vb = [0, 0, _num(root.get("width"), 595), _num(root.get("height"), 842)]
@@ -884,7 +888,7 @@ def pages_to_pdf(pages, pdf_path, faces, title=None):
     scan을 주면 그 쪽은 재구성 대신 보정한 원본 사진을 바탕으로 쓴다."""
     c = _Converter(FontResolver(faces))
     for p in pages:
-        c.add_page(p["svg"], p.get("ink"), p.get("scan"))
+        c.add_page(p.get("svg"), p.get("ink"), p.get("scan"), p.get("size"))
     return c.save(pdf_path, title)
 
 

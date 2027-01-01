@@ -826,6 +826,38 @@ def _wide(texts, pools, gray, W, H, read, F, sizes, known):
     return said
 
 
+def _slid(texts, b, c, gray, F, small):
+    """줄이 제자리보다 오른쪽에 놓여 첫 글자의 잉크가 삐져나온 것인가: 그 글자를 또 넣으면 '++50°', '22차 지필평가'가 된다(1063).
+    그 글자부터 줄 끝까지의 잉크에 줄을 다시 맞춘다. 맞춘 줄의 글 또는 None"""
+    H, W = gray.shape
+    for e in texts:
+        t, z = e["text"].strip(), e["size"]
+        if e.get("rot") or len(t) < 2 or not (c == t[0] or c in "+" and t[0] in "-−·") or abs((b[1] + b[3]) / 2 - e["y"] + 0.35 * z) > 0.35 * z \
+                or not (b[0] + 0.1 * z < e["x"] < b[2] + 0.3 * z):
+            continue
+        y0, y1, x1 = int(max(0, e["y"] - 0.95 * z)), int(min(H, e["y"] + 0.25 * z)), int(min(W, edit._right(e) + 0.7 * z))
+        on = (gray[y0:y1, b[0]:x1] < 178)
+        col, x, last = on.any(0), 0, 0
+        while x < len(col) and x - last < max(0.5 * z, 4):
+            last = x if col[x] else last
+            x += 1
+        rows = np.flatnonzero(on[:, :last + 1].any(1))
+        if not len(rows):
+            continue
+        q = (b[0], y0 + int(rows[0]), b[0] + last + 1, y0 + int(rows[-1]) + 1)
+        ink = _soft(gray, q)
+        one = _seat(ink, q, c + t[1:], [e["face"]], small)
+        if one is None or one[0] < 0.55:                   # 굵기는 바꾸지 않는다
+            one = _seat(ink, q, c + t[1:], [f for f in F if f.weight == e["face"].weight], small)
+        two = _seat(ink, q, c + t, [e["face"]], small)
+        if one is None or one[0] < 0.55 or two is not None and two[0] > one[0]:
+            continue
+        m, f, size, g, ws = one
+        e.update(text=c + t[1:], x=float(q[0] - g[0] / 200 * size), y=float(q[3] - g[3] / 200 * size), size=float(size), face=f, wsp=float(ws), fit=None)
+        return e["text"]
+    return None
+
+
 def words(texts, maths, images, pools, gray, u, W, H, read, S):
     """놓은 글 목록"""
     e0 = leftovers._body(texts)
@@ -874,6 +906,12 @@ def words(texts, maths, images, pools, gray, u, W, H, read, S):
         if low >= 0.9 and re.fullmatch("[가-힣]", c) and _tail(texts, b, c, whole, pools, W, H):
             said.append(c)
             continue
+        if len(c) == 1:
+            k = _slid(texts, b, c, gray, F, small)
+            if k:
+                said.append("제자리로 " + k)
+                _drop(pools, whole, W, H)
+                continue
         if len(c) == 1 or w < 1.15 * s and len(c) < 3 and conf < 90:
             r = _lone(ink, b, c, F, small, texts)
             if r is None and len(g) > 1 and len(c) == 1:   # 옆의 테두리 부스러기가 함께 묶였다: 가장 큰 덩어리만

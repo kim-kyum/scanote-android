@@ -233,5 +233,24 @@ e = [T("두 근을 α, b라 할 때 α의 값", 100, 100)]
 slips.run(e, [F("y = a x + b", 100, 300)[0]], font, S)
 check("근으로 쓴 α는 그대로", e[0]["text"].count("α") == 2, e[0]["text"])
 
+# 실험 과정 ①~⑤: ⑤ 글 속의 '①~④'는 번호를 말한 것이지 선지가 아니다(1063)
+L = [T(t, 100, 300 + 58 * k, face=serif) for k, t in enumerate(["① 비커에 물을 넣는다.", "② 각설탕을 넣는다.", "③ 시간을 잰다.", "④ 세 번 되풀이한다.", "⑤ 온도를 바꾸어 ①~④를 되풀이한다."])]
+g = texts(group(page(L)))
+check("글 속에 번호가 든 ⑤도 같은 묶음", len(g) == 1, g)
+check("선지가 여럿 든 줄은 나누어 보지 않는다", questions._several("① 1  ② 2") and not questions._several("⑤ 온도를 바꾸어 ①~④를 되풀이한다."))
+
+L = [T("①", 100, 300), T("비커에 물을 넣는다.", 146, 300), T("② 각설탕을 넣는다.", 100, 358), T("③", 100, 416), T("시간을 잰다.", 146, 416), T("④ 세 번 되풀이한다.", 100, 474)]
+r = [edit._right(e) for e in L]
+p = group(page(L))
+E = {e["text"]: e for e in p["layers"][2][2]}
+check("번호 뒤 글의 왼쪽 끝이 같다", all(abs(E[t]["x"] - 146) < 0.5 for t in ("각설탕을 넣는다.", "세 번 되풀이한다.")) and abs(edit._right(E["세 번 되풀이한다."]) - r[5]) < 0.5 and len(texts(p)) == 1, [(t, e["x"]) for t, e in E.items()])
+
+# 되살린 'ㄱ.'(글상자가 없는 글)도 <보기> 상자 속 ㄴ.·ㄷ.과 한 글상자(1063)
+L = [T("ㄱ.", 120, 500), T("첫째 설명이다.", 165, 500), T("ㄴ. 둘째 설명이다.", 120, 555), T("ㄷ. 셋째 설명이다.", 120, 610)]
+p = page(L)
+p["blocks"] = [dict(id=f"b{i}", members=[L[i]["id"]], frame="s5", cell=None) for i in (1, 2, 3)]
+g = texts(group(p))
+check("되살린 ㄱ.도 ㄴ.·ㄷ.과 한 묶음", len(g) == 1, g)
+
 print("틀린 것", bad)
 sys.exit(1 if bad else 0)

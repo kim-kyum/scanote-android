@@ -181,6 +181,16 @@ class PageView(ctx: Context) : View(ctx) {
 
     fun isDragging() = selDragging || selScaling
 
+    // 글을 고치고 닫은 자리(1063): 저장이 끝나 새 쪽 그림이 올 때까지 고친 글을 그대로 보여 준다(그동안 옛 글로 돌아가 보였다)
+    private class Held(val bmp: Bitmap, val at: RectF, val seq: Int)
+    private val held = mutableListOf<Held>()
+    private var heldUpto = -1
+
+    /** [bmp]를 쪽 좌표 [at]에 붙들어 둔다. seq번째 저장의 그림이 오면 걷는다 */
+    fun hold(bmp: Bitmap, at: RectF, seq: Int) { held += Held(bmp, RectF(at), seq); invalidate() }
+    fun dropHeld() { held.clear(); heldUpto = -1; invalidate() }
+    private fun releaseHeld() { if (heldUpto >= 0) { held.removeAll { it.seq <= heldUpto }; heldUpto = -1; invalidate() } }
+
     // 크기 바꾸기: 오른쪽 아래 손잡이를 끈다. 왼쪽 위 귀퉁이는 제자리
     private var selScaling = false
     private var scaleK = 1f
@@ -380,14 +390,15 @@ class PageView(ctx: Context) : View(ctx) {
         strokes = ink
         undoStack.clear(); redoStack.clear()
         clearSelection()
-        selDragging = false; clearGhost()
+        selDragging = false; clearGhost(); dropHeld()
         fitted = false
         setMode(mode, force = true)
     }
 
     /** 같은 쪽의 파일이 바뀌었을 때(편집 뒤) 다시 읽는다. 확대 상태는 그대로 둔다. */
-    fun reload() {
+    fun reload(saved: Int = -1) {
         keepView = true
+        if (saved >= 0) heldUpto = saved
         if (selDragging) reloadedDuringDrag = true   // 끄는 중: 떠 둔 그림은 그대로, 놓은 뒤의 저장이 끝날 때 지운다
         else if (ghostHold) ghostWaitRender = true   // 옮긴 그림은 새 쪽 그림이 올 때까지
         setMode(mode, force = true)
@@ -441,6 +452,7 @@ class PageView(ctx: Context) : View(ctx) {
                 if (old != null && old !== bmp) old.recycle()
                 // 확대 타일을 그릴 보기면 타일이 올 때 지운다(아니면 타일은 오지 않으므로 지금)
                 if (ghostWaitRender && !needsTile()) clearGhost()
+                if (!needsTile()) releaseHeld()
                 if (md == Mode.PHOTO) {
                     viewW = w; viewH = h
                 } else {
@@ -583,6 +595,7 @@ class PageView(ctx: Context) : View(ctx) {
                         if (token == loadToken && mm == m) {
                             tile = t; tileMatrix = mm
                             if (ghostWaitRender) clearGhost()
+                            releaseHeld()
                             invalidate()
                         } else t.recycle()
                     }
@@ -1222,6 +1235,7 @@ class PageView(ctx: Context) : View(ctx) {
         if (t != null && tileMatrix == m && !t.isRecycled) {
             c.save(); c.clipRect(vr); c.drawBitmap(t, 0f, 0f, null); c.restore()
         }
+        if (mode == Mode.VECTOR) for (h in held) { val d = RectF(h.at); m.mapRect(d); c.drawBitmap(h.bmp, null, d, bmpPaint) }
         if (mode == Mode.PHOTO || (covers.isEmpty() && ghostBmp == null)) return
         c.save(); c.clipRect(vr)
         for (cv in covers) {   // 원래 자리들을 비우고(고른 요소의 픽셀만, 또는 상자째)

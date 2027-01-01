@@ -44,6 +44,7 @@ from xml.sax.saxutils import escape, quoteattr
 import cv2
 import armsafe  # noqa: F401  폰에서만 꺼지던 계산을 바꿔 둔다. 다른 엔진 파일보다 먼저
 import numpy as np
+import turn
 from PIL import Image, ImageDraw, ImageFont, features
 
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")  # Tesseract: 작은 그림은 단일 스레드가 더 빠르고, 여러 개를 동시에 돌리기 좋다
@@ -74,8 +75,17 @@ def beat():
         progress(_said[0], _said[1])
 
 
+STAGES = {}   # 단계마다 걸린 시간(초): 진행 막대의 처음 값을 정할 때 본다(1063)
+_stage = ["준비", 0.0]
+
+
 def progress(frac, label=""):
-    _said[:] = [frac, label, time.time()]
+    t_ = time.time()
+    if label != _stage[0]:
+        if _stage[1]:
+            STAGES[_stage[0]] = round(STAGES.get(_stage[0], 0) + t_ - _stage[1], 2)
+        _stage[:] = [label, t_]
+    _said[:] = [frac, label, t_]
     if PROGRESS is not None:
         try:
             PROGRESS(float(min(1.0, max(0.0, frac))), label)
@@ -1876,6 +1886,32 @@ def flatten_illumination(img):
     return np.clip(out, 0, 255, out=out).astype(np.uint8)
 
 
+def light_flat(img):
+    """이미 편 그림(불러온 PDF)의 조명 고르기(1063). 종이가 흰 데는 사진과 똑같이 고르지만, 꾸민 바탕(노란 머리말, 전면 사진)은
+    그대로 둔다: 바탕색을 그늘로 보고 나누면 노랑이 하얗게 날아가며 글자까지 가늘어졌다"""
+    import backdrop
+    h, w = img.shape[:2]
+    k = min(1.0, 1000 / w)
+    s = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    px = s.reshape(-1, 3)[::7].astype(np.float32)
+    pale = px[(px.min(1) > 170) & (np.ptp(px, axis=1) < 26)]                        # 종이색: 밝고 색 기운 없는 것
+    paper = np.percentile(pale, 75, axis=0) if len(pale) > 0.03 * len(px) else np.float32([255, 255, 255])
+    v = s.shape[1] / 1654.0
+    z = np.clip(s / np.maximum(paper, 1) * 255, 0, 255).astype(np.uint8)
+    keep = backdrop.region(z, backdrop._base(z, v), v, 16)
+    if keep is None:
+        return flatten_illumination(img)
+    if 1 - keep.mean() < 0.12:
+        return img.copy()
+    a = np.clip(cv2.GaussianBlur(cv2.dilate(keep, np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), 1.5), 0, 1)
+    a = cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
+    rest = img.copy()                                                            # 종이 밝기는 흰 데에서만 잰다
+    m = cv2.resize(cv2.dilate(keep, np.ones((5, 5), np.uint8)), (w, h), interpolation=cv2.INTER_NEAREST) > 0
+    rest[m] = np.clip(paper, 0, 255).astype(np.uint8)
+    own = np.clip(img.astype(np.float32) / np.maximum(paper, 1) * 255, 0, 255)      # 사진의 흰 데가 둘레의 흰 종이와 이어지게
+    return np.clip(flatten_illumination(rest).astype(np.float32) * (1 - a) + own * a, 0, 255).astype(np.uint8)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 2. 색 면 분할
 # ─────────────────────────────────────────────────────────────────────────────
@@ -3203,6 +3239,8 @@ def _glyph(f, ch):
 
 def render_ref(face, text, lang=None, size=REF):
     """기준 크기로 한 줄을 그린다. (잉크 배열 0..1, 배열 원점의 '글자 원점(왼쪽·기준선)' 기준 좌표)"""
+    if turn._busy:
+        turn.breathe()
     f = face.pil(size)
     l, t, r, b = t_bbox(f, text, lang)
     if r - l < 2 or b - t < 2:
@@ -3447,7 +3485,7 @@ class LineFit:
         arr, off = r[0], r[1]
         sh, sw = self.H / arr.shape[0], self.W / arr.shape[1]
         best = -1.0
-        if abs(math.log(sw / sh)) < 0.25:  # 가설 1: 글꼴 본래 간격 그대로 → 줄 폭으로 크기를 정한다(높이보다 훨씬 정확)
+        if sw < sh or abs(math.log(sw / sh)) < 0.25:  # 가설 1: 글꼴 본래 간격 그대로 → 줄 폭으로 크기를 정한다(높이보다 훨씬 정확)
             best = self._eval(arr, off, None, sw, 0.0, small, unit=unit)[0]
         if self.nsp and sw > 1.03 * sh:  # 가설 2: 공백이 늘어난 줄(양쪽 정렬 등) → 높이로 크기, 남는 폭은 공백에
             cuts = self.ref(face, unit)[2]
@@ -3462,11 +3500,12 @@ class LineFit:
             return None
         arr, off, cuts = r
         sh, sw = self.H / arr.shape[0], self.W / arr.shape[1]
-        s0 = sw if (not self.nsp or abs(math.log(sw / sh)) < 0.08) else sh
+        # 높이로 정한 크기가 줄보다 넓어지면 높이가 부푼 것이다(비스듬한 줄, 옆줄의 획): 교과서 11쪽의 본문이 1.5배로 커졌다(1063) → 폭으로
+        s0 = sw if (not self.nsp or sw < sh or abs(math.log(sw / sh)) < 0.08) else sh
         # 시작점은 두 군데: 폭으로 정한 크기와 높이로 정한 크기. 한쪽만 보면 양쪽 정렬한 줄에서 엉뚱한 봉우리에 갇혀
         # 맞는 글꼴의 점수가 .5로 나오고(제자리는 .75) 그 줄만 다른 글꼴이 됐다
         first = [s0 * (1 + 0.03 * q) for q in (-2, -1, 0, 1, 2)]
-        if self.nsp:
+        if self.nsp and sw > 0.9 * sh:
             for q in (-1, 0, 1):
                 s = (sh if s0 == sw else sw) * (1 + 0.03 * q)
                 if min(abs(math.log(s / v)) for v in first) > 0.012:
@@ -3547,6 +3586,8 @@ class LineFit:
                 c, d = max(0, P - q - 3), min(scan.shape[0], P - q + t.shape[0] + 4)
                 if b - a < t.shape[1] or d - c < t.shape[0]:
                     continue
+                if turn._busy:
+                    turn.breathe()
                 _, v, _, loc = cv2.minMaxLoc(cv2.matchTemplate(scan[c:d, a:b], np.ascontiguousarray(t), cv2.TM_CCORR))
                 dot += v
                 shift += 0.5 * (a + loc[0] - x0)   # 앞 낱말이 밀린 만큼 다음 낱말도 밀렸다고 본다
@@ -6366,6 +6407,19 @@ def regularize_layout(texts, u, stats, blocks=()):
             else:
                 clusters.append(cur); cur = [i]
         clusters.append(cur)
+    # 위아래로 붙은 줄들이 저희끼리는 나란한데 무리의 자리와 뚜렷이 다르면 따로 선 단이다(1063): 시험지 왼쪽 위 칸의 세 줄이
+    # 아래 본문의 들여쓰기로 끌려가 첫 글자가 삐져나왔고, 그것을 빠진 글자로 알고 또 넣어 '22차 지필평가'가 됐다
+    own = []
+    for c in clusters:
+        cx, run = float(np.median(xs[c])), []
+        for i in sorted(c, key=lambda i: els[i]["y"]) + [None]:
+            if run and (i is None or els[i]["y"] - els[run[-1]]["y"] > 2.5 * em or abs(xs[i] - xs[run[-1]]) > 0.15 * em):
+                if 2 <= len(run) < len(c) and abs(float(np.median(xs[run])) - cx) > 0.2 * em:
+                    own.append(run)
+                    c[:] = [j for j in c if j not in run]
+                run = []
+            run.append(i)
+    clusters = [c for c in clusters if c] + own
     n_ind, levels = 0, 0
     for c in clusters:
         if len(c) < 2:
@@ -8258,7 +8312,8 @@ def place_formulas(flat, labels, u, stats):
     if mb is None or not font:
         return []
     import math_ocr
-    light, vote, alts = math_ocr.light_font(font), [], {}
+    import math_rows
+    light, spots, alts = math_ocr.light_font(font), [], {}
     H, W = labels.shape
     t0 = time.time()
     try:
@@ -8276,6 +8331,21 @@ def place_formulas(flat, labels, u, stats):
         sym = [((c_[1] + c_[2]) / 2, c_[3], c_[0]) for c_ in pg_ if not _is_hangul(c_[0])]
     except Exception as e:
         log(f"    (한글 자리 읽기 실패: {type(e).__name__})")
+    on_ = labels > 0
+    try:                                                   # 형광·색 바탕 위의 식: 바탕까지 한 덩이로 보지 않게 바탕보다 짙은 획만
+        g4 = cv2.cvtColor(cv2.resize(flat, (max(8, W // 4), max(8, H // 4)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        bg_ = cv2.resize(cv2.medianBlur(cv2.morphologyEx(g4, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)), 9), (W, H), interpolation=cv2.INTER_LINEAR).astype(np.int16)
+        on_ &= (bg_ >= 246) | (cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.int16) < bg_ - 40)
+    except Exception as e:
+        log(f"    (식의 바탕 가르기 실패: {type(e).__name__})")
+    if boxes and han:
+        try:
+            import math_rows
+            boxes, n_ = math_rows.fix(boxes, on_, han, sym, u)
+            if n_:
+                log(f"    수식 상자 {n_}개를 한 줄 전체로 고침")
+        except Exception as e:
+            log(f"    ! 수식 줄 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     add = []
     if han:
         # 획은 토막 나기도(가는 글자) 첨자와 붙기도(진한 글자) 한다 → 잉크를 세 가지로 보고 모두 모은다
@@ -8313,7 +8383,7 @@ def place_formulas(flat, labels, u, stats):
         m_ = int(12 * u)
         X0, Y0 = max(0, int(x1) - m_), max(0, int(y1) - m_)
         X1, Y1 = min(W, int(math.ceil(x2)) + m_), min(H, int(math.ceil(y2)) + m_)
-        raw = (labels[Y0:Y1, X0:X1] > 0).astype(np.uint8)
+        raw = ((labels[Y0:Y1, X0:X1] > 0) & on_[Y0:Y1, X0:X1]).astype(np.uint8)
         n_, cc_, st_, _ = cv2.connectedComponentsWithStats(raw, 8)
         inner_ = np.zeros_like(raw)
         bx0, by0, bx1, by1 = int(x1) - X0 - 2, int(y1) - Y0 - 2, int(math.ceil(x2)) - X0 + 2, int(math.ceil(y2)) - Y0 + 2
@@ -8373,6 +8443,12 @@ def place_formulas(flat, labels, u, stats):
             continue
         if not tex:
             continue
+        if r"\beta" in tex:
+            import formula
+            tex = formula.greek(tex)
+        tex, ink = math_rows.trim(tex, ink, u)
+        ys, xs = np.nonzero(ink)
+        ix0, ix1, iy0, iy1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
         brace = lost_brace(re.sub(r"(\s*(\\[,;:!]|[,.;]|\\quad|\\qquad))+\s*$", "", tex), cv2.cvtColor(flat[Y0:Y1, X0:X1], cv2.COLOR_BGR2GRAY), ink)
         if brace:
             tex, ink = brace[0], ink | brace[1]
@@ -8439,7 +8515,8 @@ def place_formulas(flat, labels, u, stats):
         hw = 0.0
         if ok and fine < 0.78:                             # 획을 제 굵기로 그리면서(1053) 점수가 조금 올라 .7 → .78
             hw = hand_share(flat, (X0, Y0, X1, Y1), ink)
-            ok = fine >= 0.5 and hw < 0.4 and (sc >= 0.6 or score >= 0.9)
+            long_ = n_sym >= 12 and ix1 - ix0 > 8 * (iy1 - iy0) and score >= 0.87 and "=" in tex        # 긴 한 줄은 간격이 조금씩 쌓여 어긋난다(1063)
+            ok = fine >= (0.42 if long_ else 0.5) and hw < 0.4 and (sc >= 0.6 or score >= 0.9)
         if kind == "script":
             n_scr += 1
             # 정말 첨자로 읽혔고 겹쳐 보아 잘 맞을 때만
@@ -8464,30 +8541,24 @@ def place_formulas(flat, labels, u, stats):
             q_ = cv2.boundingRect(brace[1].astype(np.uint8))
             out[-1]["_brace"] = (X0 + q_[0], Y0 + q_[1], X0 + q_[0] + q_[2], Y0 + q_[1] + q_[3])
         if light:
-            # 수식 글꼴은 한 쪽에 하나다: 다섯 개까지 두 글꼴로 그려 획 모양을 견준 뒤, 가는 쪽이 맞으면 모두 바꾼다
-            dk = np.clip(np.percentile(flat[Y0:Y1, X0:X1].min(2), 90) - flat[Y0:Y1, X0:X1].min(2).astype(np.float32), 0, None) * cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8))
-            if len(vote) < 5:
-                d_ = drawn(tex, light)
-                v_ = []
-                for q_ in (best, d_):
-                    if q_ is None:
-                        v_.append(0.0)
-                        continue
-                    a_ = cv2.GaussianBlur(_math_raster(q_[3], q_[4], q_[5] - X0, q_[6] - Y0, X1 - X0, Y1 - Y0), (0, 0), 0.8 * u)
-                    v_.append(float((a_ * dk).sum() / (math.sqrt((a_ * a_).sum() * (dk * dk).sum()) + 1e-6)))
-                vote.append(v_)
-                alts[len(out) - 1] = d_
-            elif np.mean([v[1] - v[0] for v in vote]) > 0.004:
-                alts[len(out) - 1] = drawn(tex, light)
+            alts[len(out) - 1] = drawn(tex, light)
+            spots.append((X0 + ix0, Y0 + iy0, X0 + ix1, Y0 + iy1))
         labels[Y0:Y1, X0:X1][ink] = 0
-    if vote and np.mean([v[1] - v[0] for v in vote]) > 0.004:
+    vote = (0.0, 0)
+    if light and out:
+        try:                                               # 수식 글꼴은 한 쪽에 하나다: 낱글자의 모양으로 고른다. 교과서·시험지의 x, y는 대개 둥근 꼴이라 곧은 꼴(STIX)은 뚜렷할 때만(1063)
+            import math_rows
+            vote = math_rows.roundness(cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), sorted(spots, key=lambda b: b[0] - b[2])[:12], font, light)
+        except Exception as e:
+            log(f"    ! 수식 글꼴 고르기 실패({type(e).__name__}: {str(e)[:80]})")
+    if light and out and vote[0] > -0.1:
         n_ = 0
         for i_, d_ in alts.items():
             if d_ is not None:
                 out[i_].update(inner=d_[2], polys=d_[3], s=d_[4], tx=d_[5], ty=d_[6], font=light)
                 n_ += 1
-        log(f"    수식 글꼴: 가는 것(Latin Modern)이 더 맞아 {n_}개를 바꿈")
-    stats["math_font_vote"] = [[round(x_, 3) for x_ in v] for v in vote]
+        log(f"    수식 글꼴: 둥근 것(Latin Modern)으로 {n_}개(글자 {vote[1]}개의 차이 {vote[0]:+.3f})")
+    stats["math_font_vote"] = [round(float(vote[0]), 3), vote[1]]
     stats["math_sec"] = round(time.time() - t0, 2)
     if boxes:
         log(f"    수식: 찾은 {len(boxes)}개 중 {len(out)}개를 수식으로 다시 그림 ({stats['math_sec']}s)")
@@ -8905,7 +8976,7 @@ def prepare(src, max_side=2400, do_rectify=True):
         except Exception as e:
             log(f"    (휨 재기 실패: {type(e).__name__}: {e})")
     page = to_density(page, max_side)
-    flat = flatten_illumination(page)
+    flat = flatten_illumination(page) if do_rectify else light_flat(page)
     if model is not None:
         try:
             import crumple
@@ -10302,6 +10373,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     quad = True if found else None
     H, W = flat.shape[:2]
     u = W / 1654.0  # 길이 임계값의 기준 단위(A4 200dpi에서 1)
+    if not found:   # 이미 편 그림(불러온 PDF의 스캔본): 종이를 찾는 단계를 건너뛰어, 같이 나온 옆 페이지가 남아 있다(1063)
+        try:
+            import sideleaf
+            flat, n_ = sideleaf.clean(flat)
+            if n_:
+                log(f"    같이 나온 옆 페이지를 지움(너비의 {n_:.1%})")
+        except Exception as e:
+            log(f"    ! 옆 페이지 찾기 실패({type(e).__name__}: {str(e)[:80]})")
     raw = flat      # 또렷하게 고치기 전: 얼마나 흐린지는 이것으로 잰다
     try:   # 초점이 흐린 줄은 다른 줄만큼 또렷하게(저장하는 스캔도 이 그림)
         import focus
@@ -10317,6 +10396,16 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    쪽 끝에 걸린 다른 종이·그늘 {n_}곳을 지움")
     except Exception as e:
         log(f"    ! 쪽 끝 정리 실패({type(e).__name__}: {str(e)[:80]})")
+    back = None      # 꾸민 쪽(색·사진을 깔고 그 위에 글): 바탕은 그림 한 장으로 떼고 글만 흰 종이에서 읽는다(1063)
+    try:
+        import backdrop
+        back = backdrop.find(flat, u)
+        if back:
+            flat, raw = back.paper(flat), back.paper(raw)
+            log(f"    꾸민 바탕을 그림으로 떼어 둠(쪽의 {back.at.mean():.0%}), 그 위의 글줄 {len(back.lines)}개는 따로 읽음")
+    except Exception as e:
+        log(f"    ! 꾸민 바탕 떼기 실패({type(e).__name__}: {str(e)[:80]})")
+        back = None
     # 네모나 둥근 사진은 통째로 한 장이다: 자리를 비워 아무 단계도 그 안을 보지 못하게 하고, 저장할 때 원래 스캔을 되돌린다(1061)
     pics, pic_src, pic_at = [], flat, None
     try:
@@ -10443,6 +10532,8 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    (두 쪽 찾기 실패: {e})")
     T["rectify"] = time.time() - t0
+    STAGES.clear()
+    _stage[:] = ["준비", t0]
     progress(0.08, "용지 펴기")
     log(f"[1] 용지 {'검출' if quad is not None else '미검출(전체 사용)'} → {W}x{H}px")
     if not RAQM:
@@ -11841,6 +11932,15 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     except Exception as e:
         log(f"    ! 그래프 곡선 잇기 실패({type(e).__name__}: {str(e)[:120]})")
     font_ = getattr(MATH_BACKEND, "font", None)
+    light_ = False
+    try:   # 쪽 전체가 한 수식 글꼴을 쓴다. 글 속에서 새로 만드는 식도 그 글꼴로(1063까지는 언제나 STIX여서 x, y가 섞였다)
+        import variables
+        light_ = "latinmodern" in str(maths[0].get("font", "")).lower() if maths else variables.rounded(texts, faces or [], gray_full)
+        if light_ and font_:
+            import math_ocr
+            font_ = math_ocr.light_font(font_) or font_
+    except Exception as e:
+        log(f"    ! 수식 글꼴 고르기 실패({type(e).__name__}: {str(e)[:80]})")
     try:
         import leftovers
         me_, pools_ = sys.modules[__name__], (shapes, unread, illus)
@@ -11900,6 +12000,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     rim_ = np.ones(gray_late.shape, bool)
     rim_[m_:H - m_, m_:W - m_] = False
     gray_late[rim_ & (gray_full >= 254)] = 255             # 쪽 끝에서 지운 다른 종이
+    progress(0.93, "조각 모으기")
     try:
         import rejoin
         if LINE_READER is not None:
@@ -11910,6 +12011,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    조각난 줄 {len(n_)}개 ({time.time() - t:.1f}s)")
     except Exception as e:
         log(f"    ! 조각난 줄 다시 읽기 실패({type(e).__name__}: {str(e)[:120]})")
+    progress(0.94, "빠진 글")
     try:
         import sweep
         if LINE_READER is not None:
@@ -11925,6 +12027,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                 log(f"    어두운 띠의 글을 다시 읽음: {', '.join(n_)[:120]}")
     except Exception as e:
         log(f"    ! 빠진 글 훑기 실패({type(e).__name__}: {str(e)[:120]})")
+    progress(0.96, "마지막 대조")
     try:
         import proof
         if LINE_READER is not None:
@@ -11933,6 +12036,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    마지막 대조: {', '.join(n_)[:160] or '고칠 것 없음'} ({time.time() - t:.1f}s)")
     except Exception as e:
         log(f"    ! 마지막 대조 실패({type(e).__name__}: {str(e)[:120]})")
+    progress(0.97, "글꼴 판정")
     try:
         import emphasis
         import facefix
@@ -11948,6 +12052,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 글꼴 마지막 판정 실패({type(e).__name__}: {str(e)[:120]})")
     for el in texts:
         el.pop("first", None)
+    progress(0.985, "저장")
     try:
         import onebox
         import bands
@@ -12037,7 +12142,6 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 잘못 읽기 고치기 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import variables
-        light_ = bool(maths) and "latinmodern" in str(maths[0].get("font", "")).lower()
         if font_:
             n_ = variables.numbers(texts, faces or [], gray_late, light_)
             if n_:
@@ -12136,6 +12240,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    흐려서 회색으로 보인 검은 글 {n_}줄을 검은색으로")
     except Exception as e:
         log(f"    ! 글 색 다시 재기 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import overlay
+        n_ = overlay.scraps(images, maths, W, H), overlay.marker([shapes, illus, unread], texts, maths, flat, u, W, H), overlay.tone(maths, texts, W, H)
+        if any(n_):
+            log(f"    식과 겹친 사진 조각 {n_[0]}개를 지우고, 쪼개진 형광 {n_[1]}줄을 띠로, 혼자 흐린 식 {n_[2]}개를 줄의 색으로")
+    except Exception as e:
+        log(f"    ! 겹친 것 정리 실패({type(e).__name__}: {str(e)[:120]})")
     try:
         import onebox
         n_ = onebox.tops(texts, [shapes, illus], W, H)
@@ -12272,6 +12383,15 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         log(f"    ! 옅은 글자색 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     # 6) 출력 + 검증
     grid = [dict(type="group", id="rules", items=rules)] if rules else []
+    if back:
+        try:
+            q_ = lambda e: edit.bbox(e, W, H)
+            n_ = backdrop.settle(back, texts + maths, [texts, maths, shapes, illus, unread, hand], q_)
+            x, y, im_ = back.picture(n_)
+            images.insert(0, dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=im_, alpha=np.full(im_.shape[:2], 255, np.uint8)))
+            log(f"    꾸민 바탕 위의 글 {len(n_)}줄을 글자로 바꾸고 그림에서 지움(남긴 줄 {len(back.lines) - len(n_)})")
+        except Exception as e:
+            log(f"    ! 꾸민 바탕 되돌리기 실패({type(e).__name__}: {str(e)[:80]})")
     layers = [("images", "이미지 조각(벡터화 안 함)", images), ("rules", "옅은 선·모눈", grid), ("shapes", "도형", shapes),
               ("illustrations", "일러스트", illus), ("unread", "읽지 못한 글자(윤곽)", unread), ("hand", "빈칸 손글씨", hand),
               ("math", "수식", maths), ("text", "글자", texts)]
@@ -12292,6 +12412,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         import questions
         import stations
         pg_ = dict(W=W, H=H, layers=layers, blocks=blocks_out)
+        n_ = stations.bars(pg_), stations.doubled(pg_)
+        if any(n_):
+            log(f"    막대그래프의 막대 {n_[0]}개를 한 모양으로, 겹친 선 {n_[1]}개를 뺌")
         n_ = stations.settle(pg_)
         if n_[1]:
             log(f"    닮은 도형 {n_[0]}묶음의 줄과 간격을 맞춤({n_[1]}개)")
@@ -12310,11 +12433,16 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = questions.align(pg_), questions.pairs(pg_)
         if any(n_):
             log(f"    번호 있는 글상자 {n_[0]}줄을 나란히, 짝인 (가)·(나)·ㄱ·ㄴ {n_[1]}곳을 한 모양으로")
+        n_ = questions.center(pg_)
+        if n_:
+            log(f"    표의 글 {n_}곳을 칸 가운데·같은 높이로")
     except Exception as e:
         log(f"    ! 문항 묶기 실패({type(e).__name__}: {str(e)[:80]})")
     stats["blocks"] = len(blocks_out)
     if pic_at is not None:
         flat = np.where(pic_at[..., None], pic_src, flat)
+    if back:
+        flat = np.where(back.at[..., None], back.src, flat)
     single_groups([z_ for *_, z_ in layers])
     write_svg(out_svg, W, H, page_mm, layers, flat if embed_reference else None, review)
     try:
@@ -12328,7 +12456,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                  counts=dict(text_lines=len(texts), shapes=len(shapes), illustration_groups=len(illus),
                              illustration_paths=sum(len(g["items"]) for g in illus), images=len(images), formulas=len(maths),
                              unread_lines=len(unread)),
-                 seconds={k: round(v, 2) for k, v in T.items()}, total_sec=round(time.time() - t0, 2))
+                 seconds={k: round(v, 2) for k, v in T.items()}, stages=dict(STAGES), total_sec=round(time.time() - t0, 2))
     base = os.path.splitext(out_svg)[0]
     heat = cv2.applyColorMap(np.clip(diff.astype(np.float32) * 2, 0, 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
     cv2.imwrite(base + "_compare.jpg", np.hstack([flat, preview, heat]), [cv2.IMWRITE_JPEG_QUALITY, 85])

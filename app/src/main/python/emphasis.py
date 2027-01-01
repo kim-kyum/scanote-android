@@ -344,6 +344,10 @@ def pale(texts, gray, W, H):
         ask.append((e, r))
     for e, r in ask:
         row = [q for k, q in ask if abs(k["y"] - e["y"]) < 0.3 * e["size"]]      # 표의 머리줄은 칸들이 함께 정한다
+        num = lambda t: re.match(r"\s*\d{1,2}[.)]\s", t)
+        if num(e["text"]):                                                       # '1. 목적' … '6. 더 생각해 볼 점'도 함께 정한다
+            kin = [q for k, q in ask if num(k["text"]) and abs(k["size"] / e["size"] - 1) < 0.05 and k["face"].weight == e["face"].weight]
+            row = kin if len(kin) > 2 else row
         if r < 0.945 and float(np.median(row)) < 0.945:
             new.append(e)
             out.append(e["text"])

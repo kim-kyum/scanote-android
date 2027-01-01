@@ -265,6 +265,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             val q = Ui.dpi(ctx, 14); setMargins(q, Ui.dpi(ctx, 10), q, 0)
         })
         editor = Editor(this, pageView, editBar) { msg -> busyMsg = msg; updateStatus(); updateUndo() }
+        editor.onHistory = { updateUndo() }
         editor.pickImage = {
             startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), "넣을 그림 고르기"), REQ_INSERT)
         }
@@ -297,7 +298,12 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         root.addView(toolSlot, Ui.lp(-1, -2))
         root.addView(bottomSlot, Ui.lp(-1, -2))
         strip = Ui.row(ctx)
-        counter = Ui.text(ctx, "", 14f).apply { setPadding(Ui.dpi(ctx, 8), 0, Ui.dpi(ctx, 8), 0); gravity = Gravity.CENTER }
+        // 쪽 번호를 누르면 모든 쪽을 펼쳐 골라 간다(1063)
+        counter = Ui.press(Ui.text(ctx, "", 14f)).apply {
+            setPadding(Ui.dpi(ctx, 12), Ui.dpi(ctx, 10), Ui.dpi(ctx, 12), Ui.dpi(ctx, 10)); gravity = Gravity.CENTER
+            background = Ui.round(Ui.SURFACE2, Ui.dp(ctx, 12f))
+            setOnClickListener { if (doc.pages.isNotEmpty()) PagePicker(this@DocActivity, doc, index) { showPage(it) }.show() }
+        }
         statusFrame = frame
         buildProgPanel()
         dock = getPreferences(MODE_PRIVATE).getInt("dock", DOCK_BOTTOM)
@@ -417,7 +423,12 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val p = q ?: return
         AlertDialog.Builder(this).say("${doc.pages.indexOf(p) + 1}쪽의 변환을 멈출까요? 스캔과 필기는 그대로 있고, 나중에 다시 변환할 수 있어요.")
             .setPositiveButton("멈추기") { _, _ -> Engine.stop(this, doc, p) }
-            .setNegativeButton("계속하기", null).show()
+            .setNegativeButton("계속하기", null)
+            .apply {
+                // 쪽이 많은 PDF를 한꺼번에 변환하다 그만두고 싶을 때
+                val busy = doc.pages.count { it.status == Page.STATUS_QUEUED || it.status == Page.STATUS_RUNNING }
+                if (busy > 1) setNeutralButton("${busy}쪽 모두 멈추기") { _, _ -> Engine.stopAll(this@DocActivity, doc); refreshStrip() }
+            }.show()
     }
 
     private fun buildProgPanel() {
@@ -454,11 +465,39 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         label.startsWith("글꼴") -> "닮은 글꼴을 고르고 있어요"
         label.startsWith("다시 읽기") -> "헷갈리는 줄을 다시 읽고 있어요"
         label.startsWith("문맥") -> "읽은 낱말이 맞는지 살피고 있어요"
+        label.startsWith("조각") || label.startsWith("빠진") -> "빠진 글이 없는지 찾고 있어요"
+        label.startsWith("마지막") -> "원본과 견주어 확인하고 있어요"
+        label.startsWith("저장") -> "마무리하고 있어요"
         label.startsWith("도형") -> "상자와 선, 그림을 그리고 있어요"
         else -> "변환하고 있어요"
     }
 
     private var progFailed = false
+
+    /** 진행 막대를 쉬지 않고 올린다(1063). 단계 소식은 몇십 초에 한 번이라 그 사이는 여기서 */
+    private var ticking = false
+    private val tick = object : Runnable {
+        override fun run() {
+            val p = progPage
+            val v = if (p == null || !resumed) null else Engine.progress(doc.id, p.id)
+            if (v == null) { ticking = false; return }
+            progBar.progress = (v.first * 4000).toInt()
+            val s = "${(v.first * 100).toInt()}%"
+            if (progPct.text.toString() != s) {
+                progPct.text = s
+                wholeText().let { if (it.isNotEmpty() && progDetail.text.toString() != it) progDetail.text = it }
+                (strip.getChildAt(doc.pages.indexOf(p)) as? FrameLayout)?.let { showLabel(it, p!!) }
+            }
+            progBar.postDelayed(this, 100)
+        }
+    }
+    /** 문서 전체의 진행(1063, 사용자). 한 쪽짜리면 쪽의 진행과 같으므로 적지 않는다 */
+    private fun wholeText(): String {
+        val (done, n, f) = Engine.whole(doc)
+        return if (n < 2) "" else "전체 ${n}쪽 중 ${done}쪽 끝남, ${(f * 100).toInt()}%"
+    }
+
+    private fun tickOn() { if (!ticking) { ticking = true; progBar.postDelayed(tick, 100) } }
 
     private fun updateProgPanel() {
         if (!::progPanel.isInitialized) return
@@ -488,23 +527,20 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             return
         }
         if (runP == null) return
-        val (frac, label) = Engine.progress(doc.id, runP.id)!!
+        val (frac, label) = Engine.progress(doc.id, runP.id) ?: return
         val explain = stepInfo(label)
         val k = doc.pages.indexOf(runP) + 1
         progPanel.visibility = View.VISIBLE
         progPage = runP
         progTitle.text = explain
         progPct.text = "${(frac * 100).toInt()}%"
-        progBar.progress = (frac * 1000).toInt()
-        progDetail.text = when {
-            runP === cur && doc.pages.size == 1 -> ""
-            runP === cur -> "${doc.pages.size}쪽 중 ${k}쪽"
-            else -> ""
-        } + if (waiting > 0) ", 기다리는 쪽 ${waiting}개" else ""
+        progBar.progress = (frac * 4000).toInt()
+        tickOn()
+        progDetail.text = wholeText()
         // 다른 쪽을 변환하는 중이면 판 없이 얇은 한 줄로만(보고 있는 쪽을 방해하지 않게)
         val slim = runP !== cur
-        if (slim) progTitle.text = "${k}쪽을 변환하고 있어요" + if (waiting > 0) ", 남은 쪽 $waiting" else ""
-        progDetail.visibility = if (slim || progDetail.text.isEmpty()) View.GONE else View.VISIBLE
+        if (slim) progTitle.text = "${k}쪽을 변환하고 있어요"
+        progDetail.visibility = if (progDetail.text.isEmpty()) View.GONE else View.VISIBLE
         shapePanel(slim)
     }
 
@@ -652,7 +688,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         pageView.setPage(p.pdf(doc), p.viewScan(doc), p.src(doc), p.inkW, p.inkH, mode, Ink.load(p.ink(doc)),
             p.sourcePdf(doc), p.pdfIndex, if (p.kind == Page.KIND_NOTE) p.paper.ifEmpty { "plain" } else "")
         editor.setPage(doc, if (wait) null else p)
-        if (wait && pageView.tool == PageView.TOOL_SELECT) setTool(PageView.TOOL_PEN)
+        if (mode != PageView.Mode.VECTOR && pageView.tool == PageView.TOOL_SELECT) setTool(PageView.TOOL_PEN)
         shownPage = p.id
         shownStatus = p.stage
         updateMoveBar()
@@ -1063,10 +1099,19 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             val bg = if (m == PageView.Mode.SCAN) Page.BG_SCAN else Page.BG_VECTOR
             if (p.bg != bg) { p.bg = bg; Store.save(doc) }
         }
+        if (m != PageView.Mode.VECTOR) leaveEdit()
         pageView.setMode(m)
         updateMoveBar()
         updateModeButtons()
         updateStatus()
+    }
+
+    /** 고치기는 변환한 쪽에서만 한다. 스캔이나 사진으로 넘어가면 고치던 글은 저장하고 고른 것은 놓는다.
+     *  전에는 고른 채로 넘어가면 스캔 위에 편집 막대가 남았다(1063, 사용자) */
+    private fun leaveEdit() {
+        if (editor.editingText) editor.finishPara(true)
+        editor.clear()
+        if (pageView.tool == PageView.TOOL_SELECT) setTool(PageView.TOOL_PEN)
     }
 
     private fun updateModeButtons() {
@@ -1249,8 +1294,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private val shownThumb = HashMap<String, String>()
 
-    /** 미리보기: 변환이 끝난 쪽은 page.pdf(편집 반영)를 작게 그리고, 아니면 찍은 사진 */
-    private fun thumb(p: Page): Bitmap? = Ink.onto(paperThumb(p), p.ink(doc), p.inkW, p.inkH)
+    private fun thumb(p: Page): Bitmap? = Thumbs.make(doc, p, 160)
 
     /** 쪽의 필기가 바뀌었다 → 띠의 그림만 다시 */
     private fun refreshThumb(p: Page) {
@@ -1259,24 +1303,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             val b = thumb(p)
             runOnUiThread { (cell.getChildAt(0) as ImageView).setImageBitmap(b) }
         }
-    }
-
-    private fun paperThumb(p: Page): Bitmap? = try {
-        if (p.done && !p.onQuick && p.pdf(doc).exists()) {
-            android.os.ParcelFileDescriptor.open(p.pdf(doc), android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                android.graphics.pdf.PdfRenderer(fd).use { r ->
-                    r.openPage(0).use { pg ->
-                        val w = 160; val h = (w.toFloat() * pg.height / pg.width).toInt()
-                        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
-                            it.eraseColor(Color.WHITE)
-                            pg.render(it, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        }
-                    }
-                }
-            }
-        } else listOf(p.viewScan(doc), p.preview(doc), p.src(doc)).firstOrNull { it.exists() }?.let { decodeSmall(it, 80) }
-    } catch (e: Throwable) {
-        null
     }
 
     private fun decodeSmall(f: File, target: Int): Bitmap? {
@@ -1485,7 +1511,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         try { startActivityForResult(i, REQ_PDF) } catch (e: Exception) { Ui.toast(this, "파일을 고를 수 없어요") }
     }
 
-    /** PDF의 모든 쪽을 '변환하지 않은 쪽'으로 넣는다. 화면에는 원본 PDF를 그대로 그리고, 필기할 수 있다. */
+    /** PDF의 모든 쪽을 '변환하지 않은 쪽'으로 넣는다. 화면에는 원본 PDF를 그대로 그리고, 필기할 수 있다. 다 넣으면 모두 변환할지 묻는다(1063). */
     private fun loadPdf(u: Uri) {
         val name = "pdf_${Store.newId()}.pdf"
         val dst = File(doc.dir, name)
@@ -1527,7 +1553,28 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
             refreshStrip()
             showPage(firstNew)
-            Ui.toast(this, "PDF ${r.removePrefix("ok:")}쪽을 넣었어요. 바로 필기할 수 있어요")
+            askPdf(doc.pages.drop(firstNew).filter { it.kind == Page.KIND_PDF })
+        }
+    }
+
+    /** 넣은 PDF를 글·표·수식까지 고칠 수 있게 바꿀지 묻는다(모든 쪽을 한 번에) */
+    private fun askPdf(pages: List<Page>) {
+        if (pages.isEmpty() || isFinishing) return
+        AlertDialog.Builder(this).setTitle("PDF ${pages.size}쪽을 넣었어요")
+            .say((if (pages.size > 1) "모든 쪽을 글과 표, 수식을 고칠 수 있게 변환할까요?" else "글과 표, 수식을 고칠 수 있게 변환할까요?") +
+                " 변환하는 동안에도 필기할 수 있어요. 나중에 '더 보기'에서 변환해도 돼요.")
+            .setPositiveButton(if (pages.size > 1) "모두 변환" else "변환") { _, _ -> convertPdf(pages) }
+            .setNegativeButton("보기만", null).show()
+    }
+
+    /** 아직 변환하지 않은 PDF 쪽 */
+    private fun rawPdf() = doc.pages.filter { it.kind == Page.KIND_PDF && (it.status == Page.STATUS_SHEET || it.status == Page.STATUS_FAILED) }
+
+    /** PDF 쪽들을 차례대로 변환한다. 쪽이 많으면 줄 세우는 데도 시간이 걸려 뒤에서 한다 */
+    private fun convertPdf(pages: List<Page>) {
+        saveInkNow()
+        Engine.background({ pages.forEach { Engine.enqueue(this, doc, it) }; true }) {
+            if (!isDestroyed) { refreshStrip(); updateStatus() }
         }
     }
 
@@ -1695,6 +1742,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
             if (p.status == Page.STATUS_QUEUED || p.status == Page.STATUS_RUNNING) items += Triple(R.drawable.ic_close, "변환 멈추기") { askStop(p) }
             else if (p.kind != Page.KIND_NOTE) items += Triple(R.drawable.ic_refresh, if (p.isSheet && !p.done) "고칠 수 있게 변환하기" else "다시 변환") { reconvert(p) }
+            val raw = rawPdf()
+            if (raw.size > 1) items += Triple(R.drawable.ic_picture_as_pdf, "PDF ${raw.size}쪽 모두 변환하기") { convertPdf(raw) }
             if (p.kind == Page.KIND_PHOTO && p.done && p.scan(doc).exists()) items += Triple(R.drawable.ic_photo_camera, "흐린 부분만 다시 찍기") { pickPart(p) }
             items += Triple(R.drawable.ic_document_scanner, "이 쪽 관리") { pageMenu(p) }
         }
@@ -1743,8 +1792,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun reconvert(p: Page) {
-        AlertDialog.Builder(this).say("이 쪽을 다시 변환할까요? 필기는 그대로 둬요.")
-            .setPositiveButton("다시 변환") { _, _ -> again(p) }.setNegativeButton("취소", null).show()
+        val first = p.isSheet && !p.done
+        AlertDialog.Builder(this).say(if (first) "이 쪽의 글과 표, 수식을 고칠 수 있게 변환할까요? 필기는 그대로 둬요." else "이 쪽을 다시 변환할까요? 필기는 그대로 둬요.")
+            .setPositiveButton(if (first) "변환" else "다시 변환") { _, _ -> again(p) }.setNegativeButton("취소", null).show()
     }
 
     private fun again(p: Page) {

@@ -36,10 +36,11 @@ object Outbox {
 
     /** 변환이 끝난 쪽을 보낼 줄에 넣는다. 변환 스레드에서 부른다. 여기서 난 문제로 변환이 실패로 보이면 안 되므로 다 삼킨다. */
     fun add(ctx: Context, doc: Doc, page: Page) {
-        if (!available || page.kind != Page.KIND_PHOTO || !Settings.sendScans(ctx)) return
+        if (!available || page.kind == Page.KIND_NOTE || !Settings.sendScans(ctx)) return
+        // 불러온 PDF 쪽(교과서 스캔본)도 보낸다(1063, 사용자). 200쪽짜리 책도 있으니 PC에서 다시 만들 수 있는 그림은 뺀다
         val tmp = File(dir(ctx), "${page.id}.tmp")
         try {
-            Saver.zipDiag(ctx, listOf("" to page.dir(doc)), tmp, skip = setOf("ink.json"))
+            Saver.zipDiag(ctx, listOf("" to page.dir(doc)), tmp, skip = setOf("ink.json", "result_compare.jpg", "result_preview.png"))
             tmp.renameTo(File(dir(ctx), "${page.id}-${System.currentTimeMillis() / 1000}.zip"))
             var sum = 0L
             for (f in waiting(ctx).reversed()) { sum += f.length(); if (sum > MAX_BYTES) f.delete() }

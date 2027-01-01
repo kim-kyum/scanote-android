@@ -393,7 +393,7 @@ object Ui {
 
     /** 가는 진행 막대 */
     fun bar(ctx: Context) = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
-        max = 1000
+        max = 4000
         progressDrawable = barDrawable(ctx)
         minimumHeight = 0
     }

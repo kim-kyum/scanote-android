@@ -11,6 +11,8 @@ import warnings
 import cv2
 import numpy as np
 
+import turn
+
 LEAST = 64
 _dilate, _erode = cv2.dilate, cv2.erode
 _LOW = {"uint8": 0, "uint16": 0, "int16": -32768, "float32": -float(np.finfo(np.float32).max), "float64": -float(np.finfo(np.float64).max)}
@@ -29,6 +31,7 @@ def _once(f, src, kernel, iterations, kw):
 
 
 def _run(f, src, kernel, iterations, kw):
+    turn.breathe()
     src = np.asarray(src)
     kernel = np.ones((3, 3), np.uint8) if kernel is None else np.asarray(kernel)
     if iterations > 1 and not kernel.all():                       # 네모가 아닌 붓은 한 번씩
@@ -69,6 +72,8 @@ cv2.dilate, cv2.erode, cv2.morphologyEx = dilate, erode, morphologyEx
 def _packed(f):
     """띄엄띄엄 놓인 배열이면 붙여 놓고 부른다"""
     def g(x, *a, **k):
+        if turn._busy:
+            turn.breathe()
         if type(x) is np.ndarray and x.dtype.kind in "fiuc" and not x.flags.forc:
             x = x.copy("K")
         return f(x, *a, **k)

@@ -1,0 +1,68 @@
+"""글 속의 sin·cos·tan·log를 수식으로(1063, 사용자: "sin, cos, tan이 개별적으로 나왔을 때에도 수식인 것을 확인하도록"). 만든 글만 쓴다."""
+import os
+import sys
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "app", "src", "main")
+sys.path.insert(0, os.path.join(ROOT, "python"))
+import edit
+import formula
+import math_ocr
+import scan2svg as S
+import variables
+
+FD = [os.path.join(ROOT, "assets", "fonts")]
+faces = S.load_fonts(FD)
+serif = next(f for f in faces if "HCR Batang" in f.family and f.weight == 400)
+font = math_ocr.math_font(FD)
+bad = 0
+
+
+def check(name, ok, more=""):
+    global bad
+    bad += not ok
+    print("맞음" if ok else "틀림", name, more if not ok else "")
+
+
+def found(t):
+    return [m.group() for m in formula.FUNC.finditer(t)]
+
+
+for t, want in [
+        ("(1) sin 2α", ["sin 2α"]), ("sin 2α, cos 2α의 값", ["sin 2α", "cos 2α"]), ("sin(α+β)=sin α cos β+cos α sin β이다", ["sin(α+β)=sin α cos β+cos α sin β"]),
+        ("sin² x+cos² x=1임을", ["sin² x+cos² x=1"]), ("tan 45°의 값", ["tan 45°"]), ("삼각함수 sin, cos, tan의 그래프", ["sin", "cos", "tan"]),
+        ("P(cos α, sin α)", ["cos α", "sin α"]), ("함수 y = 2sin x의 최댓값", ["y = 2sin x"]), ("log 3 + log 2의 값은 [3점]", ["log 3 + log 2"]),
+        ("cosα이고", ["cosα"]), ("single cost tank logic", []), ("using a tangent", [])]:
+    check(t, found(t) == want, found(t))
+for t, want in [("sin² α", r"\sin ^{2}\alpha "), ("2 sin θ cos θ", r"2\sin \theta \cos \theta "), ("Cos 30°", r"\cos 30^{\circ}"), ("tan", r"\tan ")]:
+    check("LaTeX " + t, formula.latex(t) == want, formula.latex(t))
+check("영어 글의 tan·sin은 낱말", not variables.funcs("The tan skin is a sin", []) and not variables.funcs("It is a sin to lie", []))
+
+
+def page(lines, size=44):
+    im = Image.new("L", (1700, 200 + 120 * len(lines)), 255)
+    d, out = ImageDraw.Draw(im), []
+    for k, t in enumerate(lines):
+        y = 200 + 120 * k
+        d.text((150, y), t, fill=20, font=serif.pil(size), anchor="ls")
+        out.append(dict(type="text", id=f"t{k}", text=t, x=150.0, y=float(y), size=float(size), face=serif, bgr=np.zeros(3, np.uint8), wsp=0.0))
+    return np.asarray(im), out
+
+
+g, T = page(["삼각함수 sin, cos, tan의 값을 구하시오.", "(1) sin 2α", "The quick brown fox jumps over"])
+ends = [edit._right(e) for e in T]
+M = []
+variables.slant(T, M, faces, g, font, S, False)
+check("셋이 홀로 나와도 수식", sum(m["latex"].strip() in (r"\sin", r"\cos", r"\tan") for m in M) == 3, [m["latex"] for m in M])
+check("sin 2α도 수식", any("sin 2" in m["latex"] for m in M), [m["latex"] for m in M])
+text = " ".join(e["text"] for e in T)
+check("글에는 남지 않는다", not any(w in text for w in ("sin", "cos", "tan")) and "삼각함수" in text and "의 값을 구하시오." in text, text)
+check("영어 줄은 그대로", "The quick brown fox jumps over" in text, text)
+check("뒤따르는 말의 자리가 그대로", abs(max(edit._right(e) for e in T if "구하시오" in e["text"]) - ends[0]) < 15, (max(edit._right(e) for e in T if "구하시오" in e["text"]), ends[0]))
+xs = sorted((m["tx"], m["tx"] + max(p[:, 0].max() for p in m["polys"]) * m["s"]) for m in M if m["ty"] < 260)
+check("서로 겹치지 않는다", all(a[1] < b[0] for a, b in zip(xs, xs[1:])), xs)
+
+print("틀린 것", bad)
+sys.exit(1 if bad else 0)
