@@ -9426,6 +9426,14 @@ def upscale_small_text(flat, target=TEXT_PX, max_scale=3.0, max_side=4200):
     정보가 늘지는 않지만, OCR과 글꼴 대조·윤곽 따기가 픽셀이 너무 적어 뭉개지는 것을 막는다."""
     try:
         cpx = text_char_px(flat)
+        if cpx and target / cpx >= 1.12:
+            try:                                           # 꾸민 쪽: 사진의 무늬를 작은 글자로 재서 1.75배로 키웠다(느리고 메모리 1.8GB, 1063)
+                import backdrop
+                b_ = backdrop.find(flat, flat.shape[1] / 1654.0)
+                if b_ is not None:
+                    cpx = text_char_px(b_.paper(flat))
+            except Exception as e:
+                log(f"    (꾸민 바탕 미리 보기 실패: {type(e).__name__})")
         if cpx is None or cpx <= 0:
             return flat
         k = min(max_scale, target / cpx, max_side / max(flat.shape[:2]))
@@ -12386,7 +12394,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
     if back:
         try:
             q_ = lambda e: edit.bbox(e, W, H)
-            n_ = backdrop.settle(back, texts + maths, [texts, maths, shapes, illus, unread, hand], q_)
+            n_ = backdrop.settle(back, texts + maths, [texts, maths, shapes, illus, unread, hand, images], q_)
             x, y, im_ = back.picture(n_)
             images.insert(0, dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=im_, alpha=np.full(im_.shape[:2], 255, np.uint8)))
             log(f"    꾸민 바탕 위의 글 {len(n_)}줄을 글자로 바꾸고 그림에서 지움(남긴 줄 {len(back.lines) - len(n_)})")

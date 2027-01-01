@@ -57,8 +57,13 @@ q = b.lines
 texts = [dict(type="text", b=q[0], bgr=np.zeros(3, np.uint8))]
 junk = [dict(b=q[1], bgr=np.zeros(3, np.uint8)), dict(b=(0, 2000, 50, 2050), bgr=None)]
 done = backdrop.settle(b, list(texts), [texts, junk], box)
+q2 = q[0]
+extra = [dict(type="line", b=(q2[0] + 40, q2[1] + 5, q2[0] + 60, q2[3] - 5)), dict(type="path", b=(q2[2] - 6, q2[1] + 2, q2[2], q2[3])), dict(type="image", b=(300, 1000, 500, 1040))]
+t2 = [dict(type="text", b=(q2[0], q2[1], q2[2] - 30, q2[3]), bgr=np.zeros(3, np.uint8))]
+backdrop.settle(b, t2, [t2, extra], box)
+check("글 위의 획 조각·흰 네모는 지우고, 글이 빠진 자리의 조각은 남긴다", [e["type"] for e in extra] == ["path"], extra)
 check("글이 놓인 줄만 지운다", done == [q[0]] and len(texts) == 1, done)
-check("안 놓인 줄의 조각은 버린다", len(junk) == 1)
+check("안 놓인 줄의 조각, 바탕 그림에 이미 있는 것은 버린다", not junk)
 check("글자색은 바탕을 나누기 전의 것", np.abs(texts[0]["bgr"].astype(int) - (40, 60, 30)).max() < 14, texts[0]["bgr"])
 
 w = write(np.full((H, W, 3), 252, np.uint8), T)

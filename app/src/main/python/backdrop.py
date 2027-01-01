@@ -179,6 +179,23 @@ def settle(back, texts, others, box):
             continue
         for L in others + [texts]:
             L[:] = [e for e in L if not ((lambda b: b and x0 - 3 <= (b[0] + b[2]) / 2 <= x1 + 3 and y0 - 3 <= (b[1] + b[3]) / 2 <= y1 + 3)(box(e)))]
+    # 글자로 바꾼 줄에서 글 위에 한 번 더 남은 획 조각, 바탕에 그대로 있는 것을 또 오려 낸 사진(흰 네모가 얹혔다)
+    H, W = back.at.shape
+    pad = [(b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2) for b in T if b]
+    for L in others:
+        out = []
+        for e in L:
+            b = None if e.get("type") in ("text", "math") else box(e)
+            if b:
+                x, y = min(W - 1, max(0, int((b[0] + b[2]) / 2))), min(H - 1, max(0, int((b[1] + b[3]) / 2)))
+                if back.at[y, x] and (b[2] - b[0]) * (b[3] - b[1]) < 0.1 * W * H:
+                    a = max(1.0, (b[2] - b[0]) * (b[3] - b[1]))
+                    on = max([max(0, min(b[2], t[2]) - max(b[0], t[0])) * max(0, min(b[3], t[3]) - max(b[1], t[1])) for t in pad] or [0]) / a
+                    if e.get("type") == "image" or on > 0.6 or not any(q[0] - 3 <= x <= q[2] + 3 and q[1] - 3 <= y <= q[3] + 3 for q in done):
+                        continue
+            out.append(e)
+        L[:] = out
+    C = []
     for e in texts:                                            # 색은 바탕을 나누기 전의 스캔에서(노란 바탕의 초록 제목이 파랗게 됐다)
         b = box(e)
         if not b or e.get("bgr") is None or not any(q[1] <= (b[1] + b[3]) / 2 <= q[3] and q[0] <= (b[0] + b[2]) / 2 <= q[2] for q in done):
@@ -186,6 +203,13 @@ def settle(back, texts, others, box):
         z = back.src[max(0, int(b[1])):int(b[3]) + 1, max(0, int(b[0])):int(b[2]) + 1].reshape(-1, 3)
         if len(z) > 20:
             lum = z.astype(np.float32).sum(1)
-            dark = z[lum <= np.percentile(lum, 6)]
-            e["bgr"] = np.median(dark, axis=0).astype(np.uint8)
+            e["bgr"] = np.median(z[lum <= np.percentile(lum, 2.5)], axis=0).astype(np.uint8)
+            C.append(e)
+    for e in C:                                               # 가는 글자는 바탕색이 섞여 줄마다 옅기가 다르다 → 같은 크기의 비슷한 색은 가장 짙은 쪽으로
+        k = [np.asarray(q["bgr"], float) for q in C if abs(np.log(q["size"] / e["size"])) < 0.12 and np.abs(q["bgr"].astype(float) - e["bgr"]).max() < 50] if e.get("size") else []
+        if len(k) > 2:
+            e["_c"] = np.percentile(np.array(k), 20, axis=0).round().astype(np.uint8)
+    for e in C:
+        if "_c" in e:
+            e["bgr"] = e.pop("_c")
     return done
