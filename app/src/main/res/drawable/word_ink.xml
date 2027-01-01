@@ -1,0 +1,63 @@
+<!-- 홈 맨 위의 글자 그림(dev/word/mk6.py): can은 카메라, o는 모서리가 접힌 노트, 가로줄 둘은 스프링(1065 사용자 그림). 색은 코드에서 넣는다 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="169dp"
+    android:height="40dp"
+    android:viewportWidth="457.6"
+    android:viewportHeight="107.3">
+  <group android:translateY="-16.1">
+    <path
+        android:pathData="M 58.2 40.82 A 18.55 18.55 0 0 0 39.65 22.27 H 23.75 A 18.55 18.55 0 0 0 5.2 40.82 V 51.18 A 18.55 18.55 0 0 0 23.75 69.73 H 39.65 A 18.55 18.55 0 0 1 58.2 88.28 V 98.65 A 18.55 18.55 0 0 1 39.65 117.2 H 23.75 A 18.55 18.55 0 0 1 5.2 98.65"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="10.40"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 114.75 118 H 104.75 A 18.55 18.55 0 0 1 86.2 99.45 V 72.55 A 18.55 18.55 0 0 1 104.75 54 H 132.2 L 140.2 40 Q 143.2 35 149.2 35 H 183.2 Q 189.2 35 192.2 40 L 200.2 54 H 227.65 A 18.55 18.55 0 0 1 246.2 72.55 V 118"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="8.80"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 216.2 118 V 54"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="8.80"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 307.65 54 H 288.75 A 18.55 18.55 0 0 0 270.2 72.55 V 85 Q 270.2 94 276.56 100.36 L 287.84 111.64 Q 294.2 118 303.2 118 H 307.65 A 18.55 18.55 0 0 0 326.2 99.45 V 72.55 A 18.55 18.55 0 0 0 307.65 54 Z"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="8.80"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 309.2 74 H 378.2"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="8.80"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 309.2 96 H 335.2"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="8.80"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 360.2 45 V 99.05 A 18.55 18.55 0 0 0 378.75 117.6 H 380.75"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="9.60"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 377.7 96 H 414.2"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="8.80"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+    <path
+        android:pathData="M 410.2 96 H 442.2 A 10 10 0 0 0 452.2 86 V 72.55 A 18.55 18.55 0 0 0 433.65 54 H 424.75 A 18.55 18.55 0 0 0 406.2 72.55 V 99.45 A 18.55 18.55 0 0 0 424.75 118 H 433.65 A 18.55 18.55 0 0 0 444.55 114.46"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="8.80"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+  </group>
+</vector>

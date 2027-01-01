@@ -5,6 +5,9 @@ import cv2
 import numpy as np
 
 
+REACH = {}            # 사진 네모 (x, y, w, h) → 휜 변이 네모 밖으로 나간 데까지의 자리 (x0, y0, 가면). find가 적는다
+
+
 def _box(m):
     """덩어리 가면(0/1)의 네모: 네 변 가운데 셋 넘게 반듯하면 (x0, y0, x1, y1), 아니면 None"""
     h, w = m.shape
@@ -114,6 +117,7 @@ def _split(on, X0, Y0, X1, Y1, k, v):
 def find(flat, u, why=None):
     """네모나 둥근 사진들 [(x, y, w, h, 둥근가)]"""
     H, W = flat.shape[:2]
+    REACH.clear()
     k = min(1.0, 900.0 / W)
     im = cv2.resize(flat, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
     lab = cv2.cvtColor(im.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
@@ -148,12 +152,24 @@ def find(flat, u, why=None):
         if rd:
             (out if ok and val[1] < 0.7 else maybe).append((X0, Y0, X1 - X0, Y1 - Y0, True))
         elif ok and min(X1 - X0, Y1 - Y0) >= 85 * u:
-            out += [q + (False,) for q in _split(on[y0:y1, x0:x1], X0, Y0, X1, Y1, k, v)]
+            S = _split(on[y0:y1, x0:x1], X0, Y0, X1, Y1, k, v)
+            out += [q + (False,) for q in S]
+            over = m.copy()
+            over[b[1]:b[3], b[0]:b[2]] = 0
+            if len(S) == 1 and 0.004 * m.sum() < over.sum() and max(b[0], b[1], w - b[2], h - b[3]) < 0.14 * min(w, h):      # 휜 변: 네모 밖의 조각이 따로 그려졌다(체육관 사진 위의 파란 조각)
+                REACH[S[0]] = int(x / k), int(y / k), cv2.resize(m, None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_NEAREST) > 0
     for q in maybe:                                            # 같은 줄에 같은 크기의 둥근 사진이 둘 넘으면 하늘뿐인 것도 그 형제다
         if sum(p[4] and abs(p[1] - q[1]) < 0.12 * q[3] and abs(p[2] - q[2]) < 0.15 * q[2] for p in out) >= 2:
             out.append(q)
-    if not any(p[4] for p in out):
-        out += _line(lab, maybe, k, W, H)
+    rounds = [p for p in out if p[4]]
+    if len(rounds) < 3:                                        # 하나만 사진으로 알아본 줄도(소나무만 잡히고 방패 모양 교표는 부서졌다)
+        more = _line(lab, maybe + rounds, k, W, H)
+        if more:
+            own = lambda p: next((q for q in maybe + rounds if p[4] and max(abs(p[0] + p[2] / 2 - q[0] - q[2] / 2), abs(p[1] + p[3] / 2 - q[1] - q[3] / 2), abs(p[2] - q[2])) < 0.14 * p[2]), p)
+            more = [own(p) for p in more]                      # 덩어리로 잰 자리가 있으면 그것이 더 정확하다(새 사진 옆에 푸른 테가 남았다)
+            hit = lambda p, q: min(p[0] + p[2], q[0] + q[2]) - max(p[0], q[0]) > 0.3 * min(p[2], q[2]) and min(p[1] + p[3], q[1] + q[3]) - max(p[1], q[1]) > 0.3 * min(p[3], q[3])
+            more = [p for p in more if not any(hit(p, q) and q[2] * q[3] > 2 * p[2] * p[3] for q in out)]
+            out = [q for q in out if not any(hit(p, q) for p in more)] + more
     out += _pair(lab, on, [p for p in out if not p[4]], k, v, W, H, why)
     return out + _row(lab, [p for p in out if p[4]], k, W, H)
 
@@ -257,8 +273,17 @@ def _line(lab, maybe, k, W, H):
             ys, xs = np.nonzero(q)
             if q.mean() < 0.1 or np.ptp(ys) < 0.45 * q.shape[0] or np.ptp(xs) < 0.3 * q.shape[1]:      # 글 한 줄은 아니다
                 continue
-            x0, y0 = max(0, int((x - r) * k)), max(0, int((cy - r) * k))
-            out.append((int((x0 + xs.min()) / k), int((y0 + ys.min()) / k), int((np.ptp(xs) + 1) / k), int((np.ptp(ys) + 1) / k), False))
+            # 옅은 테두리도 둥근 사진의 것이다: 속만 네모로 오리면 남은 테가 파란 띠로 그려졌다(1065)
+            def faint(X, Y, q):
+                """옅은 테두리 안팎의 색 차이(흰 바탕에서 조금이라도 어두운 고리)"""
+                l = lambda e: np.linalg.norm(cv2.remap(g, np.float32((X + (q + e) * np.cos(t)) * k)[None], np.float32((Y + (q + e) * np.sin(t)) * k)[None], cv2.INTER_LINEAR)[0] - white, axis=1)
+                return float(np.median(np.minimum(l(0), 12)) - np.median(np.minimum(l(0.07 * q), 12)))
+            v_, X, Y, Q = max((faint(x + i * 0.03 * r, cy + j * 0.03 * r, r * z), x + i * 0.03 * r, cy + j * 0.03 * r, r * z) for i in range(-6, 7) for j in range(-4, 5) for z in (0.95, 0.98, 1.01, 1.04))
+            if v_ < 0.5:                                        # 테두리가 아예 없다: 속의 것만 네모로
+                x0, y0 = max(0, int((x - r) * k)), max(0, int((cy - r) * k))
+                out.append((int((x0 + xs.min()) / k), int((y0 + ys.min()) / k), int((np.ptp(xs) + 1) / k), int((np.ptp(ys) + 1) / k), False))
+                continue
+            out.append((int(round(X - 1.04 * Q)), int(round(Y - 1.04 * Q)), int(round(2.08 * Q)), int(round(2.08 * Q)), True))
         return out
     return []
 
@@ -310,6 +335,11 @@ def mask(shape, pics, grow=0):
     for x, y, w, h, rd in pics:
         x0, y0, x1, y1 = max(0, x - grow), max(0, y - grow), min(shape[1], x + w + grow), min(shape[0], y + h + grow)
         m[y0:y1, x0:x1] |= oval(x1 - x0, y1 - y0) if rd else True
+        if (x, y, w, h) in REACH and not rd:
+            a, b, q = REACH[(x, y, w, h)]
+            q = q[:shape[0] - b, :shape[1] - a]
+            m[b:b + q.shape[0], a:a + q.shape[1]] |= cv2.dilate(q.astype(np.uint8), np.ones((2 * grow + 1,) * 2, np.uint8))[:q.shape[0], :q.shape[1]] > 0
+            m[max(0, b - grow):b, a:a + q.shape[1]] |= q[:max(1, grow)].any(0)
     return m
 
 
@@ -387,9 +417,17 @@ def flat(src, q, u, to=None):
         return put(src[y:y + h, x:x + w])
     m = 4                                                       # 둘레를 조금만 넓게(옆에 붙은 사진이 들지 않게)
     x0, y0, x1, y1 = max(0, x - m), max(0, y - m), min(W, x + w + m), min(H, y + h + m)
+    far = REACH.get((x, y, w, h))
+    if far is not None:
+        x0, y0, x1, y1 = max(0, min(x0, far[0] - m)), max(0, min(y0, far[1] - m)), min(W, max(x1, far[0] + far[2].shape[1] + m)), min(H, max(y1, far[1] + far[2].shape[0] + m))
     part = src[y0:y1, x0:x1]
     lab = cv2.cvtColor(part.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
     on = np.linalg.norm(lab - np.float32([100, 0, 0]), axis=2) > 9
+    if far is not None:                                         # 넓힌 둘레에 걸린 글은 사진이 아니다
+        q = np.zeros(on.shape, np.uint8)
+        g = far[2][:y1 - far[1], :x1 - far[0]]
+        q[far[1] - y0:far[1] - y0 + g.shape[0], far[0] - x0:far[0] - x0 + g.shape[1]] = g
+        on &= cv2.dilate(q, np.ones((7, 7), np.uint8)) > 0
     ph, pw = on.shape
     base = (y - y0, y + h - y0, x - x0, x + w - x0)
     E = [_edge(on, 0, True), _edge(on, 0, False), _edge(on, 1, True), _edge(on, 1, False)]

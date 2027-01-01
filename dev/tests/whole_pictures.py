@@ -70,6 +70,19 @@ def sign(xs, bird=True):
 
 got = pictures.find(sign([300, 620, 940, 1260]), 1.0)
 check("고르게 놓인 상징 넷", len(got) == 4 and sum(p[4] for p in got) == 3, got)
+# 휜 변: 오른쪽 위가 네모 밖으로 솟은 사진도 한 장이다(위의 조각이 따로 그려졌다, 1065 신문)
+q = np.full((1100, W, 3), 255, np.uint8)
+im = photo(900, 560)
+for j in range(900):
+    d = int(30 * max(0.0, (j - 400) / 500) ** 1.5)
+    q[300 - d:860, 200 + j] = cv2.resize(im[:, j:j + 1], (1, 560 + d))[:, 0]
+got = pictures.find(q, 1.0)
+left = q.copy()
+left[pictures.mask(q.shape, got, 3)] = 255
+check("휜 변까지 한 장", len(got) == 1 and (left.min(2) < 200).sum() < 40, (got, int((left.min(2) < 200).sum())))
+if got:
+    x_, y_, i_ = pictures.flat(q, got[0], 1.0, pictures.sizes(got, 1.0)[0])
+    check("휜 변을 곧게", (i_[3, 20:-20].min(1) < 235).mean() > 0.9)
 q = np.full((900, W, 3), 255, np.uint8)
 for cx in (300, 620, 940):                                  # 칠한 동그라미만 셋이면 그림이다
     cv2.circle(q, (cx, 390), 90, (215, 150, 120), -1, cv2.LINE_AA)

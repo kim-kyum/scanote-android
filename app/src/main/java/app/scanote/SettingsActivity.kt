@@ -46,19 +46,17 @@ class SettingsActivity : Activity() {
             val t = Ui.Toggle(a).apply { isChecked = on; contentDescription = title; setOnCheckedChangeListener { _, v -> set(v) } }
             row(title, desc, t) { t.toggle() }
         }
+        head("첫 화면")
+        switch("그림과 큰 단추", "끄면 문서가 맨 위부터 보이고, 스캔하기는 아래에 있어요", Settings.bigHome(a)) { Settings.setBigHome(a, it) }
         head("찍기")
         switch("자동으로 찍기", "종이가 가만히 잡히면 찍어요", Settings.autoShoot(a)) { Settings.setAutoShoot(a, it) }
         switch("소리 없이 찍기", "끄면 글자가 더 선명하지만 셔터 소리가 나요", Settings.silentShot(a)) { Settings.setSilentShot(a, it) }
         switch("이어 찍기", "앞 장은 뒤에서 변환하고 바로 다음 장을 찍어요", Settings.cameraLoop(a)) { Settings.setCameraLoop(a, it) }
         head("쪽 보기")
-        val turn = Ui.row(a)
-        val looks = listOf("단추" to Settings.TURN_BUTTONS, "바" to Settings.TURN_BAR, "끌기" to Settings.TURN_DRAG).map { (n, v) -> v to Ui.chip(a, n, Settings.turnStyle(a) == v) {} }
-        for ((v, c) in looks) {
-            c.setOnClickListener { Settings.setTurnStyle(a, v); for ((w, d) in looks) Ui.setActive(d, w == v) }
-            turn.addView(c, Ui.lp().apply { marginStart = Ui.dpi(a, 6) })
-        }
+        val turn = Ui.Seg(a, listOf(null to "단추", null to "바", null to "끌기"), 14f, 38) { Settings.setTurnStyle(a, it) }      // 차례가 TURN_* 번호와 같다
+        turn.set(Settings.turnStyle(a))
         switch("쪽을 밀어서 넘기기", "쪽을 옆으로 밀면 앞뒤 쪽으로 가요. 손가락으로 필기할 때는 두 손가락으로 밀어요", Settings.swipeTurn(a)) { Settings.setSwipeTurn(a, it) }
-        row("쪽 넘기기", "아래에 놓이는 모양이에요", turn) { val i = looks.indexOfFirst { it.first == Settings.turnStyle(a) }; looks[(i + 1) % looks.size].second.performClick() }
+        row("쪽 넘기기", "아래에 놓이는 모양이에요", turn) { val i = (Settings.turnStyle(a) + 1) % 3; turn.set(i); Settings.setTurnStyle(a, i) }
         head("변환", "바꾸면 다음에 변환하는 쪽부터 달라져요")
         switch("A4 비율로 펴기", "영수증이나 카드처럼 A4와 먼 종이는 제 비율로 펴요", Settings.paperA4(a)) { Settings.setPaperA4(a, it) }
         switch("틀린 낱말 고치기", "사전에 없는 낱말을 모양이 비슷한 낱말로 바꿔요(목묘일 → 목요일)", Settings.contextCheck(a)) { Settings.setContextCheck(a, it) }

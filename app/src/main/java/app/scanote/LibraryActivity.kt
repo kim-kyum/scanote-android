@@ -29,6 +29,9 @@ import app.scanote.Ui.say
 class LibraryActivity : Activity(), Engine.Listener {
     private lateinit var list: ListView
     private lateinit var makeBar: View
+    private lateinit var bigScan: View
+    private var barUp = false
+    private var bigHome = true          // 첫 화면 위의 그림과 큰 단추(설정에서 끌 수 있다)
     private lateinit var countText: TextView
     private lateinit var headBox: LinearLayout
     private lateinit var empty: View
@@ -67,8 +70,8 @@ class LibraryActivity : Activity(), Engine.Listener {
     private fun narrow() = resources.configuration.screenWidthDp < 600
 
     /**
-     * 화면 짜기(3차): [머리(이름·설정) → 문서]가 한 줄로 이어져 함께 밀리고, 새로 만들기는 엄지가 닿는 아래에 떠 있다.
-     * 로고 그림은 문서가 하나도 없을 때만 크게 보인다. 문서를 꾹 누르면 아래 막대가 고르기 막대로 바뀐다.
+     * 화면 짜기(3차): [머리(이름·설정) → 문서]가 한 줄로 이어져 함께 밀리고, 내려가면 새로 만들기 막대가 아래에 떠오른다.
+     * 위에는 로고 그림과 큰 스캔하기(1065에 되살림). 문서를 꾹 누르면 아래 막대가 고르기 막대로 바뀐다.
      */
     private fun buildUi() {
         val ctx = this
@@ -78,7 +81,13 @@ class LibraryActivity : Activity(), Engine.Listener {
 
         headBox = Ui.col(ctx).apply { setPadding(pad, Ui.dpi(ctx, 16), pad, 0) }
         val head = Ui.row(ctx)
-        head.addView(Ui.text(ctx, "Scanote", 28f, bold = true), Ui.lp(0, -2, 1f))
+        // 글자 그림: 접힌 모서리와 강조색 a를 먼저 놓고 먹색 글자를 그 위에 얹는다(dev/word/mk6.py)
+        head.addView(FrameLayout(ctx).apply {
+            for ((res, color) in listOf(R.drawable.word_fold to Ui.FOLD, R.drawable.word_a to Ui.KEY, R.drawable.word_ink to Ui.ON)) addView(ImageView(ctx).apply {
+                setImageResource(res); imageTintList = android.content.res.ColorStateList.valueOf(color)
+            }, FrameLayout.LayoutParams(Ui.dpi(ctx, 169), Ui.dpi(ctx, 40), Gravity.START or Gravity.CENTER_VERTICAL))
+            contentDescription = "Scanote"
+        }, Ui.lp(0, Ui.dpi(ctx, 50), 1f))
         head.addView(Ui.icon(ctx, R.drawable.ic_settings, "설정", 48) { SettingsActivity.show(this) }.apply {
             translationX = Ui.dp(ctx, 12f)      // 아이콘 그림이 오른쪽 끝선에 맞게
         })
@@ -96,26 +105,59 @@ class LibraryActivity : Activity(), Engine.Listener {
         headBox.addView(updBar, Ui.lp(-1, -2).apply { topMargin = Ui.dpi(ctx, 12) })
         showUpdate()
 
-        // 새로 만들기: 사진·PDF·노트는 이름을 붙인 작은 단추, 스캔만 진하게 채운다
-        val scan = Ui.press(Ui.row(ctx, Gravity.CENTER)).apply {
-            background = Ui.round(Ui.ACCENT, Ui.dp(ctx, 20f))
+        // 로고 그림 → 스캔하기 → 사진·PDF·빈 노트(1065, 사용자: "이전처럼 홈 화면은 남겨두면 좋을 것 같아"). 그물 무늬는 되살리지 않는다.
+        // 문서를 보려고 내려서 이 단추들이 화면 밖으로 나가면, 같은 일을 하는 막대가 아래에 떠오른다
+        val starts = listOf(Triple(R.drawable.ic_photo_library, "사진", DocActivity.START_IMPORT),
+            Triple(R.drawable.ic_picture_as_pdf, "PDF", DocActivity.START_PDF), Triple(R.drawable.ic_stylus, "빈 노트", DocActivity.START_NOTE))
+        fun scanButton(size: Float, icon: Int, cut: Float) = Ui.press(Ui.row(ctx, Gravity.CENTER)).apply {
+            background = Ui.Snip(Ui.ACCENT, Ui.dp(ctx, 14f), Ui.dp(ctx, cut), Ui.FOLD)
             addView(ImageView(ctx).apply {
                 setImageResource(R.drawable.ic_photo_camera)
                 imageTintList = android.content.res.ColorStateList.valueOf(Ui.ON_ACCENT)
-            }, LinearLayout.LayoutParams(Ui.dpi(ctx, 24), Ui.dpi(ctx, 24)).apply { marginEnd = Ui.dpi(ctx, 8) })
-            addView(Ui.text(ctx, "스캔하기", 16f, Ui.ON_ACCENT, bold = true))
+            }, LinearLayout.LayoutParams(Ui.dpi(ctx, icon), Ui.dpi(ctx, icon)).apply { marginEnd = Ui.dpi(ctx, 8) })
+            addView(Ui.text(ctx, "스캔하기", size, Ui.ON_ACCENT, bold = true))
             contentDescription = "스캔하기"
             setOnClickListener { newDoc(DocActivity.START_CAMERA) }
         }
+        val hero = ImageView(ctx).apply {
+            setImageResource(R.drawable.hero); scaleType = ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val scan = scanButton(20f, 26, 18f)
+        val links = Ui.row(ctx)
+        for ((res, label, start) in starts) links.addView(Ui.press(Ui.row(ctx, Gravity.CENTER)).apply {
+            addView(ImageView(ctx).apply { setImageResource(res); imageTintList = android.content.res.ColorStateList.valueOf(Ui.ON) },
+                LinearLayout.LayoutParams(Ui.dpi(ctx, 22), Ui.dpi(ctx, 22)).apply { marginEnd = Ui.dpi(ctx, 8) })
+            addView(Ui.text(ctx, label, 16f, bold = true))
+            contentDescription = label
+            setOnClickListener { newDoc(start) }
+        }, LinearLayout.LayoutParams(0, Ui.dpi(ctx, 52), 1f))
+        bigHome = Settings.bigHome(ctx)
+        if (!bigHome) Unit
+        else if (nar) {
+            // 짧은 화면(폴드 바깥 화면을 눕혔을 때 등)에서는 그림을 줄인다
+            val hh = (resources.configuration.screenHeightDp * 0.27f).toInt().coerceIn(96, 232)
+            headBox.addView(hero, Ui.lp(-1, Ui.dpi(ctx, hh)).apply { topMargin = Ui.dpi(ctx, 8); bottomMargin = Ui.dpi(ctx, 12) })
+            headBox.addView(scan, Ui.lp(-1, Ui.dpi(ctx, 64)))
+            headBox.addView(links, Ui.lp(-1, -2).apply { topMargin = Ui.dpi(ctx, 8) })
+        } else headBox.addView(Ui.row(ctx).apply {
+            addView(hero, LinearLayout.LayoutParams(0, Ui.dpi(ctx, (resources.configuration.screenHeightDp * 0.3f).toInt().coerceIn(140, 236)), 1f))
+            addView(Ui.col(ctx).apply {
+                addView(scan, Ui.lp(-1, Ui.dpi(ctx, 68)))
+                addView(links, Ui.lp(-1, -2).apply { topMargin = Ui.dpi(ctx, 8) })
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = Ui.dpi(ctx, 28) })
+        }, Ui.lp(-1, -2).apply { topMargin = Ui.dpi(ctx, 8) })
+        bigScan = scan
         makeBar = Ui.row(ctx).apply {
             Ui.floating(this)
             val p = Ui.dpi(ctx, 8); setPadding(p, p, p, p)
-            for ((res, label, start) in listOf(Triple(R.drawable.ic_photo_library, "사진", DocActivity.START_IMPORT),
-                    Triple(R.drawable.ic_picture_as_pdf, "PDF", DocActivity.START_PDF),
-                    Triple(R.drawable.ic_stylus, "노트", DocActivity.START_NOTE)))
+            for ((res, label, start) in starts)
                 addView(Ui.labeled(ctx, res, label) { newDoc(start) }, LinearLayout.LayoutParams(0, Ui.dpi(ctx, 56), 1f))
-            addView(scan, LinearLayout.LayoutParams(0, Ui.dpi(ctx, 56), 2.1f).apply { marginStart = Ui.dpi(ctx, 8) })
+            addView(scanButton(16f, 24, 13f), LinearLayout.LayoutParams(0, Ui.dpi(ctx, 56), 2.1f).apply { marginStart = Ui.dpi(ctx, 8) })
+            visibility = View.INVISIBLE
+            addOnLayoutChangeListener { v, _, t, _, b, _, t0, _, b0 -> if (b - t != b0 - t0) v.post { raiseBar() } }      // 자리를 잡은 뒤에야 높이를 안다
         }
+        barUp = false
 
         // 문서 제목 줄: 정렬은 글자로만
         section = Ui.row(ctx).apply {
@@ -143,12 +185,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         headBox.addView(section, Ui.lp(-1, -2))
         empty = Ui.col(ctx).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            // 짧은 화면(폴드 바깥 화면을 눕혔을 때 등)에서는 그림을 줄인다
-            val hh = (resources.configuration.screenHeightDp * 0.32f).toInt().coerceIn(120, 260)
-            addView(ImageView(ctx).apply {
-                setImageResource(R.drawable.hero); scaleType = ImageView.ScaleType.FIT_CENTER
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, Ui.lp(-1, Ui.dpi(ctx, hh)).apply { topMargin = Ui.dpi(ctx, 28); bottomMargin = Ui.dpi(ctx, 28) })
+            setPadding(0, Ui.dpi(ctx, 40), 0, 0)
             addView(Ui.text(ctx, "아직 문서가 없어요", 20f, bold = true))
             addView(Ui.text(ctx, "종이를 찍으면 고칠 수 있는 문서로 바꿔 여기에 모아 둬요", 14f, Ui.DIM).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dpi(ctx, 8), 0, Ui.dpi(ctx, 20)) })
             addView(Ui.button(ctx, "예시 시험지로 해 보기", 1) { newDoc(DocActivity.START_SAMPLE) }, Ui.lp())
@@ -167,6 +204,10 @@ class LibraryActivity : Activity(), Engine.Listener {
             addHeaderView(headBox, null, false)
             adapter = this@LibraryActivity.adapter
         }
+        list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(v: android.widget.AbsListView?, s: Int) {}
+            override fun onScroll(v: android.widget.AbsListView?, first: Int, n: Int, all: Int) = raiseBar()
+        })
         frame.addView(list, FrameLayout.LayoutParams(-1, -1))
         frame.addView(makeBar, FrameLayout.LayoutParams(if (nar) -1 else Ui.dpi(ctx, 460), -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             val q = Ui.dpi(ctx, 16); setMargins(q, 0, q, q)
@@ -208,6 +249,7 @@ class LibraryActivity : Activity(), Engine.Listener {
 
     override fun onResume() {
         super.onResume()
+        if (bigHome != Settings.bigHome(this)) { buildUi(); updateSelBar() }      // 설정에서 바꾸고 돌아왔다
         Engine.addListener(this)
         window.decorView.removeCallbacks(tick); window.decorView.postDelayed(tick, 200)
         refresh()
@@ -302,10 +344,26 @@ class LibraryActivity : Activity(), Engine.Listener {
 
     private fun selDocs() = selected.mapNotNull { Store.get(this, it) }
 
+    /** 큰 '스캔하기'가 화면 밖으로 나가면 아래 막대를 올리고, 다시 보이면 내린다. 고르는 동안에는 고르기 막대가 그 자리를 쓴다 */
+    private fun raiseBar() {
+        val r = android.graphics.Rect()
+        val seen = bigHome && headBox.parent != null && bigScan.getLocalVisibleRect(r) && r.height() > bigScan.height / 3 && r.bottom > 0
+        val up = !seen && (!bigHome || bigScan.height > 0) && makeBar.height > 0 && selected.isEmpty()
+        if (up == barUp) return
+        barUp = up
+        makeBar.animate().cancel()
+        if (up) makeBar.visibility = View.VISIBLE
+        val far = (makeBar.height + Ui.dpi(this, 24)).toFloat()
+        if (up) makeBar.translationY = far
+        makeBar.animate().translationY(if (up) 0f else far).setDuration(if (up) 260 else 160)
+            .setInterpolator(if (up) android.view.animation.OvershootInterpolator(1.1f) else android.view.animation.AccelerateInterpolator())
+            .withEndAction { if (!barUp) makeBar.visibility = View.INVISIBLE }.start()
+    }
+
     private fun updateSelBar() {
         selBar.removeAllViews()
         val docs = selDocs()
-        makeBar.visibility = if (docs.isEmpty()) View.VISIBLE else View.INVISIBLE
+        raiseBar()
         if (docs.isEmpty()) { selWrap.visibility = View.GONE; return }
         selWrap.visibility = View.VISIBLE
         selBar.addView(Ui.icon(this, R.drawable.ic_close, "고르기 그만") { clearSel() })
@@ -334,8 +392,23 @@ class LibraryActivity : Activity(), Engine.Listener {
         val pages = docs.sumOf { it.pages.size }
         AlertDialog.Builder(this).setTitle(if (docs.size == 1) "'${docs[0].title}'을 지울까요?" else "문서 ${docs.size}개를 지울까요?")
             .say("쪽 ${pages}개와 필기가 모두 지워지고, 되살릴 수 없어요.")
-            .setPositiveButton("삭제") { _, _ -> docs.forEach { Store.delete(this, it) }; selected.clear(); updateSelBar(); refresh() }
+            .setPositiveButton("삭제") { _, _ -> if (docs.any { busy(it) > 0 }) confirmStop(docs) else deleteAll(docs) }
             .setNegativeButton("취소", null).show()
+    }
+
+    private fun busy(d: Doc) = d.pages.count { it.status == Page.STATUS_QUEUED || it.status == Page.STATUS_RUNNING || it.status == Page.STATUS_ASK }
+
+    /** 변환하는 중이거나 기다리는 쪽이 있으면 한 번 더 묻고, 그 변환을 모두 멈춘 뒤 지운다(1065, 사용자) */
+    private fun confirmStop(docs: List<Doc>) {
+        AlertDialog.Builder(this).setTitle("아직 변환 중이에요")
+            .say("변환하고 있거나 기다리는 쪽이 ${docs.sumOf { busy(it) }}개 있어요. 삭제하면 이 변환을 모두 취소하고 지워요.")
+            .setPositiveButton("삭제") { _, _ -> deleteAll(docs) }
+            .setNegativeButton("취소", null).show()
+    }
+
+    private fun deleteAll(docs: List<Doc>) {
+        docs.forEach { Engine.stopAll(this, it); Store.delete(this, it) }
+        selected.clear(); updateSelBar(); refresh()
     }
 
     private fun rename(d: Doc) {

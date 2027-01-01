@@ -305,7 +305,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         nextBtn = Ui.icon(ctx, R.drawable.ic_chevron_right, "다음 쪽", 40) { if (index < doc.pages.size - 1) showPage(index + 1) }
         turnText = Ui.press(Ui.text(ctx, "", 14f, bold = true)).apply { gravity = Gravity.CENTER; setOnClickListener { if (doc.pages.isNotEmpty()) PagePicker(this@DocActivity, doc, index) { showPage(it) }.show() } }
         turnPill = Ui.row(ctx).apply {
-            background = Ui.round(Ui.SURFACE2, Ui.dp(ctx, 18f)); clipToOutline = true
+            background = Ui.Snip(Ui.SURFACE2, Ui.dp(ctx, 12f), Ui.dp(ctx, 11f))
             addView(prevBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 56), -1))
             addView(turnText, LinearLayout.LayoutParams(0, -1, 1f))
             addView(nextBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 56), -1))
@@ -1777,6 +1777,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             else if (p.kind != Page.KIND_NOTE) items += Triple(R.drawable.ic_refresh, if (p.isSheet && !p.done) "고칠 수 있게 변환하기" else "다시 변환") { reconvert(p) }
             val raw = rawPdf()
             if (raw.size > 1) items += Triple(R.drawable.ic_picture_as_pdf, "PDF ${raw.size}쪽 모두 변환하기") { convertPdf(raw) }
+            val all = redoable()
+            if (all.size > 1 && all.any { it.done }) items += Triple(R.drawable.ic_refresh, "모든 쪽 다시 변환") { reconvertAll(all) }
             if (p.kind == Page.KIND_PHOTO && p.done && p.scan(doc).exists()) items += Triple(R.drawable.ic_photo_camera, "흐린 부분만 다시 찍기") { pickPart(p) }
             items += Triple(R.drawable.ic_document_scanner, "이 쪽 관리") { pageMenu(p) }
         }
@@ -1830,17 +1832,44 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             .setPositiveButton(if (first) "변환" else "다시 변환") { _, _ -> again(p) }.setNegativeButton("취소", null).show()
     }
 
+    /** 다시 변환할 수 있는 쪽: 빈 노트와 지금 변환하거나 기다리는 쪽은 뺀다 */
+    private fun redoable() = doc.pages.filter { it.kind != Page.KIND_NOTE && (it.done || it.status == Page.STATUS_FAILED || it.status == Page.STATUS_SHEET) }
+
+    /** 문서의 모든 쪽을 처음부터 다시(새 판에서 더 정확해졌을 때). 못 한 쪽이 섞여 있으면 그 쪽만 고를 수도 있다 */
+    private fun reconvertAll(all: List<Page>) {
+        val rest = all.filter { !it.done }
+        AlertDialog.Builder(this).setTitle("${all.size}쪽을 다시 변환할까요?")
+            .say("필기는 그대로 두지만, 고친 글자는 옮겨지지 않아요. 앞쪽부터 차례대로 하고, 중간에 멈추면 기다리던 쪽은 전에 변환한 그대로 남아요.")
+            .setPositiveButton("모두 다시 변환") { _, _ -> againAll(all) }
+            .setNegativeButton("취소", null)
+            .apply { if (rest.isNotEmpty()) setNeutralButton("못 한 ${rest.size}쪽만") { _, _ -> againAll(rest) } }
+            .show()
+    }
+
+    private fun againAll(pages: List<Page>) {
+        if (pending()) confirmMove()
+        saveInkNow()
+        Engine.background({
+            for (p in pages) { keepInkPlace(p, Ink.load(p.ink(doc)).isNotEmpty()); Engine.enqueue(this, doc, p) }
+            true
+        }) { if (!isDestroyed) { refreshStrip(); showPage(index) } }
+    }
+
     private fun again(p: Page) {
         if (pending()) confirmMove()
         saveInkNow()
-        // 쓴 필기가 있으면 지금 스캔을 그대로 보여 주다가, 새로 편 쪽의 같은 자리로 옮긴다
-        if (p.kind == Page.KIND_PHOTO && !p.onQuick && p.scanReady && p.widthPx > 0 && p.scan(doc).exists() && pageView.strokes.isNotEmpty()) {
-            p.scan(doc).copyTo(p.quick(doc), overwrite = true)
-            p.quickW = p.widthPx; p.quickH = p.heightPx; p.onQuick = true; p.scanReady = false
-        }
+        keepInkPlace(p, pageView.strokes.isNotEmpty())
         Engine.enqueue(this, doc, p)
         showPage(index)
         refreshStrip()
+    }
+
+    private fun keepInkPlace(p: Page, ink: Boolean) {
+        // 쓴 필기가 있으면 지금 스캔을 그대로 보여 주다가, 새로 편 쪽의 같은 자리로 옮긴다
+        if (p.kind == Page.KIND_PHOTO && !p.onQuick && p.scanReady && p.widthPx > 0 && p.scan(doc).exists() && ink) {
+            p.scan(doc).copyTo(p.quick(doc), overwrite = true)
+            p.quickW = p.widthPx; p.quickH = p.heightPx; p.onQuick = true; p.scanReady = false
+        }
     }
 
     private fun movePage(d: Int) {
@@ -1868,6 +1897,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         AlertDialog.Builder(this).say("${index + 1}쪽을 지울까요? 필기도 함께 지워져요.")
             .setPositiveButton("삭제") { _, _ ->
                 shownPage = null
+                Engine.stop(this, doc, p)              // 변환하던 쪽이면 멈추고 지운다
                 Store.deletePage(doc, p)
                 refreshStrip()
                 showPage(index)

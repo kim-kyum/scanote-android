@@ -25,7 +25,7 @@ import java.io.File
 /** 화면을 코드로 짜기 위한 작은 도구들(색, 단추, 공유). */
 object Ui {
     // 3차 화면(1063). 기준은 'dev/예쁜 화면 기준.md': 바탕에 무늬 없음, 진하게 채운 단추는 한 화면에 하나,
-    // 강조색(KEY)은 고른 것과 하는 중인 것에만, 모서리는 둥글게(접힌 귀퉁이는 로고 그림에만).
+    // 강조색(KEY)은 고른 것과 하는 중인 것에만, 모서리는 둥글게. 누르는 으뜸 단추·스위치·고르는 조각은 오른쪽 아래를 비스듬히 자른다(Snip, 1065 사용자).
     @JvmField var BG = 0xFFF4EFE4.toInt()        // 바탕
     @JvmField var SURFACE = 0xFFFBF8F2.toInt()   // 떠 있는 창
     @JvmField var SURFACE2 = 0xFFE6DDC9.toInt()  // 단추·칸
@@ -42,6 +42,7 @@ object Ui {
     @JvmField var KEY = 0xFF1F7A6B.toInt()       // 고른 것·하는 중
     @JvmField var KEY_PALE = 0xFFDCEBE6.toInt()  // 고른 것의 바탕
     @JvmField var LINE = 0x1F1A1A1A              // 가는 구분선
+    const val FOLD = 0xFF8D877B.toInt()          // 스캔하기 단추의 접힌 귀퉁이(로고 종이와 같은 색)
     @JvmField var NIGHT = false
 
     fun isNight(ctx: Context) =
@@ -112,7 +113,11 @@ object Ui {
     /** 누르는 동안 살짝 어두워지게 */
     fun <T : View> press(v: T): T = v.apply {
         foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x24808080), null, Box(Color.WHITE, dp(context, 12f)))
-        post { if (background is Box) clipToOutline = true }      // 물결이 칸의 둥근 모서리를 따라간다
+        post {                                                    // 물결이 칸의 모서리를 따라간다
+            val b = background
+            if (b is Box) clipToOutline = true
+            if (b is Snip) foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x24808080), null, b.same())
+        }
     }
 
     fun dp(ctx: Context, v: Float) = v * ctx.resources.displayMetrics.density
@@ -144,14 +149,14 @@ object Ui {
         textSize = 14f
         stateListAnimator = null
         minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-        val r = dp(ctx, 14f)
+        val r = dp(ctx, 12f)
         typeface = STRONG
         val (bg, fg) = when (kind) {
             0 -> ACCENT to ON_ACCENT
             1 -> SURFACE2 to ON
             else -> Color.TRANSPARENT to ACCENT
         }
-        background = round(bg, r)
+        background = if (kind == 0) Snip(bg, r, dp(ctx, 11f)) else round(bg, r)
         press(this)
         setTextColor(fg)
         val ph = dpi(ctx, 16); val pv = dpi(ctx, 9)
@@ -315,6 +320,7 @@ object Ui {
             navigationBarColor = SURFACE
         }
         dlg.show()
+        Press.install(dlg.window)
     }
 
     /**
@@ -324,16 +330,21 @@ object Ui {
     class Seg(ctx: Context, private val items: List<Pair<Int?, String>>, size: Float = 14f, h: Int = 40,
               private val pick: (Int) -> Unit) : LinearLayout(ctx) {
         private val cells = ArrayList<LinearLayout>()
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val path = android.graphics.Path()
+        private var from = -1
+        private var t = 1f
+        private var run: android.animation.ValueAnimator? = null
         var index = -1
             private set
         init {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = Box(Ui.SURFACE2, Ui.dp(ctx, 14f))
-            val p = Ui.dpi(ctx, 3); setPadding(p, p, p, p)
+            background = Snip(Ui.SURFACE2, Ui.dp(ctx, 12f), Ui.dp(ctx, 11f))
+            val q = Ui.dpi(ctx, 3); setPadding(q, q, q, q)
             for ((k, it) in items.withIndex()) {
                 val (res, label) = it
                 val c = Ui.row(ctx, Gravity.CENTER).apply {
-                    setPadding(Ui.dpi(ctx, 12), 0, Ui.dpi(ctx, 14), 0)
+                    setPadding(Ui.dpi(ctx, 12), 0, Ui.dpi(ctx, if (res != null) 14 else 12), 0)
                     if (res != null) addView(ImageView(ctx).apply { setImageResource(res) },
                         LinearLayout.LayoutParams(Ui.dpi(ctx, 20), Ui.dpi(ctx, 20)).apply { marginEnd = Ui.dpi(ctx, 6) })
                     addView(Ui.text(ctx, label, size, Ui.ON, bold = true))
@@ -345,14 +356,42 @@ object Ui {
             }
         }
         fun set(i: Int) {
-            index = i
+            if (i != index) {
+                run?.cancel()
+                from = index; index = i
+                if (from in cells.indices && i in cells.indices && isShown) {
+                    var hit = false
+                    t = 0f
+                    run = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = Press.MS; interpolator = android.view.animation.LinearInterpolator()
+                        addUpdateListener { t = it.animatedValue as Float; if (!hit && t >= Press.HIT) { hit = true; Press.hit(this@Seg) }; invalidate() }
+                        start()
+                    }
+                } else t = 1f
+            }
             for ((k, c) in cells.withIndex()) {
                 val on = k == i
-                c.background = if (on) Box(Ui.SURFACE, Ui.dp(context, 11f)) else null
-                c.elevation = if (on) Ui.dp(context, 1f) else 0f
+                c.isSelected = on
                 (c.getChildAt(0) as? ImageView)?.imageTintList = ColorStateList.valueOf(if (on) Ui.KEY else Ui.DIM)
                 (c.getChildAt(c.childCount - 1) as? TextView)?.setTextColor(if (on) Ui.ON else Ui.DIM)
             }
+            invalidate()
+        }
+        /** 고른 칸의 종이 조각: 앞 칸에서 달려와 부딪친다(스위치와 같은 움직임) */
+        override fun dispatchDraw(c: android.graphics.Canvas) {
+            val b = cells.getOrNull(index)
+            if (b != null && b.width > 0) {
+                val a = cells.getOrNull(from) ?: b
+                val (lead, tail, shake) = Press.slide(t)
+                val right = b.left >= a.left
+                fun at(x: Int, y: Int, k: Float) = x + (y - x) * k
+                val d = Ui.dp(context, 1f); val sq = shake * 3 * d
+                val l = at(a.left, b.left, if (right) tail else lead) + if (right) sq else 0f
+                val r = at(a.right, b.right, if (right) lead else tail) - if (right) 0f else sq
+                p.color = Ui.SURFACE
+                c.drawPath(snip(path, l, b.top - sq * 0.25f, r, b.bottom + sq * 0.25f, 9 * d, 9 * d), p)
+            }
+            super.dispatchDraw(c)
         }
     }
 
@@ -364,7 +403,7 @@ object Ui {
 
     /** 가장 중요한 단추(저장 등): 잉크로 칠한 칸 + 아이콘 + 이름 */
     fun primary(ctx: Context, res: Int, label: String, onClick: (View) -> Unit) = row(ctx, Gravity.CENTER).apply {
-        background = Box(ACCENT, dp(ctx, 14f))
+        background = Snip(ACCENT, dp(ctx, 12f), dp(ctx, 12f))
         press(this)
         setPadding(dpi(ctx, 14), 0, dpi(ctx, 18), 0)
         addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ON_ACCENT) },
@@ -405,21 +444,84 @@ object Ui {
         )).apply { setId(0, android.R.id.background); setId(1, android.R.id.progress) }
     }
 
-    /** 켜고 끄는 스위치 */
+    /**
+     * 켜고 끄는 스위치(1065, 사용자: 2차 화면의 네모 스위치가 마음에 들었다. 둥근 화면에 어울리면서 더 각지게, 타격감 있게).
+     * 오른쪽 아래를 비스듬히 자른 네모 칸 안에서 종이 조각이 달려가 벽에 부딪치고 되튄다.
+     */
     class Toggle(ctx: Context) : android.widget.CompoundButton(ctx) {
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val path = android.graphics.Path()
+        private var t = 1f                     // 움직임의 진행
+        private var run: android.animation.ValueAnimator? = null
         init { isClickable = true; isFocusable = true }
-        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(Ui.dpi(context, 48), Ui.dpi(context, 28))
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(Ui.dpi(context, 56), Ui.dpi(context, 32))
         override fun onDraw(c: android.graphics.Canvas) {
-            val d = Ui.dp(context, 1f); val h = height.toFloat(); val w = width.toFloat(); val k = 4 * d
-            p.color = if (isChecked) Ui.KEY else Ui.SURFACE2
-            c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
-            p.color = if (isChecked) Ui.SURFACE else Ui.DIM
-            val s = h - 2 * k
-            c.drawCircle(if (isChecked) w - k - s / 2 else k + s / 2, h / 2, s / 2, p)
+            val d = Ui.dp(context, 1f); val m = 2 * d                      // 둘레 2dp는 부딪칠 때 밀릴 자리
+            val (lead, tail, shake) = Press.slide(t)
+            val dir = if (isChecked) 1 else -1
+            val x0 = m + shake * 2.4f * d * dir; val y0 = m; val w = width - 2 * m; val h = height - 2 * m; val k = 4 * d
+            val on = if (isChecked) lead else 1 - lead
+            p.color = mix(Ui.SURFACE2, Ui.KEY, on)
+            c.drawPath(snip(path, x0, y0, x0 + w, y0 + h, 8 * d, 9 * d), p)
+            val s = h - 2 * k; val a = x0 + k; val b = x0 + w - k - s      // 꺼짐·켜짐 자리의 왼쪽
+            val l: Float; val r: Float
+            if (isChecked) { l = a + (b - a) * tail; r = a + (b - a) * lead + s } else { l = b - (b - a) * lead; r = b - (b - a) * tail + s }
+            val squash = shake * 3f * d                                     // 부딪치면 벽 쪽으로 납작해졌다 펴진다
+            p.color = mix(Ui.DIM, Ui.SURFACE, on)
+            c.drawPath(snip(path, if (isChecked) l + squash else l, y0 + k - squash * 0.25f, if (isChecked) r else r - squash, y0 + k + s + squash * 0.25f, 5 * d, 6 * d), p)
         }
-        override fun setChecked(v: Boolean) { super.setChecked(v); invalidate() }
+        override fun setChecked(v: Boolean) {
+            val was = isChecked
+            super.setChecked(v)
+            if (v == was) return
+            run?.cancel()
+            if (!isAttachedToWindow || !isShown) { t = 1f; invalidate(); return }
+            var hit = false
+            t = 0f
+            run = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = Press.MS; interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { t = it.animatedValue as Float; if (!hit && t >= Press.HIT) { hit = true; Press.hit(this@Toggle, v) }; invalidate() }
+                start()
+            }
+        }
         override fun getAccessibilityClassName(): CharSequence = android.widget.Switch::class.java.name
+    }
+
+    fun mix(a: Int, b: Int, t: Float): Int = androidx.core.graphics.ColorUtils.blendARGB(a, b, t.coerceIn(0f, 1f))
+
+    /** 오른쪽 아래를 [cut]만큼 비스듬히 자른 둥근 네모. 잘린 두 모서리도 살짝 굴린다(로고 종이의 접힌 귀퉁이) */
+    fun snip(o: android.graphics.Path, l: Float, t: Float, r: Float, b: Float, rad: Float, cut: Float): android.graphics.Path {
+        val q = minOf(rad, (r - l) / 2, (b - t) / 2); val c = minOf(cut, (r - l) * 0.45f, (b - t) * 0.45f); val e = minOf(c * 0.35f, q)
+        o.rewind()
+        o.moveTo(l + q, t); o.lineTo(r - q, t); o.quadTo(r, t, r, t + q)
+        o.lineTo(r, b - c - e); o.quadTo(r, b - c, r - e * 0.7f, b - c + e * 0.7f)
+        o.lineTo(r - c + e * 0.7f, b - e * 0.7f); o.quadTo(r - c, b, r - c - e, b)
+        o.lineTo(l + q, b); o.quadTo(l, b, l, b - q); o.lineTo(l, t + q); o.quadTo(l, t, l + q, t); o.close()
+        return o
+    }
+
+    /** 오른쪽 아래가 잘린 칸. 으뜸 단추·고르는 조각에만 쓴다. [fold]가 있으면 접힌 면을 그 색으로 */
+    class Snip(private val fill: Int, private val rad: Float, private val cut: Float, private val fold: Int = 0) : android.graphics.drawable.Drawable() {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill }
+        private val path = android.graphics.Path()
+        private val flap = android.graphics.Path()
+        override fun onBoundsChange(b: android.graphics.Rect) {
+            super.onBoundsChange(b)
+            snip(path, b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), rad, cut)
+            // 접힌 면: 긴 변이 잘린 선과 똑같이 겹치는 직각삼각형, 안쪽 귀만 조금 둥글게
+            val r = b.right.toFloat(); val d = b.bottom.toFloat(); val k = cut * 0.245f; val q = cut * 0.2f; val x = r - cut + k; val y = d - cut + k
+            flap.rewind(); flap.moveTo(r - k, y); flap.lineTo(x + q, y); flap.quadTo(x, y, x, y + q); flap.lineTo(x, d - k); flap.close()
+        }
+        override fun draw(c: android.graphics.Canvas) {
+            p.color = fill; c.drawPath(path, p)
+            if (fold != 0) { p.color = fold; c.drawPath(flap, p) }
+        }
+        override fun getOutline(o: android.graphics.Outline) { o.setRoundRect(bounds, rad) }
+        fun same() = Snip(Color.WHITE, rad, cut)
+        override fun setAlpha(a: Int) { p.alpha = a }
+        override fun setColorFilter(f: android.graphics.ColorFilter?) { p.colorFilter = f }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
     }
 
     /** 쪽 위에 떠 있는 칸(고치기 막대·알림): 밝은 칸 + 그림자 */

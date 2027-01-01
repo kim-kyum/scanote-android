@@ -8501,11 +8501,13 @@ def place_formulas(flat, labels, u, stats, seen=None):
         sym = [((c_[1] + c_[2]) / 2, c_[3], c_[0]) for c_ in pg_ if not _is_hangul(c_[0])]
     except Exception as e:
         log(f"    (한글 자리 읽기 실패: {type(e).__name__})")
-    on_ = labels > 0
+    on_, dk_ = labels > 0, None
     try:                                                   # 형광·색 바탕 위의 식: 바탕까지 한 덩이로 보지 않게 바탕보다 짙은 획만
         g4 = cv2.cvtColor(cv2.resize(flat, (max(8, W // 4), max(8, H // 4)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         bg_ = cv2.resize(cv2.medianBlur(cv2.morphologyEx(g4, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)), 9), (W, H), interpolation=cv2.INTER_LINEAR).astype(np.int16)
-        on_ &= (bg_ >= 246) | (cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.int16) < bg_ - 40)
+        lum_ = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY).astype(np.int16)
+        on_ &= (bg_ >= 246) | (lum_ < bg_ - 40)
+        dk_ = lum_ < bg_ - 45                              # 화살표가 글자에 붙지 않는 가는 잉크
     except Exception as e:
         log(f"    (식의 바탕 가르기 실패: {type(e).__name__})")
     if (boxes or sym) and han:
@@ -8522,7 +8524,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
         hs_ = hs_[(hs_ > 12 * u) & (hs_ < 60 * u)]
         if len(hs_) >= 10:
             h_ = float(np.median(hs_))
-            boxes, n_ = vectors.merge(vectors.find(on_, han, h_), boxes, h_)
+            boxes, n_ = vectors.merge(vectors.find(on_ if dk_ is None else dk_, han, h_), boxes, h_)
             if n_:
                 log(f"    벡터 식 {n_}개의 자리를 화살표로 찾음")
     except Exception as e:
@@ -8629,7 +8631,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
         if "arrow" in tex or "\\vec" in tex:               # 벡터: 잉크에 화살표가 그만큼 있으면 바르게 읽은 것이다(1065)
             import vectors
             tex = vectors.plain(vectors.tidy(tex))
-            vec_ = vectors.sure(tex, ink)
+            vec_ = vectors.sure(tex, ink) or dk_ is not None and vectors.sure(tex, dk_[Y0:Y1, X0:X1] & (cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0))
         if r"\beta" in tex:
             import formula
             tex = formula.greek(tex)
@@ -8734,9 +8736,10 @@ def place_formulas(flat, labels, u, stats, seen=None):
         if vec_ and not ok and "\\begin" not in tex and score >= (0.85 if n_sym <= 3 else 0.7) and fine >= (0.5 if n_sym <= 3 else 0.32) and (kind == "script" or sc >= 0.55):
             hw = hand_share(flat, (X0, Y0, X1, Y1), ink)
             ok = hw < 0.4
-        vec_ = vec_ and ok
+        prose_ = math_rows.prose(tex)                      # 영어 낱말뿐이면 글이다
+        ok, vec_ = ok and not prose_, vec_ and ok and not prose_
         loose = None
-        if not ok and kind != "script" and n_sym >= 7 and score >= 0.7 and sc >= 0.6 and "\\begin" not in tex and han <= 2:      # 간격이 쌓여 어긋난 긴 식(1064)
+        if not ok and not prose_ and kind != "script" and n_sym >= 7 and score >= 0.7 and sc >= 0.6 and "\\begin" not in tex and han <= 2:      # 간격이 쌓여 어긋난 긴 식(1064)
             try:
                 import mathfit
                 loose = mathfit.elastic(polys, s_, tx - X0, ty - Y0, ink, u)
@@ -9246,6 +9249,13 @@ def prepare(src, max_side=2400, do_rectify=True):
             log(f"    (스프링 지우기 실패: {e})")
         flat = _flatten_last(flat, src)
         flat = cover_staples_holes(flat)
+        try:
+            import paper
+            flat, n_ = paper.drop_streaks(flat)
+            if n_:
+                log(f"    변에 늘어난 줄무늬와 책상 띠를 종이 색으로 덮음({n_}변)")
+        except Exception as e:
+            log(f"    (줄무늬 지우기 실패: {e})")
     if UPSCALE_SMALL and (found or not do_rectify or _paper_fills_image(img)):   # 종이를 못 찾아 바닥까지 든 사진을 키우면 나뭇결을 읽느라 끝이 안 난다(1056)
         flat = upscale_small_text(flat)
     return flat, page_mm, found
@@ -12329,6 +12339,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = bands.badges(texts, [shapes, unread, illus, hand], gray_late, u, W, H, LINE_READER.read, sys.modules[__name__]) if LINE_READER is not None else None
         if n_:
             log(f"    어두운 칸 속의 흰 글자: {', '.join(n_)[:80]}")
+        n_ = bands.alike(texts, gray_late, u, W, H, sys.modules[__name__])
+        if n_:
+            log(f"    나란한 칸의 글자를 한 벌로: {', '.join(n_)[:80]}")
         n_ = bands.even(texts, gray_late)
         if n_:
             log(f"    한 띠에 나란한 글 {n_}개를 한 크기로")
@@ -12508,6 +12521,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         n_ = linetone.black_text(texts, flat, sys.modules[__name__])
         if n_:
             log(f"    흐려서 회색으로 보인 검은 글 {n_}줄을 검은색으로")
+        n_ = linetone.gray_marks(texts, flat, sys.modules[__name__])
+        if n_:
+            log(f"    회색으로 찍힌 번호 {n_}개를 회색으로")
     except Exception as e:
         log(f"    ! 글 색 다시 재기 실패({type(e).__name__}: {str(e)[:120]})")
     try:

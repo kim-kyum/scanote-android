@@ -28,6 +28,9 @@ class PageBar(ctx: Context, private val go: (Int) -> Unit, private val pick: () 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val t = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = Ui.dp(ctx, 14f); typeface = android.graphics.Typeface.DEFAULT_BOLD }
     private val r = RectF()
+    private val path = android.graphics.Path()
+    private var beat = 0f                  // 쪽이 넘어갈 때마다 1에서 0으로: 손잡이가 툭 커졌다 돌아온다
+    private var run: android.animation.ValueAnimator? = null
     private val open = Runnable { go(at) }
 
     init { isFocusable = true }
@@ -56,7 +59,7 @@ class PageBar(ctx: Context, private val go: (Int) -> Unit, private val pick: () 
         if (pill) {
             val w = minOf(width.toFloat(), Ui.dp(context, 300f)); val cx = width / 2f
             p.color = if (drag) Ui.ACCENT else Ui.SURFACE2
-            r.set(cx - w / 2, y - hh - Ui.dp(context, 2f), cx + w / 2, y + hh + Ui.dp(context, 2f)); c.drawRoundRect(r, r.height() / 2, r.height() / 2, p)
+            r.set(cx - w / 2, y - hh - Ui.dp(context, 2f), cx + w / 2, y + hh + Ui.dp(context, 2f)); block(c)
             t.color = if (drag) Ui.ON_ACCENT else Ui.ON
             val lean = if (drag) (dx * 0.25f).coerceIn(-w * 0.22f, w * 0.22f) else 0f      // 글자가 손가락 쪽으로 조금 따라온다
             c.drawText("${at + 1}쪽 / ${count}쪽", cx + lean, ty, t)
@@ -66,14 +69,27 @@ class PageBar(ctx: Context, private val go: (Int) -> Unit, private val pick: () 
         p.color = Ui.SURFACE2; r.set(hw / 2, y - th, width - hw / 2, y + th); c.drawRoundRect(r, th, th, p)
         if (drag) { p.color = Ui.ACCENT; r.set(hw / 2, y - th, cx, y + th); c.drawRoundRect(r, th, th, p) }
         p.color = if (drag) Ui.ACCENT else Ui.SURFACE2
-        r.set(cx - hw, y - hh, cx + hw, y + hh); c.drawRoundRect(r, hh, hh, p)
+        r.set(cx - hw, y - hh, cx + hw, y + hh); block(c)
         t.color = if (drag) Ui.ON_ACCENT else Ui.ON
         c.drawText("${at + 1} / $count", cx, ty, t)
+    }
+
+    /** 스위치와 같은 모양의 조각 */
+    private fun block(c: Canvas) {
+        val g = beat * Ui.dp(context, 2f)
+        r.inset(-g, -g)
+        c.drawPath(Ui.snip(path, r.left, r.top, r.right, r.bottom, Ui.dp(context, 11f), Ui.dp(context, 10f)), p)
+    }
+
+    private fun thump() {
+        run?.cancel()
+        run = android.animation.ValueAnimator.ofFloat(1f, 0f).apply { duration = 160; addUpdateListener { beat = it.animatedValue as Float; invalidate() }; start() }
     }
 
     private fun move(i: Int) {
         if (i == at) return
         at = i
+        thump()
         performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         removeCallbacks(open); postDelayed(open, 250)
     }
@@ -95,7 +111,7 @@ class PageBar(ctx: Context, private val go: (Int) -> Unit, private val pick: () 
             MotionEvent.ACTION_UP -> {
                 val moved = drag
                 down = false; drag = false; removeCallbacks(open); invalidate()
-                if (moved) go(at) else performClick()
+                if (moved) { Press.hit(this); thump(); go(at) } else performClick()
             }
             MotionEvent.ACTION_CANCEL -> { down = false; drag = false; removeCallbacks(open); invalidate(); go(at) }
         }
@@ -105,6 +121,7 @@ class PageBar(ctx: Context, private val go: (Int) -> Unit, private val pick: () 
     /** 누르기만 했을 때: 번호를 눌렀으면 고르는 창, 바의 빈 곳이면 그 자리의 쪽 */
     override fun performClick(): Boolean {
         super.performClick()
+        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); thump()
         if (onHandle) pick() else { at = near(downX); invalidate(); go(at) }
         return true
     }

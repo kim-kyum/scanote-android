@@ -3,6 +3,7 @@
 색 나누기는 가는 선을 '흐려진 진한 잉크'로 보고 가까운 진한 색에 묶는다. 글자에는 맞지만, 회색으로 인쇄한 선(성도의 별자리 선)까지
 검정이 됐다. 선의 굵기와 스캔의 흐림을 알면 검은 선의 한가운데가 얼마나 진해야 하는지 나온다 — 그보다 훨씬 옅으면 회색 선이다."""
 import math
+import re
 
 import cv2
 import edit
@@ -230,3 +231,45 @@ def black_text(texts, flat, S):
             e["bgr"] = np.zeros(3, np.uint8)
             n += 1
     return n
+
+
+def gray_marks(texts, flat, S):
+    """회색으로 찍힌 짧은 번호('____(1)____'의 (1))가 검게 놓인 것을 회색으로. 같은 글꼴·크기의 검은 글과 잉크의 양을 견준다
+    (실측: 검은 글 0.85~0.87, 회색 번호 0.58~0.63). 혼자면 얼룩일 수 있어 둘 이상일 때만. 고친 수"""
+    H, W = flat.shape[:2]
+    g = 255 - flat.min(2).astype(np.float32)
+    ok = [e for e in texts if not e.get("rot") and not e.get("rise") and "_rev" not in e and np.ptp(np.asarray(e["bgr"], int)) < 20 and np.max(e["bgr"]) < 170]
+    T = [e for e in ok if np.max(e["bgr"]) < 40]
+    C = [e for e in ok if re.fullmatch(r"\(\s*(?:\d{1,2}|[가-힣ㄱ-ㅎA-Za-z])\s*\)", e["text"].strip())]
+    if len(C) < 2:
+        return 0
+    memo, hit, near = {}, [], []
+
+    def of(e):
+        if id(e) not in memo:
+            memo[id(e)] = amount(e, g, S, W, H)
+        return memo[id(e)]
+    for e in C:
+        if np.max(e["bgr"]) >= 60:                             # 이미 회색으로 잡힌 것
+            hit.append((e, 1 - (float(np.max(e["bgr"])) - 25) / 255))
+            continue
+        ref = sorted((q for q in T if q is not e and q["face"] is e["face"] and abs(math.log(q["size"] / e["size"])) < 0.25), key=lambda q: abs(len(q["text"]) - len(e["text"])) * 20 + abs(q["y"] - e["y"]))[:12]
+        v = sorted(k for k in map(of, ref) if k)
+        a = of(e)
+        if a and len(v) >= 4 and a < 0.77 * v[int(0.7 * len(v))]:      # 회색 번호끼리는 기준이 되지 못하게 위쪽 값으로
+            hit.append((e, a / v[int(0.7 * len(v))]))
+        elif a and len(v) >= 4 and a < 0.88 * v[int(0.7 * len(v))]:
+            near.append((e, a / v[int(0.7 * len(v))]))
+    if len(hit) < 2:
+        return 0
+    c = int(np.clip(255 * (1 - float(np.median([r for _, r in hit]))) + 25, 70, 140))
+    # 회색으로 정한 번호와 같은 글 안(가까운 줄)의 같은 크기 번호는 조금 진하게 재어져도 한 벌이다
+    hit += [(e, r) for e, r in near if any(abs(q["y"] - e["y"]) < 2.6 * e["size"] and abs(q["size"] / e["size"] - 1) < 0.16 for q, _ in hit)]
+    main = next((e for e, _ in near + hit if any(q["face"] is e["face"] for q in T if not any(q is k for k in C))), None)
+    for e, _ in hit:
+        if main is not None and e["face"] is not main["face"] and abs(e["size"] / main["size"] - 1) < 0.15 and abs(e["y"] - main["y"]) < 2.6 * e["size"]:
+            m = edit._right(e) + e["x"]                        # 옅어서 가는 글꼴로 본 것: 한 벌의 글꼴로, 가운데는 그대로
+            e["face"], e["size"] = main["face"], main["size"]
+            e["x"] += (m - edit._right(e) - e["x"]) / 2
+        e["bgr"], e["_pale"] = np.array([c] * 3, np.uint8), True       # _pale: 뒤에서 '옅게 인쇄된 본문'으로 보고 검게 하지 않게(ranked.inks)
+    return len(hit)

@@ -295,6 +295,31 @@ def _unruled(soft, s):
     return out
 
 
+def _inkless(gray, b, s):
+    """낱말이 아닌 자리인가: 빈칸의 밑줄뿐이거나(옆 글자의 끄트머리는 셈에서 뺀다) 색칠한 칸의 속이다.
+    사진으로 두면 진짜 밑줄·칸 위에 겹쳐 보인다(1064 사용자 영상: '(2)' 밑줄에 괄호 조각이 섞인 사진 두 장, 배지 'B' 위에 한 장)"""
+    z = gray[b[1]:b[3], b[0]:b[2]]
+    if min(z.shape) < 4:
+        return True
+    p = float(np.percentile(z, 92))
+    on = (z < min(222.0, p - 13)).astype(np.uint8)
+    k = max(3, int(0.4 * s))
+    if gray[max(0, b[1] - k):b[3] + k, b[0]:b[2]].size and cv2.morphologyEx((gray[max(0, b[1] - k):b[3] + k, max(0, b[0] - k):b[2] + k] < 168).astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8)).mean() > 0.3:
+        return True                                        # 글자만 한 네모가 꽉 차게 어둡다 = 색칠한 칸
+    line = cv2.morphologyEx(cv2.morphologyEx(on, cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8)), cv2.MORPH_OPEN, np.ones((1, max(9, int(min(1.2 * s, 0.6 * on.shape[1])))), np.uint8))
+    if not line.any():
+        return False
+    line = cv2.dilate(line, np.ones((5, 7), np.uint8))
+    on[line > 0] = 0
+    m = max(4, int(0.22 * s))                              # 양 끝에 걸친 옆 글자
+    n, cc, st, _ = cv2.connectedComponentsWithStats(on, connectivity=8)
+    for i in range(1, n):
+        x, _, w, _, a = st[i]
+        if a < 6 or (x <= 3 or x + w >= on.shape[1] - 3) and w <= m:
+            on[cc == i] = 0
+    return float(on.mean()) < 0.012
+
+
 def undot(texts, images, gray, s, W, H):
     """사진으로 남긴 흐린 낱말 바로 앞의 글 끝에 붙은 마침표('달보다. 훨씬'): 그 자리에 점의 잉크가 없으면 뗀다. 뗀 수"""
     n, soft = 0, cv2.GaussianBlur(gray, (0, 0), 0.04 * s)
@@ -464,6 +489,8 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
             t, conf, _ = _read(gray, b, read)
             if (len(re.findall("[가-힣A-Za-z0-9]", t)) < 2 or conf < 45 or b[2] - b[0] < 0.8 * s) and not any(area(edit.bbox(im, W, H)) > 200 for im in held):
                 continue
+        if _inkless(gray, [max(0, int(v)) for v in b], s):
+            continue
         keep, got_ = regain(b, texts, gray, soft, s, W, H, read) if side else ([b], [])
         texts += got_
         BACK.extend(e["text"] for e in got_)

@@ -63,12 +63,41 @@ def _fills(L, c, k):
     return keep
 
 
+def photos(b):
+    """쪽에 실린 사진·그림의 자리(b: 글자를 메운 밝기, 너비 800쯤). 구김 그늘은 옅고 색이 없지만 사진에는 아주 어둡거나 색이 있는 데가 섞여 있다.
+    사진의 나무·벽을 그늘로 보고 밝혀서 하얀 얼룩이 졌다(1064 사용자: "원본을 피기만 해서 넣어야 하는데 색이 이상하게")"""
+    f = b.astype(np.float32)
+    L, c = f.mean(2), f.max(2) - f.min(2)
+    deep = cv2.morphologyEx(((L < 150) | (c > 45)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    e = 24
+    near = cv2.copyMakeBorder(deep, e, e, e, e, cv2.BORDER_CONSTANT)                  # 진한 데끼리 이어 덩어리로(사이의 하늘·창까지)
+    near = cv2.morphologyEx(near, cv2.MORPH_CLOSE, np.ones((21, 21), np.uint8))[e:-e, e:-e]
+    near = cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones((15, 15), np.uint8))         # 이어진 그늘 줄기·제목 띠는 뗀다
+    grey = cv2.morphologyEx(((L < 238) | (c > 20)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    out = np.zeros(L.shape, np.uint8)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(near, connectivity=4)
+    for i in range(1, n):
+        x, y, w, h, a = (int(v) for v in st[i])
+        if min(w, h) < 30:
+            continue
+        g = max(cv2.findContours((cc == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], key=cv2.contourArea)
+        (cx, cy), (rw, rh), t = cv2.minAreaRect(g)
+        m = np.zeros(L.shape, np.uint8)
+        if a > 0.5 * max(1.0, rw * rh):                                                # 네모난(둥근) 사진: 그 네모를 조금 넓혀, 회색으로 이어진 데까지
+            cv2.fillPoly(m, [cv2.boxPoints(((cx, cy), (rw + 14, rh + 14), t)).astype(np.int32)], 1)
+            m &= grey
+        cv2.drawContours(m, [g], -1, 1, cv2.FILLED)
+        cv2.drawContours(m, cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], -1, 1, cv2.FILLED)      # 속의 밝은 데까지
+        out |= m
+    return out
+
+
 def score(flat):
     """구김 그늘이 덮은 몫(0..1)"""
     s = 800.0 / flat.shape[1]
     b = _paper_light(cv2.resize(flat, None, fx=s, fy=s, interpolation=cv2.INTER_AREA), 17).astype(np.float32)
     L, c = b.mean(2), b.max(2) - b.min(2)
-    m = (L < 242) & (L > 110) & (c < 26) & (cv2.dilate(_fills(L, c, 15), np.ones((9, 9), np.uint8)) == 0)
+    m = (L < 242) & (L > 110) & (c < 26) & (cv2.dilate(_fills(L, c, 15) | photos(b), np.ones((9, 9), np.uint8)) == 0)
     e = int(0.04 * L.shape[1])
     return float(m[e:-e, e:-e].mean())
 
@@ -80,7 +109,7 @@ def creases(flat):
     L, c = cv2.GaussianBlur(b.mean(2), (0, 0), 1.5), b.max(2) - b.min(2)
     gx, gy = cv2.Sobel(L, 5, 1, 0) / 8, cv2.Sobel(L, 5, 0, 1) / 8
     m, a = np.hypot(gx, gy), np.degrees(np.arctan2(np.abs(gy), np.abs(gx)))
-    ok = (m > 1.2) & (m < 12) & (a > 12) & (a < 78) & (c < 30) & (L > 120)
+    ok = (m > 1.2) & (m < 12) & (a > 12) & (a < 78) & (c < 30) & (L > 120) & (cv2.dilate(photos(b), np.ones((13, 13), np.uint8)) == 0)
     ok[:32] = ok[-32:] = False
     ok[:, :32] = ok[:, -32:] = False
     return float((cv2.resize(ok.astype(np.float32), (10, 14), interpolation=cv2.INTER_AREA) > 0.04).mean())
@@ -94,7 +123,14 @@ def relight(flat):
     s = 0.5
     bs = cv2.resize(b, None, fx=s, fy=s, interpolation=cv2.INTER_AREA).astype(np.float32)
     keep = _fills(bs.mean(2), bs.max(2) - bs.min(2), max(5, k // 2))
-    a = cv2.resize(cv2.GaussianBlur(cv2.dilate(keep, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 3), (w, h))[..., None]
+    z = 800.0 / bs.shape[1]
+    pic = photos(cv2.resize(bs, None, fx=z, fy=z, interpolation=cv2.INTER_AREA))
+    keep |= cv2.resize(cv2.dilate(pic, np.ones((5, 5), np.uint8)), (bs.shape[1], bs.shape[0]), interpolation=cv2.INTER_NEAREST)
+    a = cv2.GaussianBlur(cv2.dilate(keep, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 3)
+    # 그늘이 없는 데는 건드리지 않는다: 흐리고 옅은 글자가 종이로 여겨져 끊겼다(1064 신문)
+    wide = cv2.morphologyEx(cv2.resize(flat, (bs.shape[1], bs.shape[0]), interpolation=cv2.INTER_AREA), cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))      # 글줄 사이의 흰 데까지 보는 넓은 창
+    lit = cv2.blur((cv2.erode(wide.min(2), np.ones((9, 9), np.uint8)) > 251).astype(np.float32), (9, 9))
+    a = cv2.resize(np.maximum(a, lit), (w, h))[..., None]
     r = flat.astype(np.float32) / np.maximum(b.astype(np.float32), 1.0)
     t = np.clip((r.min(2) - 0.74) / 0.17, 0, 1)
     t = (t * t * (3 - 2 * t))[..., None]

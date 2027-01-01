@@ -190,3 +190,17 @@ def trim(tex, ink, u):
             ink[:, best[1]:] = False
             tex = tex[:b.start()] + b[1]
     return tex, ink
+
+
+def prose(tex):
+    """영어 낱말뿐인 것('\\mathrm{d i s t a n c e}', '\\mathrm{k e e p ~ t h e ~ g o o d …}'): 식이 아니라 글이다.
+    수식 글꼴로 그려져 영어 글 가운데 몇 줄만 글꼴이 달랐다(1064 사용자 영상). 함수 이름(sin·log·lim…)만 있는 것은 식이다"""
+    t = re.sub(r"\\(?:mathrm|mathbf|mathit|mathsf|textrm|textbf|textit|text|operatorname|rm|bf|it|sf)\b\*?", "", tex)
+    t = re.sub(r"\\[,;:! ]|\\q?quad|~", "_", t)
+    t = re.sub(r"(?<=[a-z])([\s}]*)(?:\^\s*(?:\{\s*\\prime\s*\}|\\prime)|['’])(?=[\s{]*(?:s|t|re|ve|ll|d)[\s}]*(?:_|$))", r"\1", t)      # insect's의 작은따옴표는 프라임이 아니다
+    if "\\" in t or re.search(r"[=+<>^&|/]|_\s*\{", t):
+        return False
+    t = re.sub(r"[{}\s]", "", t)
+    W = [w for w in re.split(r"[^A-Za-z]+", t) if w]
+    long_ = [w for w in W if re.search("[a-z]{4}", w) and w not in ("sinh", "cosh", "tanh", "arcsin", "arccos", "arctan")]
+    return bool(long_) and len(re.findall("[A-Za-z]", t)) >= 0.8 * len(re.sub("_", "", t))

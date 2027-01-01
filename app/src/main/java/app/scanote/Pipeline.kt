@@ -295,6 +295,11 @@ object Engine {
     private const val FAILED = "변환하지 못했어요. 눌러서 다시 해 보세요"
 
     /** 자세한 까닭은 화면이 아니라 쪽 폴더의 기록에 남긴다 */
+    /** 변환하는 동안 지운 문서·쪽: 일꾼이 그 뒤에 써 놓은 파일을 마저 치운다 */
+    private fun sweep(doc: Doc, page: Page) {
+        if (doc.gone) doc.dir.deleteRecursively() else if (page !in doc.pages) page.dir(doc).deleteRecursively()
+    }
+
     private fun note(dir: File, text: String) = runCatching { File(dir, "log.txt").appendText("\n[오류] $text\n") }
     interface Listener {
         fun onPageChanged(docId: String, pageId: String)
@@ -355,7 +360,13 @@ object Engine {
 
     /** 멈춘 쪽의 상태. 한 번도 바꾸지 않은 PDF 쪽을 사용자가 멈췄으면 실패가 아니라 넣었을 때의 모습(보고 필기하는 쪽)으로 돌아간다 */
     private fun halt(page: Page, why: String) {
-        if (page.kind == Page.KIND_PDF && page.bg != Page.BG_VECTOR && !why.startsWith("너무 오래")) {
+        if (page.kept) {                                         // 다시 변환하기 전에 멈췄다: 전에 변환한 그대로
+            page.kept = false
+            if (page.onQuick && !page.scanReady) { page.onQuick = false; page.scanReady = true }   // 필기 자리도(빠른 스캔 자리에 둔 것은 그 스캔의 사본이었다)
+            page.status = Page.STATUS_DONE
+            page.message = "전에 변환한 그대로예요"
+            page.turn = 0
+        } else if (page.kind == Page.KIND_PDF && page.bg != Page.BG_VECTOR && !why.startsWith("너무 오래")) {
             page.status = Page.STATUS_SHEET
             page.message = "PDF ${page.pdfIndex + 1}쪽"
         } else {
@@ -435,6 +446,7 @@ object Engine {
             try { quickMark(app).writeText("바로 스캔: ${doc.pages.indexOf(page) + 1}쪽 (사진 ${page.src(doc).length() / 1024}KB)") } catch (_: Exception) {}
             val wh = Pipeline.quickScan(app, page.src(doc), page.dir(doc), page.flat)
             quickMark(app).delete()
+            sweep(doc, page)
             page.quickTried = false
             if (pref.getInt("quick_bad", 0) != 0) pref.edit().putInt("quick_bad", 0).apply()
             if (wh != null && wh.spread > 0 && !page.spreadAsked) page.spread = wh.spread   // 변환 차례가 오기 전에 알아야 한다
@@ -532,6 +544,7 @@ object Engine {
             return
         }
         stopped.remove(key)
+        if (page.status == Page.STATUS_DONE && page.svg(doc).exists()) page.kept = true
         page.status = Page.STATUS_QUEUED
         page.message = "변환 대기 중"
         if (manual) page.tries = 0
@@ -560,6 +573,7 @@ object Engine {
                 run.news = System.currentTimeMillis(); run.start = run.news
                 watch(app, doc, page, key, run)
                 page.status = Page.STATUS_RUNNING
+                page.kept = false                                // 여기서부터는 전 결과 위에 쓴다
                 page.message = "변환 시작"
                 page.tries += 1
                 Store.save(doc)
@@ -650,6 +664,7 @@ object Engine {
                     Store.save(doc)
                     if (!held) Outbox.add(app, doc, page)   // 인식 고치기용 자료(설정에서 끌 수 있음)
                 }
+                sweep(doc, page)
                 notify(doc, page)
                 main.post { ConvertService.sync(app) }
             }

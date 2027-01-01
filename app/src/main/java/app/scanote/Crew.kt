@@ -68,7 +68,8 @@ open class Worker : Service() {
                 { f, l -> send(PROGRESS) { putFloat("f", f); putString("l", l) } },
                 { w, h -> send(SCAN) { putInt("w", w); putInt("h", h) } },
                 noRectify = b.getBoolean("flat"), options = b.getString("opts"))
-            File(dir, RESULT).writeText(r.toString())       // 길 수 있어 파일로 넘긴다
+            // 길 수 있어 파일로 넘긴다. 변환하는 동안 문서를 지웠으면 폴더가 없다(1064: 여기서 앱이 꺼졌다)
+            try { File(dir, RESULT).writeText(r.toString()) } catch (e: java.io.IOException) { Log.w(Pipeline.TAG, "결과를 쓸 곳이 없음 $dir", e) }
             send(DONE)
         }
     }

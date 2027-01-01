@@ -237,3 +237,82 @@ def badges(texts, pools, gray, u, W, H, read, S):
             pools[0].append(dict(type="rect", x=x + (w - mw) / 2, y=y + (h - mh) / 2, w=mw, h=mh, rx=0.0, bgr=np.median(tone, axis=0).round().astype(np.uint8)))
         texts.append(e)
     return [e["text"] for e, _ in done]
+
+
+def alike(texts, gray, u, W, H, S):
+    """나란한 어두운 칸 속의 글자(A·B·C·D)는 한 벌이다: 색·글꼴·크기를 같게, 차례도 이어지게.
+    저마다 따로 읽혀 B만 검고 D만 글꼴이 달랐다(1064 사용자 영상). 고친 글 목록"""
+    import cv2
+    import variables
+    G = []
+    n, cc, st, _ = cv2.connectedComponentsWithStats((cv2.GaussianBlur(gray, (0, 0), 0.8 * u) < 168).astype(np.uint8), connectivity=8)
+    plate = [(int(x), int(y), int(w), int(h)) for x, y, w, h, a in st[1:] if 22 * u < w < 95 * u and 20 * u < h < 52 * u and a > 0.6 * w * h]
+    for x, y, w, h in plate:
+        e = [e for e in texts if not e.get("rot") and len(e["text"].strip()) == 1 and x < (e["x"] + edit._right(e)) / 2 < x + w and y < e["y"] - 0.36 * e["size"] < y + h]
+        if len(e) != 1:
+            continue
+        m = max(2, int(0.1 * h))
+        z = gray[y + m:y + h - m, x + m:x + w - m].astype(np.float32)
+        lo, hi = float(np.percentile(z, 25)), float(np.percentile(z, 99))
+        if hi - lo < 60:
+            continue
+        k, c2, s2, _ = cv2.connectedComponentsWithStats((z > lo + 0.5 * (hi - lo)).astype(np.uint8), connectivity=8)
+        q = [s2[i] for i in range(1, k) if s2[i][0] > 0 and s2[i][1] > 0 and s2[i][0] + s2[i][2] < z.shape[1] and s2[i][1] + s2[i][3] < z.shape[0] and s2[i][4] > 5 * u * u]
+        if not q:
+            continue
+        b = (x + m + min(i[0] for i in q), y + m + min(i[1] for i in q), x + m + max(i[0] + i[2] for i in q), y + m + max(i[1] + i[3] for i in q))
+        if 0.3 * h < b[3] - b[1] < 0.9 * h:
+            G.append((e[0], b, (x, y, w, h), np.clip((gray[y:y + h, x:x + w].astype(np.float32) - lo) / (hi - lo), 0, 1)))
+    if len(G) < 3:
+        return []
+    mw, mh = (float(np.median([g[2][i] for g in G])) for i in (2, 3))
+    G = sorted((g for g in G if abs(g[2][2] / mw - 1) < 0.2 and abs(g[2][3] / mh - 1) < 0.2), key=lambda g: (g[2][0] // int(3 * mw), g[2][1]))
+    if len(G) < 3:
+        return []
+    size = lambda f, t, b: (lambda q: None if not q or q[3] <= q[1] else (float((b[3] - b[1]) * 200.0 / (q[3] - q[1])), q))(variables.tight(f, t))
+
+    def put(f, t, b, s=None):
+        """글자 t를 칸 속 흰 자국의 한가운데에 놓은 것"""
+        k = size(f, t, b)
+        if k is None or not f.supports(t):
+            return None
+        s, q = s or k[0], k[1]
+        return dict(type="text", text=t, face=f, size=s, wsp=0.0, fit=None, rot=None, bgr=np.array([255] * 3, np.uint8),
+                    x=float((b[0] + b[2]) / 2 - (q[0] + q[2]) / 400 * s), y=float((b[1] + b[3]) / 2 - (q[1] + q[3]) / 400 * s))
+
+    def close(f, t, g):
+        e = put(f, t, g[1])
+        if e is None:
+            return -1.0
+        x, y, w, h = g[2]
+        m = int(0.1 * h)
+        a, c = cv2.GaussianBlur(S.text_alpha(e, x, y, x + w, y + h), (0, 0), 0.8 * u)[m:-m, m:-m], g[3][m:-m, m:-m]
+        return float(np.corrcoef(a.ravel(), c.ravel())[0, 1]) if a.std() > 1e-3 else -1.0
+    heads = []
+    for g in G:                                            # 칸 바로 뒤 제목의 글꼴도 후보다
+        x, y, w, h = g[2]
+        q = min((e for e in texts if not e.get("rot") and abs(e["y"] - 0.36 * e["size"] - y - h / 2) < 0.35 * h and 0 < e["x"] - x - w < 2.2 * e["size"] and len(e["text"]) > 3), key=lambda e: e["x"], default=None)
+        heads += [q["face"]] if q is not None else []
+    faces = list({id(f): f for f in [g[0]["face"] for g in G] + heads}.values())[:8]
+    face = max(faces, key=lambda f: sum(close(f, g[0]["text"].strip(), g) for g in G) + 0.02 * len(G) * (sum(h is f for h in heads) * 2 > len(heads)))
+    T = [g[0]["text"].strip() for g in G]
+    if sum("A" <= t <= "Z" for t in T) >= max(2, len(T) - 1):   # 8 하나가 낀 A 8 C D도(B를 8로 읽은 것). A B C C → A B C D: 하나만 차례에서 벗어났고 그림도 그 글자와 맞을 때
+        for first in sorted({ord(t) - i for i, t in enumerate(T) if "A" <= t <= "Z"}):
+            want = [chr(first + i) for i in range(len(T))]
+            bad = [i for i in range(len(T)) if T[i] != want[i]]
+            if len(bad) == 1 and "A" <= want[bad[0]] <= "Z" and close(face, want[bad[0]], G[bad[0]]) > close(face, T[bad[0]], G[bad[0]]) - 0.03:
+                T[bad[0]] = want[bad[0]]
+                break
+    S_ = [k[0] for k in (size(face, t, g[1]) for t, g in zip(T, G)) if k]
+    if not S_:
+        return []
+    s, out = float(np.median(S_)), []
+    for t, g in zip(T, G):
+        e, q = g[0], put(face, t, g[1], s)
+        if q is None:
+            continue
+        if e["text"].strip() != t or e["face"] is not face or abs(e["size"] / s - 1) > 0.02 or np.asarray(e["bgr"]).min() < 250:
+            out.append(f"{e['text'].strip()}→{t}" if e["text"].strip() != t else t)
+        e.update(text=t, face=face, size=s, x=q["x"], y=q["y"], wsp=0.0, fit=None, bgr=q["bgr"], fallback=False)
+        e["_own"] = e["_rev"] = True
+    return out

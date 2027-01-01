@@ -407,6 +407,40 @@ def outside_uniform(img, poly, edges, side=300):
     return float(np.percentile(np.linalg.norm(P - np.median(P, 0), axis=1), 85)) < 8.0   # 책상·공책·그늘이 섞였으면 넓다
 
 
+def drop_streaks(page, depth=0.06):
+    """편 쪽의 변에 남은 줄무늬(사진 밖을 펴느라 맨 끝 색이 그대로 늘어난 것)와 거기 이어진 책상을 종이 색으로 덮는다(1065 신문).
+    늘어난 자리는 변에서 안쪽으로 값이 똑같다: 인쇄한 띠·사진은 결이 있어 걸리지 않는다. 돌려주는 값: (그림, 덮은 변 수)"""
+    out, n_done = page, 0
+    for rot in range(4):
+        z = np.rot90(out, rot)
+        H, W = z.shape[:2]
+        d = int(depth * H)
+        q = z[:d].astype(np.float32)
+        L, c = q.mean(2), q.max(2) - q.min(2)
+        same = np.abs(np.diff(q[:7], axis=0)).max((0, 2)) < 1.6
+        dark = (L[0] < 246) | (c[0] > 8)
+        deep = (L[0] < 205) | (c[0] > 40)
+        on = same & dark
+        if (on & deep).sum() < 0.01 * W or (deep & ~same).sum() > 0.5 * (on & deep).sum():
+            continue
+        clear = (L > 232) & (c < 16)                                   # 안쪽으로 가며 처음 만나는 종이(석 줄 이어서)
+        clear = clear[:-2] & clear[1:-1] & clear[2:]
+        at = np.where(clear.any(0), clear.argmax(0), -1)
+        at = np.where(on & (at >= 0), at, 0)
+        r = max(4, int(0.012 * W))
+        at = np.where(on, cv2.dilate(np.float32(at)[None], np.ones((1, 2 * r + 1)))[0], 0) if at.any() else at     # 띠의 흐린 옆자락은 옆 칸의 깊이만큼
+        if not at.any():
+            continue
+        m = (np.arange(d)[:, None] < (at + 4 * (at > 0))[None]).astype(np.float32)
+        m = np.clip(cv2.GaussianBlur(cv2.dilate(m, np.ones((1, 7))), (0, 0), 1.2), 0, 1)[..., None]
+        m[: max(1, int(at.max()) // 2)] = np.maximum(m[: max(1, int(at.max()) // 2)], (at > 0)[None, :, None])
+        if out is page:
+            out = page.copy()
+        np.rot90(out, rot)[:d] = np.clip(q * (1 - m) + 255 * m, 0, 255).astype(np.uint8)
+        n_done += 1
+    return out, n_done
+
+
 def drop_under(page, depth=0.04):
     """편 쪽(조명 고르기 전)의 네 변 안쪽에서, 그 쪽 밑에 깔린 다른 종이·책상이 드러난 띠를 찾아 종이 색으로 덮는다.
     변을 40칸으로 나눠 칸마다 '갑자기 색이 달라져 변까지 계속 다른' 자리를 찾고, 그 자리들이 매끈한 선일 때만.

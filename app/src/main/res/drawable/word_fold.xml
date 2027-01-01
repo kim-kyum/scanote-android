@@ -1,0 +1,9 @@
+<!-- 홈 맨 위의 글자 그림(dev/word/mk6.py): can은 카메라, o는 모서리가 접힌 노트, 가로줄 둘은 스프링(1065 사용자 그림). 색은 코드에서 넣는다 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="169dp"
+    android:height="40dp"
+    android:viewportWidth="457.6"
+    android:viewportHeight="107.3">
+  <group android:translateY="-16.1">
+  </group>
+</vector>

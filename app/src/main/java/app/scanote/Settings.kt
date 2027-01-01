@@ -34,6 +34,10 @@ object Settings {
     fun turnStyle(ctx: Context) = pr(ctx).getInt("turn_style", TURN_BUTTONS)
     fun setTurnStyle(ctx: Context, v: Int) = pr(ctx).edit().putInt("turn_style", v).apply()
 
+    /** 첫 화면 위에 로고 그림과 큰 '스캔하기'를 둔다. 끄면 문서만 보이고 단추는 아래 막대에 있다(1065) */
+    fun bigHome(ctx: Context) = pr(ctx).getBoolean("big_home", true)
+    fun setBigHome(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("big_home", v).apply()
+
     /** 쪽을 손가락으로 옆으로 밀어 넘긴다(1064) */
     fun swipeTurn(ctx: Context) = pr(ctx).getBoolean("swipe_turn", true)
     fun setSwipeTurn(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("swipe_turn", v).apply()

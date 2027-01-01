@@ -24,6 +24,7 @@ import app.scanote.Ui.say
 class App : PyApplication() {
     override fun onCreate() {
         super.onCreate()
+        Press.everywhere(this)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {

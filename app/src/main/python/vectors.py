@@ -65,7 +65,7 @@ def lead(ink, part, seeds, H):
     if k == len(part) or end - part[0][0] > 2.4 * H or any(part[0][0] - 1 <= s <= end for s in seeds):
         return part[0][0]
     x, y, b, d = first[0]
-    disc = 0.7 * H <= b - x <= 1.8 * H and 0.75 <= (b - x) / max(1, d - y) <= 1.33 and ink[y:d, x:b].mean() >= 0.5
+    disc = (0.7 * H <= b - x <= 1.8 * H and 0.75 <= (b - x) / max(1, d - y) <= 1.33 or 1.2 * H <= b - x and d - y >= 0.9 * H) and ink[y:d, x:b].mean() >= 0.5      # ❶, 색 칠한 '풀이'
     thin = [c for c in (first[0], first[-1]) if c[2] - c[0] <= 0.5 * (c[3] - c[1]) and c[3] - c[1] >= 0.7 * H]
     return part[k][0] if disc or (3 <= k <= 4 and len(thin) == 2 and part[k][0] - end >= 0.3 * H) else x
 
@@ -81,7 +81,7 @@ def merge(found, boxes, H):
             if w > 0 and h > 0 and w * h >= 0.5 * min((x1 - x0) * (y1 - y0), (b[2] - b[0]) * (b[3] - b[1])):
                 hit.append(b)
         hit.sort()
-        if any(q[0] - p[2] > 1.5 * H for p, q in zip(hit, hit[1:])) or any(b[3] - b[1] > 1.8 * (y1 - y0) for b in hit):
+        if any(q[0] - p[2] > 1.5 * H for p, q in zip(hit, hit[1:])) or any(b[3] - b[1] > 1.3 * (y1 - y0) for b in hit):
             continue
         if len(hit) == 1 and max(abs(hit[0][0] - x0), abs(hit[0][2] - x1)) <= 0.2 * H:
             continue
@@ -129,7 +129,12 @@ def find(ink, han, H):
         part = [c for c in part if c[0] >= x0]
         if not part or max(c[3] - c[1] for c in part) < 0.5 * H:      # 글자가 옆 한글과 붙어 화살표만 남았다 → 모델에 맡긴다
             continue
-        out.append((x0, min(c[1] for c in part), x1, max(c[3] for c in part), len(inside)))
+        y0, y1 = min(c[1] for c in part), max(c[3] for c in part)
+        for a, t, b, d in part:                            # 분수: 가로줄 위아래의 것까지
+            if b - a >= 1.1 * H and d - t <= 0.18 * H and not any(abs(a - seeds[j][0][0]) <= 2 and abs(t - seeds[j][0][1]) <= 2 for j in inside):
+                near = [(y, y + h) for x, y, w, h in comp if a - 0.1 * H <= x + w / 2 <= b + 0.1 * H and abs(y + h / 2 - t) <= 1.5 * H]
+                y0, y1 = min([y0] + [q[0] for q in near]), max([y1] + [q[1] for q in near])
+        out.append((x0, y0, x1, y1, len(inside)))
     return out
 
 
