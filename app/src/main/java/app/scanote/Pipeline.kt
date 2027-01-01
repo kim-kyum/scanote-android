@@ -583,7 +583,8 @@ object Engine {
                     page.message = "다 됐어요. 글자 ${page.textLines}줄 (${"%.0f".format(page.seconds)}초)"
                     val linePx = st.optInt("median_text_px", 0)
                     if (st.optBoolean("low_resolution") && linePx > 0)
-                        page.message += ". 글자가 작게 찍혀 틀린 곳이 있을 수 있어요. 더 가까이서 찍거나 원본 화질 사진을 써 보세요"
+                        page.message += if (page.kind == Page.KIND_PDF) ". PDF 속 글자가 작아서 틀린 곳이 있을 수 있어요"
+                            else ". 글자가 작게 찍혀 틀린 곳이 있을 수 있어요. 더 가까이서 찍거나 원본 화질 사진을 써 보세요"
                 } else {
                     page.status = Page.STATUS_FAILED
                     page.message = FAILED

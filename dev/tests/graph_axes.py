@@ -159,5 +159,15 @@ ok("아래로 향한 힘", not p.find()[0], p.find()[0])
 p = P()   # 분수선과 등호
 p.line(300, 500, 380, 500), p.line(400, 495, 420, 495), p.text("2", 340, 520), p.text("3", 340, 480)
 ok("분수선", not p.find()[0], p.find()[0])
+# 뭉개진 화살촉은 다른 축의 것과 같게, 화살촉이 없던 축에는 지어내지 않는다
+for blob in (True, False):
+    p = P()
+    p.line(300, 600, 700, 600), p.line(450, 300, 450, 800), p.head(450, 300, (0, -1)), p.curve(320, 500, 640, 700)
+    if blob:
+        p._id(dict(type="ellipse", cx=690, cy=600, rx=6, ry=6, bgr=K), p.E)
+    k = len(p.E)
+    n = axes.heads(dict(W=1654, H=2339, layers=[("shapes", "", p.E)]))
+    q = [e for e in p.E if e["type"] == "path" and len(e["subpaths"][0]) == 3]
+    ok("뭉개진 화살촉" if blob else "없던 화살촉은 그대로", (n, len(p.E), len(q)) == ((1, k, 2) if blob else (0, k, 1)), (n, len(p.E), k, len(q)))
 print("모두 맞음" if not bad else f"실패 {bad}개")
 sys.exit(bool(bad))

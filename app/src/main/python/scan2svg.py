@@ -8317,6 +8317,52 @@ def script_tex(tex, n_sym):
     return all(tex.count(a) == tex.count(b) for a, b in ("()", "[]"))
 
 
+_GREEK = re.compile(r"\\(?:var)?(?:alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|"
+                    r"Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega)(?![a-zA-Z])")
+_FUNCS = ("sin", "cos", "tan", "sec", "csc", "cot", "log", "ln", "lim", "max", "min", "exp")
+
+
+def next_glyph(flat, box, u):
+    """상자 오른쪽에 바로 이어지는 글자 하나의 오른쪽 끝. 너무 멀거나 넓으면(한글·긴 낱말) 0"""
+    y1, y2, x2 = int(box[1]), int(math.ceil(box[3])), int(box[2])
+    g = cv2.cvtColor(flat[max(0, y1):y2, x2:x2 + int(60 * u)], cv2.COLOR_BGR2GRAY)
+    if min(g.shape) < 6:
+        return 0
+    runs = _runs((g < np.percentile(g, 90) - 50).sum(0) > 0, int(0.5 * u))
+    runs = [r for r in runs if r[1] - r[0] > 3 * u]
+    if not runs or runs[0][0] > 16 * u or runs[0][1] - runs[0][0] > 26 * u:
+        return 0
+    return x2 + runs[0][1] + 1.0
+
+
+def leave_hangul(tex, ink, crop, u):
+    """'(단, cos α = …)'의 '단'은 수식이 아니다: 식에서는 그 자리를 비우고 잉크를 남겨 글자로 읽게 한다(1064). (LaTeX, 잉크)"""
+    m = re.match(r"(\s*(?:\\left\s*)?[(\[])((?:(?!\\(?:sin|cos|tan|log|frac|sqrt)(?![a-zA-Z]))[^,=<>+]){1,60}?)(,)", tex)
+    if not m or not ink.any():
+        return tex, ink
+    ys, xs = np.nonzero(ink)
+    x0, yc = int(xs.min()), (int(ys.min()) + int(ys.max())) / 2
+    for h in (20, 24):                                    # 큰 괄호의 가운데만. 띠가 높으면 작게 줄어 '단'이 흐려진다
+        t, b = max(0, int(yc - h * u)), int(yc + h * u)
+        g = cv2.cvtColor(crop[t:b, x0:x0 + int(110 * u)], cv2.COLOR_BGR2GRAY)
+        g = cv2.copyMakeBorder(g, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=int(np.percentile(g, 90))).astype(np.float32)
+        hi = float(np.percentile(g, 90)) - 6
+        v = LINE_READER.read(np.clip((hi - g) / max(20.0, hi - float(np.percentile(g, 1))), 0, 1))
+        k = [i for i, c in enumerate(v["chars"][:3]) if _is_hangul(c[0]) and v["probs"][i] >= 0.6]
+        if len(k) == 1:
+            break
+    else:
+        return tex, ink
+    xc = x0 + (v["chars"][k[0]][1] + v["chars"][k[0]][2]) / 2 - 8
+    n, cc, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), 8)
+    mid = st[:, 0] + st[:, 2] / 2
+    out = [i for i in range(1, n) if abs(mid[i] - xc) < 20 * u and st[i, 3] < 46 * u and st[i, 0] > x0 + 2 * u
+           and abs(st[i, 1] + st[i, 3] / 2 - yc) < 24 * u and not (st[i, 2] < 9 * u and st[i, 3] < 12 * u and st[i, 1] > yc)]      # 쉼표는 식에 남긴다
+    if not out:
+        return tex, ink
+    return m[1] + " \\quad \\; " + tex[m.end(2):], ink & ~np.isin(cc, out)
+
+
 def without_josa(flat, box, u):
     """수식 상자에서 바로 붙은 한글을 떼어 낸다: '…dx의', '…= 0은', '…+ b일 때', 'ㄱ. lim …'. 인쇄에서는 수식 뒤에 틈 없이 조사가 와서
     찾기 모델의 상자가 한글까지 물고, 읽기 모델은 '의'를 o|나 91로 지어내거나 수식이 통째로 버려졌다(수학 시험지 두 장에서 11개, 1060). (x1, y1, x2, y2)"""
@@ -8398,6 +8444,25 @@ def without_josa(flat, box, u):
     return x1, y1, x2, y2
 
 
+def _hangul_rows(flat, box, u):
+    """상자 안을 가로 빈틈으로 나눈 줄마다 둘째 읽기로 읽어, 한글이 또렷한 줄이 있으면 True"""
+    if LINE_READER is None:
+        return True
+    x1, y1, x2, y2 = [int(round(v)) for v in box]
+    g = cv2.cvtColor(flat[max(0, y1):y2, max(0, x1):x2], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    if min(g.shape) < 8:
+        return True
+    hi = float(np.percentile(g, 90)) - 6
+    ink = np.clip((hi - g) / max(20.0, hi - float(np.percentile(g, 1))), 0, 1)
+    for a, b in _runs((ink > 0.4).sum(1) > 0, int(3 * u)):
+        if b - a < 14 * u:
+            continue
+        v = LINE_READER.read(np.pad(ink[a:b], 8))
+        if sum(_is_hangul(c[0]) and p >= 0.8 for c, p in zip(v["chars"], v["probs"])) >= 2:
+            return True
+    return False
+
+
 def place_formulas(flat, labels, u, stats, seen=None):
     """수식을 찾아 LaTeX로 읽고, 다시 그려 원본 잉크와 겹쳐 본 뒤 잘 맞는 것만 채택한다.
     채택한 수식의 잉크는 labels에서 지운다(글자 줄·도형으로 다시 다루지 않게). 돌려주는 값: 수식 요소 목록"""
@@ -8459,6 +8524,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
     stats["script_words"] = len(add)
     boxes += [(*b, 0.0, "script") for b in add[:60]]
     out, tried, t1, n_scr, got_scr = [], 0, None, 0, 0
+    again_ = set()                                         # 조사와 함께 θ까지 떼였던 것: 자리를 고쳐 한 번 더 읽는다
     for k_, (x1, y1, x2, y2, sc, kind) in enumerate(boxes):
         progress(0.14 + 0.16 * k_ / max(1, len(boxes)), "수식")
         if kind == "script":
@@ -8466,7 +8532,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
             if time.time() - t1 > SCRIPT_BUDGET or (n_scr >= 12 and got_scr == 0):    # 시간의 한도. 열두 개를 읽어 하나도 못 건지면 첨자가 없는 쪽이다
                 break
         cut_ = (0.0, float(W))
-        if kind != "script" and LINE_READER is not None:
+        if kind != "script" and LINE_READER is not None and (x1, y1) not in again_:
             b_ = without_josa(flat, (x1, y1, x2, y2), u)
             if b_[0] > x1 + 1 or b_[2] < x2 - 1:
                 stats["josa_cut"] = stats.get("josa_cut", 0) + 1
@@ -8504,7 +8570,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
             g_ = cv2.copyMakeBorder(g_, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=int(np.percentile(g_, 90)))
             ws_, _ = _ocr(g_, True, "kor+eng")
             han = sum(_is_hangul(ch) for w_ in ws_ for ch in w_["text"])
-            if han > 2:
+            if han > 2 and not (sc >= 0.85 and kind != "script" and not _hangul_rows(flat, (x1, y1, x2, y2), u)):      # 여러 줄 식에서는 글자 읽기가 한글을 지어낸다(1064)
                 stats.setdefault("math", []).append(dict(latex="(한글)", det=round(sc, 3), box=[X0, Y0, X1, Y1], accepted=False))
                 continue
         except Exception:
@@ -8540,6 +8606,16 @@ def place_formulas(flat, labels, u, stats, seen=None):
         if r"\beta" in tex:
             import formula
             tex = formula.greek(tex)
+        tex = re.sub(r"\\not\s*(?:\\[!,:;]\s*)*(?:=|\{\s*=\s*\})", r"\\neq ", tex)      # ≠가 '/='로 따로 그려졌다(1064)
+        tex = re.sub(r"\\operatorname\*?\s*\{((?:\s*[a-z])+)\s*\}", lambda q_: "\\" + re.sub(r"\s", "", q_[1]) + " " if re.sub(r"\s", "", q_[1]) in _FUNCS else q_[0], tex)      # 's i n'은 sin: 함수 이름이라야 앞뒤가 벌어진다(1064)
+        if kind != "script" and cut_[1] < W and (x1, y1) not in again_ and re.search(r"\\(?:%s)[\s}]*$" % "|".join(_FUNCS), tex):
+            x_ = next_glyph(flat, (x1, y1, x2, y2), u)     # 'b cos θ를'의 θ가 한글로 읽혀 '를'과 함께 떨어졌다 → 그 글자까지 넣어 다시
+            if x_:
+                again_.add((x1, y1))
+                boxes.insert(k_ + 1, (x1, y1, x_, y2, sc, kind))
+                continue
+        if kind != "script" and LINE_READER is not None and "\\begin" not in tex:
+            tex, ink = leave_hangul(tex, ink, flat[Y0:Y1, X0:X1], u)
         tex, ink = math_rows.trim(tex, ink, u)
         ys, xs = np.nonzero(ink)
         ix0, ix1, iy0, iy1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
@@ -8557,6 +8633,9 @@ def place_formulas(flat, labels, u, stats, seen=None):
         t2 = cands[-1]
         if tex.count("\\,") > 1:                          # 등호 둘레마다 \\,를 넣어 'y  =  x²'으로 벌어지던 것(1061)
             cands.append(re.sub(r"\s*\\,\s*", " ", t2 or tex).strip())
+
+        if "\\scriptstyle" in tex and "\\begin" not in tex:   # 제 크기인 것을 작은 글씨로 읽곤 한다((r > 0, …), 1064)
+            cands.append(re.sub(r"\\script(?:script)?style\s*", "", t2 or tex))
 
         def drawn(tx_, fo):
             """수식을 그 글꼴로 그려 잉크 자리에 맞춘 것: (겹침, LaTeX, 조각, 윤곽, 배율, x, y) 또는 None"""
@@ -8598,10 +8677,12 @@ def place_formulas(flat, labels, u, stats, seen=None):
         # 넉넉히 흐려 견준 점수만으로는 틀리게 읽은 손글씨 수식도 통과한다(1052) → 덜 흐려서 한 번 더: 인쇄 수식 .63~.77, 손글씨 .38~.62
         sf_ = max(1.2 * u, 0.035 * (iy1 - iy0))
         fine = looks(best, sf_)
-        n_sym = len(re.sub(r"\\[a-zA-Z]+|\\[,;:! ]|[\s{}]", "", tex))  # 기호 수(명령어·괄호·띄어쓰기 빼고)
+        n_sym = len(re.sub(r"\\[a-zA-Z]+|\\[,;:! ]|[\s{}]", "", _GREEK.sub("g", tex)))  # 기호 수(명령어·괄호·띄어쓰기 빼고, 그리스 글자는 센다)
         ok = (score >= 0.8 or (score >= 0.74 and n_sym >= 8))
         fn_ = bool(re.match(r"[\s{]*\\(?:sin|cos|tan|log|lim|ln)(?![a-zA-Z])|[\s{]*\\operatorname\s*\{\s*(?:s\s*i\s*n|c\s*o\s*s|t\s*a\s*n|l\s*o\s*g)", tex))      # 함수 이름으로 시작하면 틀림없이 식이다
         if fn_ and han <= 1:                               # 'cos 5/4 π'의 분수가 한글 '우'로 읽혀 떨어졌다(1063)
+            han = 0
+        if 0 < han <= 2 and score >= 0.88 and re.search(r"\\(?:sin|cos|tan|log|lim|ln)(?![a-zA-Z])", tex):      # θ는 '이·일'로 곧잘 읽힌다(1064)
             han = 0
         if n_sym <= 3 and not fn_:  # 짧은 것(축 이름 x, 낱글자)은 그림 겹침만으로 가리기 어렵다: 찾기 점수도 높아야
             ok = ok and score >= 0.93 and sc >= 0.7
@@ -8614,6 +8695,16 @@ def place_formulas(flat, labels, u, stats, seen=None):
             hw = hand_share(flat, (X0, Y0, X1, Y1), ink)
             long_ = n_sym >= 12 and ix1 - ix0 > 8 * (iy1 - iy0) and score >= 0.87 and "=" in tex        # 긴 한 줄은 간격이 조금씩 쌓여 어긋난다(1063)
             ok = fine >= (0.42 if long_ else 0.5) and hw < 0.4 and (sc >= 0.6 or score >= 0.9)
+        loose = None
+        if not ok and kind != "script" and n_sym >= 7 and score >= 0.7 and sc >= 0.6 and "\\begin" not in tex and han <= 2:      # 간격이 쌓여 어긋난 긴 식(1064)
+            try:
+                import mathfit
+                loose = mathfit.elastic(polys, s_, tx - X0, ty - Y0, ink, u)
+                if loose[0] >= 0.86 and loose[1] >= 0.42:
+                    hw = hand_share(flat, (X0, Y0, X1, Y1), ink)
+                    ok = hw < 0.4
+            except Exception as e:
+                log(f"    (수식 덩이 맞추기 실패: {type(e).__name__}: {str(e)[:60]})")
         if kind == "script":
             n_scr += 1
             # 정말 첨자로 읽혔고 겹쳐 보아 잘 맞을 때만
@@ -8622,7 +8713,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
             hw = hand_share(flat, (X0, Y0, X1, Y1), ink) if ok else 0.0
             ok = ok and hw < 0.5
         stats.setdefault("math", []).append(dict(latex=tex, score=round(score, 3), fine=round(fine, 3), hand=round(hw, 2), det=round(sc, 3),
-                                                 box=[X0, Y0, X1, Y1], accepted=ok))
+                                                 box=[X0, Y0, X1, Y1], accepted=ok, **(dict(loose=[round(v, 3) for v in loose]) if loose else {})))
         if ok:                                             # 23.5°처럼 숫자와 °뿐이면 글자로 둔다(표 칸에 수식과 글자가 겹쳐 굵어 보였다, 1060)
             deg = re.fullmatch(r"([+\-]?)(\d+(?:\.\d+)?)\^\\circ", re.sub(r"\\math\w+|[{}\s]", "", tex))
             if deg:
@@ -12525,6 +12616,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
               ("math", "수식", maths), ("text", "글자", texts)]
     import edit as _edit
     _edit.assign_ids(layers)
+    try:
+        import axes
+        n_ = axes.heads(dict(W=W, H=H, layers=layers))
+        if n_:
+            log(f"    뭉개진 축의 화살촉 {n_}개를 다른 축의 것과 같게")
+            _edit.assign_ids(layers)
+    except Exception as e:
+        log(f"    ! 축의 화살촉 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     fk2id = {e["_fk"]: e["id"] for e in shapes if "_fk" in e}
     tb2id = {e["_table"]: e["id"] for e in shapes if "_table" in e}
     mem = defaultdict(list)

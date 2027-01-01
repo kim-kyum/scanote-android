@@ -279,3 +279,75 @@ def find(page, items, boxes=()):
         for i in f["labels"]:
             by[i]["ax"] = f["id"]
     return found
+
+
+def heads(page):
+    """한 그래프의 두 축은 화살촉이 같다: 한쪽은 또렷한 세모인데 다른 쪽 끝이 점으로 뭉개졌으면 그 세모를 돌려서 그린다(1064).
+    끝에 정말 덩이가 있을 때만 바꾼다(화살촉이 없는 축에 지어내지 않는다). 바꾼 개수"""
+    import edit
+    W, H = page["W"], page["H"]
+    u = W / 1654
+    items, home = [], {}
+    for lid, _, els in page["layers"]:
+        for e in els:
+            if e.get("deleted"):
+                continue
+            items.append(dict(id=e["id"], bbox=edit.bbox(e, W, H)))
+            if e["type"] == "group":
+                for q in e["items"]:
+                    items.append(dict(id=q["id"], bbox=edit.bbox(q, W, H)))
+                    home[q["id"]] = (q, e["items"])
+            else:
+                home[e["id"]] = (e, els)
+    by = {i["id"]: i["bbox"] for i in items}
+    solid = {e["id"] for lid, _, els in page["layers"] if lid in ("shapes", "illustrations") for t in els for e in (t["items"] if t["type"] == "group" else [t]) if "id" in e}
+    n = 0
+    for f in find(page, items):
+        way = dict(right=(1, 0), left=(-1, 0), up=(0, -1), down=(0, 1))
+        tri, bare = None, []
+        for name in ("x", "y"):
+            ids = f["parts"].get(name) or []
+            L = [home[i][0] for i in ids if home[i][0]["type"] == "line"]
+            if not L or name not in f["dir"]:
+                continue
+            L = max(L, key=lambda e: abs(e["x2"] - e["x1"]) + abs(e["y2"] - e["y1"]))
+            T = [home[i][0] for i in ids if home[i][0]["type"] == "path" and len(home[i][0]["subpaths"]) == 1 and len(home[i][0]["subpaths"][0]) == 3]
+            if T:
+                P = np.array([T[0]["subpaths"][0][0]] + [s[1] for s in T[0]["subpaths"][0][1:]], float)
+                c = P.mean(0)
+                tip_ = P[np.argmax(np.hypot(*(P - c).T))]
+                base = P[[k for k in range(3) if not np.allclose(P[k], tip_)]]
+                if len(base) == 2:
+                    tri = (float(np.hypot(*(tip_ - base.mean(0)))), float(np.hypot(*(base[0] - base[1]))), float(L.get("sw") or 2), T[0])
+            else:
+                bare.append((name, L))
+        if tri is None or not bare:
+            continue
+        name, L = bare[0]
+        d = np.array(way["right" if name == "x" else "down" if f["kind"] == "down" else "up"], float)
+        E = np.array([[L["x1"], L["y1"]], [L["x2"], L["y2"]]], float)
+        k = int(np.argmax(E @ d))
+        end, side = E[k], np.array([-d[1], d[0]])
+        ln, wd = tri[0] * max(1.0, float(L.get("sw") or 2) / tri[2]), tri[1] * max(1.0, float(L.get("sw") or 2) / tri[2])
+        blobs = []
+        for i, b in by.items():
+            if i not in solid or i not in home or home[i][0] is L or home[i][0]["type"] in ("line", "text", "math", "image"):
+                continue
+            m = np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]) - end
+            w, h = b[2] - b[0], b[3] - b[1]
+            if -1.6 * ln < m @ d < ln and abs(m @ side) < 0.35 * wd and 1.5 * (L.get("sw") or 2) < min(w, h) and max(w, h) < 1.5 * max(ln, wd):
+                blobs.append((i, b))
+        if not blobs:
+            continue
+        tip_ = end + d * max([0.0] + [max((np.array([b[j], b[q]]) - end) @ d for j in (0, 2) for q in (1, 3)) for _, b in blobs])
+        base = tip_ - d * ln
+        P = [tuple(map(float, q)) for q in (base - side * wd / 2, tip_, base + side * wd / 2)]
+        for i, _ in blobs:
+            q, L_ = home[i]
+            L_[:] = [e for e in L_ if e is not q]
+        pool = home[L["id"]][1]
+        pool.append(dict(type="path", subpaths=[[P[0], ("L", P[1]), ("L", P[2])]], bgr=np.asarray(L["bgr"], np.uint8)))
+        q = base + 0.1 * (tip_ - base)
+        L["x1" if k == 0 else "x2"], L["y1" if k == 0 else "y2"] = float(q[0]), float(q[1])
+        n += 1
+    return n
