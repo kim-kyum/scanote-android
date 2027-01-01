@@ -350,6 +350,17 @@ def faint(texts, maths, images, pools, gray, s, W, H):
     return n
 
 
+def _sliver(texts, b, s):
+    """비스듬히 찍힌 긴 줄의 끄트머리인가: 글은 반듯하게 놓여 글자의 머리나 발만 얇은 띠로 남는다. 그 띠를 사진으로 두면 글이 겹쳐 보인다"""
+    for e in texts:
+        k = e["size"]
+        if not e.get("rot") and b[3] - b[1] < 0.75 * k and e["y"] - 1.5 * k < (b[1] + b[3]) / 2 < e["y"] + 0.75 * k and b[0] > e["x"] - 0.4 * k:
+            r = edit._right(e)
+            if r - e["x"] > 10 * k and b[2] < r + 0.4 * k:
+                return True
+    return False
+
+
 def patches(texts, maths, images, pools, gray, u, W, H, read, S):
     """초점이 나가 끝내 못 읽은 낱말: 뭉개진 얼룩으로 따라 그리지 않고 그 자리의 스캔을 그대로 둔다(사용자: "안 될 것 같으면 그냥 그 사진을"). 넣은 수"""
     e0 = leftovers._body(texts)
@@ -461,6 +472,8 @@ def patches(texts, maths, images, pools, gray, u, W, H, read, S):
             x0, y0, x1, y1 = c[0] - 3, c[1] - 3, c[2] + 3, c[3] + 3
             z = gray[y0:y1, x0:x1].astype(np.float32)
             z = np.clip(z * 255.0 / max(60.0, float(np.percentile(z, 90)) - 8), 0, 255).astype(np.uint8)
+            if _sliver(texts, c, s):
+                continue
             if (z < 222).mean() < 0.012:                   # 글씨가 없는 빈 종이다(밑줄 위의 빈칸)
                 continue
             images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=int(x0), y=int(y0), bgr=cv2.merge([z] * 3), alpha=np.full(z.shape, 255, np.uint8)))

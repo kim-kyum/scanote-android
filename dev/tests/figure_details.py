@@ -73,6 +73,16 @@ Z = el("미분하고 적분하는 방법은", 100, 300, 28, R)
 q = edit.char_layout(Z)[0]
 check("벗어난 낱말을 두 번 찍지 않음", sweep._again([Z], (int(q[0][0]), 262, int(q[3][1]), 288), "미분하고", 28) and not sweep._again([Z], (500, 262, 600, 288), "미분하고", 28)
       and not sweep._again([Z], (int(q[0][0]), 212, int(q[3][1]), 238), "미분하고", 28))
+Z = el("내가 듣고 싶은 음악에만 집중하는 것이 가능할까? 모든 소리는", 100, 300, 28, R)
+check("비스듬한 줄의 끄트머리는 사진으로 두지 않음", sweep._sliver([Z], (102, 302, 400, 316), 28) and not sweep._sliver([Z], (102, 278, 400, 306), 28)
+      and not sweep._sliver([Z], (102, 330, 400, 344), 28) and not sweep._sliver([Z], (900, 302, 990, 316), 28))
+W4, f_ = "비행기 소음과 사람들의 말소리 등".split(), R.pil(200)
+at = lambda n: 100 + f_.getlength(" ".join(W4[:n]) + " ") / 200 * 28 * (n > 0) + 2 * n
+row = [dict(x=at(n), y=300 - 0.03 * at(n), score=0.9) for n in range(5)]
+q = salvage.tilted(W4, row, R, 28.0)
+check("비스듬한 줄은 낱말로 쪼개지 않음", q is not None and abs(q["wsp"] - 2) < 0.1 and abs(q["x"] - 100) < 1 and 285 < q["y"] < 297, q)
+row[2]["y"] += 9
+check("들쭉날쭉한 낱말은 한 줄로 묶지 않음", salvage.tilted(W4, row, R, 28.0) is None)
 check("화학식은 다시 잇지 않음", "₀-₉" in open(rejoin.__file__, encoding="utf-8").read())
 
 # 7) 까만 점을 글자로 읽은 것 → 점

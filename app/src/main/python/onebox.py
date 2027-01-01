@@ -430,7 +430,7 @@ def ghosts(texts, pools, W, H):
     """글자 뒤에 겹쳐 남은 조각: 못 읽어 도형으로 두었던 획이, 줄을 통째로 다시 읽은 뒤에도 남아 글자가 번져 보인다. 지운 수"""
     B = []
     for e in texts:
-        if e.get("rot") or e.get("rise") or len(e["text"].strip()) < 4 and not re.fullmatch("[가-힣]{2,3}", e["text"].strip()) or e.get("score", 1) < 0.5:
+        if e.get("rot") or e.get("rise") or len(e["text"].strip()) < 4 and not re.fullmatch("[가-힣]{2,3}", e["text"].strip()) or e.get("score", 1) < (0.4 if len(e["text"]) > 10 else 0.5):      # 긴 줄은 비스듬해서 낮을 뿐이다
             continue
         s, X = e["size"], edit.char_layout(e)[0]
         B.append((X[0][0], e["y"] - 0.95 * s, X[len(e["text"].rstrip()) - 1][1], e["y"] + 0.25 * s, s, [q for q, c in zip(X, e["text"]) if c != " "]))
@@ -441,7 +441,7 @@ def ghosts(texts, pools, W, H):
         b = edit.bbox(g, W, H)
         w, h, cx = b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2
         for x0, y0, x1, y1, s, X in B:
-            if b[0] > x0 - 0.1 * s and b[2] < x1 + 0.1 * s and b[1] > y0 - 2 and b[3] < y1 + 2 and h < 0.98 * s and not (h < 0.2 * s and w > 0.75 * s):
+            if b[0] > x0 - 0.1 * s and b[2] < x1 + 0.1 * s and b[1] > y0 - 2 and b[3] < y1 + (0.25 * s if h > 0.5 * s else 2) and h < 0.98 * s and not (h < 0.2 * s and w > 0.75 * s):
                 return w > 1.2 * s or any(p - 0.06 * s < cx < q + 0.06 * s for p, q in X)
         return False
     n = 0

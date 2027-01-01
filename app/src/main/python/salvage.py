@@ -161,6 +161,22 @@ def _give(f, g, comps):
             setattr(g, k, getattr(f, k))
 
 
+def tilted(words, R, face, size):
+    """비스듬히 찍힌 한 줄: 낱말마다 잘 맞았고 그 밑줄이 한 직선 위에 있으면, 반듯한 한 줄로 놓는다(낱말마다 따로 두면 계단처럼 오르내린다). 아니면 None"""
+    if len(words) < 4:
+        return None
+    x, y = np.array([r["x"] for r in R], np.float64), np.array([r["y"] for r in R], np.float64)
+    k, b = np.polyfit(x, y, 1)
+    if abs(k) > 0.06 or abs(k) * (x[-1] - x[0]) < 0.12 * size or np.abs(y - k * x - b).max() > 0.2 * size:
+        return None
+    f, i = face.pil(200), np.arange(len(words), dtype=np.float64)
+    gap = x - np.array([f.getlength(" ".join(words[:n]) + " ") if n else 0.0 for n in range(len(words))]) / 200 * size
+    w, x0 = np.polyfit(i, gap, 1)
+    if np.abs(gap - w * i - x0).max() > 0.4 * size or not -0.2 * size < w < 0.8 * size:
+        return None
+    return dict(score=float(np.mean([r["score"] for r in R])), face=face, size=size, wsp=float(w), s=size / S.REF, d=float(w * S.REF / size), x=float(x[0]), y=float(np.mean(y)))
+
+
 def lines(fits_all, comps, doc, ok, hand, stats):
     """ok(f): 이대로 활자가 되는 줄인가. hand(f): 손글씨 비율. 살린 토막들로 바꾼 줄 목록을 돌려준다"""
     out, n = [], 0
@@ -218,6 +234,8 @@ def lines(fits_all, comps, doc, ok, hand, stats):
                         w_ = g.by_words(face)
                         if w_ is not None and (res is None or w_["score"] > res["score"] + 0.02):
                             res = w_
+                    if len(ws) > 3 and (res is None or res["score"] < JOIN):
+                        res = tilted(ws, [q[4][1] for q in run], face, size) or res
                 if res is not None and (len(run) == 1 or res["score"] >= JOIN):
                     g.result, g.lim = res, (a, b)
                     parts.append(g)
