@@ -1,0 +1,225 @@
+versions: {"opencv": "4.5.1", "numpy": "1.26.2", "pillow": "11.0.0", "raqm": false, "freetype": "2.9.1"}
+    펴기 모델: 테두리 1.00 → 곧은 네모로 폄 1985x2676 (2.5s)
+    쪽 밑에 드러난 다른 종이·책상 띠를 덮음(4변)
+    글자 밀도 74: 글자 높이 32px가 되게 긴 변을 2400px로
+    (입체 펴기 가로 모델: 오차 1.73→1.77px)
+    A4 비율로 맞춤: 1780x2400 (비율 1.348) → 1697x2400
+    남은 휨 1: 가로 줄 63개 0.06→0.08px, 세로 20개 0.09→0.11px, 원래 모양으로 둔 것 2개 → 줄마다 곧게
+    남은 휨 1: 가로 줄 61개 0.05→0.08px, 세로 21개 0.01→0.01px, 원래 모양으로 둔 것 2개 → 줄마다 곧게
+    남은 휨 1: 가로 줄 61개 0.05→0.07px, 세로 20개 0.08→0.09px, 원래 모양으로 둔 것 2개 → 줄마다 곧게
+    완전히 펴기: 가장 크게 5px 옮김 (5.9s)
+[1] 스캔 준비 1697x2400 (22.2s)
+    사진 1장을 통째로 떼어 둠(둥근 것 0장)
+    겹친 도형 1개를 층으로 읽음(위에 얹은 획 1개)
+    이어진 선 그림 4개를 새로 그림(선 10개)
+[1] 용지 검출 → 1697x2400px
+    (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행: 커닝·합자 없이 글자를 놓음)
+    손글씨 찾기 3.5s
+    수식: 찾은 4개 중 0개를 수식으로 다시 그림 (45.86s)
+[2] 팔레트 6색: #fef2a6 #de493c #000000 #fddb5e #29458e #615a4a / 사진 영역 0곳
+    읽기 바꿈(99): Python scan2svg.py photo.jpg -0 result. svg → python scan2svg.py photo. jpg − o result. svg
+    으뜸 읽기: 1줄 바뀜, 순위로 고친 낱말 0개 (2.9s)
+[3] 글자 줄 후보 18개 → 첫 OCR로 읽힌 줄 18개
+    띄어쓰기 고침(파일 이름): 'python scan2svg.py photo. jpg − o result. svg' → 'python scan2svg.py photo.jpg − o result.svg'
+[4] 글꼴 대입: 줄 18개 × 후보 글꼴 302개 = 5436쌍 중, 작게 그려 훑기 610회(전체 글꼴과 견준 줄은 8개) + 제 크기 정밀 비교 182쌍 (6.5s)
+    둘째 읽기: 18줄 → 0곳 고침 (0.01s)
+    손글씨 찾기 2.1s
+    본문 글자색: 무채색 본문(밝기 0) → 검정으로 맞춤 0줄
+    표 1개(칸 9개)
+    쪽 종류: 그 밖 · 글상자 표 칸 9, 한두 줄 4, 상자 글 1, 제목 1
+    이웃 줄과 글꼴 맞추기: 0줄
+    같은 구실끼리 맞춤: 본문 8줄, 칸 3줄, 칸 6줄 → 글꼴 0줄, 크기 1줄, 자리 2줄
+    글상자 15개: 글꼴 맞춘 줄 0, 크기 0, 색 0
+    글자로 확정 18/18줄
+    문서 틀 맞추기: 들여쓰기 2단계로 4줄, 줄 간격 0줄, 크기 5줄 (0.00s)
+[5] 기본 도형 {'rect': 1, 'ellipse': 1, 'rect(선)': 1, 'line': 1, 'ellipse(선)': 1, 'group': 1, '옅은 선': 1} / 일러스트 묶음 6개(경로 14개) / 이미지 1개
+    조각난 줄 0개 (0.8s)
+    빠진 글 훑기: (사진 조각 1) (1.0s)
+    마지막 대조: 고칠 것 없음 (1.7s)
+    글꼴 마지막 판정: 0곳 바꿈 (0.8s)
+    문항 번호 0개의 글꼴과 4토막의 크기를 쪽의 것으로
+    잘못 묻은 색 1곳을 회색으로
+    닮은 도형 1묶음의 줄과 간격을 맞춤(2개)
+    표의 글 7곳을 칸 가운데·같은 높이로
+    줄 읽기: 새로 36번, 기억에서 0번
+[6] result.svg 저장 — 평균 차이 2.85/255, 크게 다른 픽셀 1.016% (총 99.53s, CPU 99.25s)
+[7] PDF 쪽 만들기 (0.98s)
+progress: 8% 용지 펴기 → 14% 수식 → 18% 수식 → 22% 수식 → 26% 수식 → 32% 색 나누기 → 32% 색 나누기 → 42% 글자 읽기 → 55% 글꼴 맞추기 → 82% 문맥 검사 → 92% 도형·그림 → 93% 조각 모으기 → 94% 빠진 글 → 96% 마지막 대조 → 97% 글꼴 판정 → 98% 저장
+runPage 129.926s ok=true error=
+stats: {"source":"src.jpg","figures":5,"qr":0,"page_found":true,"size":[1697,2400],"page_mm":[210,297],"raqm":false,"descreen":0,"reclaimed":0,"math_found":0,"script_words":4,"math":[{"latex":"\\mathrm { B r i n g ~ y o u r ~ c u r i o s i t y , }","score":0.981,"fine":0.714,"hand":0,"det":0,"box":[128,875,535,942],"accepted":false},{"latex":"\\mathrm { B r i n g }","score":0.988,"fine":0.799,"hand":0,"det":0,"box":[130,876,252,941],"accepted":false},{"latex":"\\operatorname { y o u r }","score":0.989,"fine":0.933,"hand":0,"det":0,"box":[240,885,349,941],"accepted":false},{"latex":"\\mathrm { c u r i o s i t y }","score":0.976,"fine":0.64,"hand":0,"det":0,"box":[338,876,534,941],"accepted":false}],"math_font_vote":[0,0],"math_sec":45.86,"blank_fill_parts":0,"reader_changed":1,"rank_fixed":0,"reader_sec":2.86,"blur":1.21,"blur_sigma":1.21,"blur_from":"edges","font_candidates":302,"coarse_evals":610,"fine_evals":182,"full_scans":8,"tree_scans":8,"lines":18,"font_match_sec":5.2,"ko_locl":false,"second_lines":18,"second_fixed":0,"second_sec":0.01,"reread_settled":4,"reread_lines":0,"reread_changed":0,"chars_fixed":0,"context_fixed":0,"context_unknown":0,"context_latin":0,"context_spacing":0,"context_sec":0.5,"gap_split":0,"gap_spaced":0,"emph_bold":0,"emph_color":0,"column_words":0,"cells_read":0,"median_text_px":36,"low_resolution":false,"text_black_snapped":0,"tables":1,"page_kind":"그 밖","page_kind_why":{"lines":18,"points":0,"numbers":0,"choices":0,"column":null,"table":0.11,"wide":0.28},"box_kinds":{"상자 글":1,"제목":1,"표 칸":9,"한두 줄":4},"neighbor_fonts":0,"blocks":15,"block_font_unified":0,"block_size_unified":0,"block_color_unified":0,"roles":{"face":0,"size":1,"line":2},"indent_levels":2,"indent_snapped":4,"pitch_snapped":0,"size_snapped":5,"fills":{"outline":0,"fill":0,"cells":0,"tidy":0},"mean_abs_diff":2.85,"pixels_off":1.016,"texts":[{"text":"과학 동아리 신입 부원 모집","ocr_conf":100,"accepted":true,"font":"Noto Serif KR Bold","score":0.986,"size_px":98.1,"word_spacing_px":0,"alternatives":[[0.992,"Noto Serif KR Bold"],[0.976,"Noto Serif KR SemiBold"],[0.97,"Noto Serif KR Black"],[0.961,"MaruBuri Bold"]],"weak_chars":[]},{"text":"Science Club Recruitment 2026","ocr_conf":100,"accepted":true,"font":"Poppins Medium","score":0.924,"size_px":47,"word_spacing_px":0,"alternatives":[[0.957,"Poppins Medium"],[0.938,"Poppins SemiBold"],[0.932,"Poppins Regular"],[0.873,"Poppins Bold"]],"weak_chars":[["2",0.67],["6",0.51]]},{"text":"우리 동아리는 매주 목요일 방과 후에 물리 실험실에서 모입니다.","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Regular","score":0.979,"size_px":42.9,"word_spacing_px":0,"alternatives":[[0.98,"Noto Sans KR Regular"],[0.954,"Noto Sans KR Medium"],[0.949,"NanumHuman TTF Regular"],[0.938,"SUIT Bold"]],"weak_chars":[["우",0.76]]},{"text":"천체 관측, 데이터 분석, 간단한 실험을 함께 진행합니다.","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Regular","score":0.965,"size_px":42.9,"word_spacing_px":0,"alternatives":[[0.973,"Noto Sans KR Regular"],[0.96,"Pretendard Regular"],[0.957,"Noto Sans KR Medium"],[0.956,"Wanted Sans Medium"]],"weak_chars":[["천",0.75]]},{"text":"관심 있는 학생은 누구나 지원할 수 있습니다.","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Regular","score":0.975,"size_px":42.9,"word_spacing_px":0,"alternatives":[[0.976,"Noto Sans KR Regular"],[0.961,"Noto Sans KR Medium"],[0.932,"SUIT Bold"],[0.915,"NanumBarunGothic Regular"]],"weak_chars":[["관",0.76]]},{"text":"We meet every Thursday after school in the physics lab.","ocr_conf":100,"accepted":true,"font":"Lora Regular","score":0.948,"size_px":40.8,"word_spacing_px":0,"alternatives":[[0.968,"Lora Regular"],[0.935,"MaruBuri SemiBold"],[0.928,"MaruBuri Regular"],[0.924,"Playfair Display Regular"]],"weak_chars":[]},{"text":"Bring your curiosity, a notebook, and a sharp pencil.","ocr_conf":100,"accepted":true,"font":"Lora Regular","score":0.95,"size_px":40.8,"word_spacing_px":0,"alternatives":[[0.967,"Lora Regular"],[0.932,"MaruBuri SemiBold"],[0.915,"MaruBuri Bold"],[0.892,"MaruBuri Regular"]],"weak_chars":[]},{"text":"활동","ocr_conf":99,"accepted":true,"font":"Noto Sans KR Bold","score":0.978,"size_px":38.6,"word_spacing_px":0,"alternatives":[[0.985,"Noto Sans KR Bold"],[0.98,"Noto Sans KR SemiBold"],[0.975,"SUIT Bold"],[0.964,"Noto Sans KR Medium"]],"weak_chars":[]},{"text":"요일","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Bold","score":0.987,"size_px":38.6,"word_spacing_px":0,"alternatives":[[0.987,"Noto Sans KR Bold"],[0.987,"Noto Sans KR SemiBold"],[0.985,"SUIT Bold"],[0.976,"Noto Sans KR Medium"]],"weak_chars":[]},{"text":"장소","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Bold","score":0.992,"size_px":38.6,"word_spacing_px":0,"alternatives":[[0.992,"Noto Sans KR Bold"],[0.989,"Noto Sans KR SemiBold"],[0.982,"SUIT Bold"],[0.976,"Noto Sans KR Black"]],"weak_chars":[]},{"text":"학교 옥상","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Regular","score":0.959,"size_px":38.3,"word_spacing_px":0,"alternatives":[[0.975,"Noto Sans KR Regular"],[0.965,"Noto Sans KR Medium"],[0.952,"NanumHuman TTF Regular"],[0.947,"SUIT Bold"]],"weak_chars":[]},{"text":"천체 관측","ocr_conf":99,"accepted":true,"font":"Noto Sans KR Regular","score":0.936,"size_px":37.1,"word_spacing_px":1.52,"alternatives":[[0.966,"Noto Sans KR Regular"],[0.954,"Noto Sans KR Medium"],[0.941,"SUIT Bold"],[0.935,"NanumHuman TTF Regular"]],"weak_chars":[]},{"text":"목요일","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Regular","score":0.977,"size_px":38.3,"word_spacing_px":0,"alternatives":[[0.985,"Noto Sans KR Regular"],[0.961,"Noto Sans KR Medium"],[0.949,"NanumHuman TTF Regular"],[0.947,"Gothic A1 Regular"]],"weak_chars":[]},{"text":"데이터 분석","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Regular","score":0.942,"size_px":38.3,"word_spacing_px":0,"alternatives":[[0.954,"Noto Sans KR Regular"],[0.953,"NanumHuman TTF Regular"],[0.941,"Noto Sans KR Medium"],[0.936,"NanumBarunGothic Regular"]],"weak_chars":[]},{"text":"화요일","ocr_conf":100,"accepted":true,"font":"Noto Sans KR Regular","score":0.985,"size_px":38.3,"word_spacing_px":0,"alternatives":[[0.985,"Noto Sans KR Regular"],[0.953,"Noto Sans KR Medium"],[0.946,"Hahmlet Regular"],[0.943,"NanumHuman TTF Regular"]],"weak_chars":[]},{"text":"컴퓨터실","ocr_conf":99,"accepted":true,"font":"Noto Sans KR Regular","score":0.973,"size_px":38.3,"word_spacing_px":0,"alternatives":[[0.984,"Noto Sans KR Regular"],[0.948,"Noto Sans KR Medium"],[0.936,"Hahmlet Regular"],[0.929,"NanumBarunGothic Regular"]],"weak_chars":[]},{"text":"문의: 2학년 3반 교실 앞 게시판","ocr_conf":99,"accepted":true,"font":"Noto Sans KR Regular","score":0.975,"size_px":40.9,"word_spacing_px":0,"alternatives":[[0.976,"Noto Sans KR Regular"],[0.967,"Noto Sans KR Medium"],[0.947,"NanumHuman TTF Regular"],[0.94,"Noto Sans KR SemiBold"]],"weak_chars":[]},{"text":"python scan2svg.py photo.jpg − o result.svg","ocr_conf":99,"accepted":true,"font":"Inconsolata Regular","score":0.652,"size_px":37,"word_spacing_px":-4.45,"alternatives":[[0.908,"Inconsolata Regular"],[0.886,"Inconsolata Bold"],[0.885,"JetBrains Mono Italic"],[0.81,"Orbit Regular"]],"weak_chars":[[".",0.5],["p",0.33],["h",0.34],["o",0.48],["t",0.22],["o",0.3],[".",0.03],["j",0.35],["p",0.33],["g",0.51],["−",0.04],["o",0.45]]}],"palette":["#fef2a6","#de493c","#000000","#fddb5e","#29458e","#615a4a"],"counts":{"text_lines":18,"shapes":6,"illustration_groups":6,"illustration_paths":14,"images":1,"formulas":0,"unread_lines":0},"seconds":{"rectify":13.73,"segment":50.19,"ocr":9.51,"fonts_index":0,"font_match":6.46,"reread":0.63,"shapes":3.17},"stages":{"준비":13.73,"용지 펴기":19.15,"수식":31.07,"색 나누기":12.69,"글자 읽기":6.16,"글꼴 맞추기":0.07,"문맥 검사":6.97,"도형·그림":1.16,"조각 모으기":0.78,"빠진 글":0.99,"마지막 대조":1.69,"글꼴 판정":0.8},"total_sec":99.53,"cpu_sec":99.25,"page_px":[1697,2400],"ocr_calls":6,"memory":{"준비":627,"용지 펴기":660,"수식":965,"색 나누기":872,"글자 읽기":928,"글꼴 맞추기":900,"문맥 검사":1157,"도형·그림":1073,"조각 모으기":1072,"빠진 글":1072,"마지막 대조":980,"글꼴 판정":971},"pdf_sec":0.98,"pdf":{"pages":1,"fonts":["Noto Serif KR Bold","Poppins Medium","Noto Sans KR Regular","Lora Regular","Noto Sans KR Bold","Inconsolata Regular"],"images":1,"missing_fonts":[]}}
+edits 0.148s: {"ok":true,"applied":2,"failed":[1]}
+font families: 122
+ws     펴기 모델: 테두리 1.00 → 곧은 네모로 폄 2334x3100 (2.1s)
+ws     쪽 밑에 드러난 다른 종이·책상 띠를 덮음(4변)
+ws     글자 밀도 89: 글자 높이 27px가 되게 긴 변을 2400px로
+ws     (입체 펴기 가로 모델: 오차 0.72→0.72px)
+ws     A4 비율로 맞춤: 1807x2400 (비율 1.328) → 1697x2400
+ws     남은 휨 1: 가로 줄 257개 0.07→0.09px, 세로 231개 0.06→0.09px, 원래 모양으로 둔 것 1개 → 줄마다 곧게
+ws     남은 휨 1: 가로 줄 257개 0.07→0.09px, 세로 227개 0.08→0.11px, 원래 모양으로 둔 것 2개 → 줄마다 곧게
+ws     남은 휨 1: 가로 줄 252개 0.10→0.11px, 세로 211개 0.09→0.10px, 원래 모양으로 둔 것 1개 → 줄마다 곧게
+ws     완전히 펴기: 가장 크게 5px 옮김 (11.1s)
+ws [1] 스캔 준비 1697x2400 (19.1s)
+ws     한 줄 표의 짧은 세로선 30개
+ws     간격이 일정한 눈금선 사이에서 빠진 선 2개를 채움
+ws [1] 용지 검출 → 1697x2400px
+ws     (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행: 커닝·합자 없이 글자를 놓음)
+ws     수식 상자 2개를 한 줄 전체로 고침
+ws     손글씨 찾기 1.1s
+ws     수식: 찾은 29개 중 2개를 수식으로 다시 그림 (107.53s)
+ws [2] 팔레트 2색: #000000 #838685 / 사진 영역 0곳
+ws     빈칸 손글씨: 밑줄 위 조각 2개를 글자 줄에서 뺌
+ws     읽기 바꿈(100): 다다음 이차함수의 그래프를 좌표평면 위에 그리고, 꼭짓점의 좌표와 축의 방정식을 구하시오. → 다음 이차함수의 그래프를 좌표평면 위에 그리고, 꼭짓점의 좌표와 축의 방정식을 구하시오.
+ws     읽기 바꿈(99): 경기북과학고등학교 22기 수학 | → 경기북과학고등학교 22기 수학 Ⅰ
+ws     읽기 바꿈(99): o이s (3) y= 2r-1-3 → (3) y = 2(x − 1)² − 3
+ws     읽기 바꿈(100): (4) y=-+6r-5 → (4) y = −x² + 6x − 5
+ws     읽기 바꿈(94): (5) y=4a+2)² + 1 → (5) y = l(x + 2)² + 1
+ws     읽기 바꿈(96): a꼭2) y=-'+ 21 → (2) y= −kx² + 2x
+ws     읽기 바꿈(98): 꼭 → 꼭짓점 (,)
+ws     읽기 바꿈(99): 꼭꼭 → 꼭짓점 (,)
+ws     읽기 바꿈(99): 꼭 → 꼭짓점 (,)
+ws     읽기 바꿈(98):  → 꼭짓점 (,)
+ws     읽기 바꿈(98):  → 꼭짓점 (,)
+ws     읽기 바꿈(98): 꼭 → 꼭짓점 (,)
+ws     읽기 바꿈(92): -3 → -3 -
+ws     읽기 바꿈(93): 0o5 → 05
+ws     읽기 바꿈(98):  → 0
+ws     읽기 바꿈(97): voo" → 0
+ws     으뜸 읽기: 16줄 바뀜, 순위로 고친 낱말 0개 (1.7s)
+ws [3] 글자 줄 후보 25개 → 첫 OCR로 읽힌 줄 22개
+ws [4] 글꼴 대입: 줄 22개 × 후보 글꼴 302개 = 6644쌍 중, 작게 그려 훑기 1648회(전체 글꼴과 견준 줄은 13개) + 제 크기 정밀 비교 283쌍 (7.7s)
+ws     둘째 읽기: 23줄 → 8곳 고침 (0.09s)
+ws     문맥 검사: 낱말 0개 고침, 확인이 필요한 낱말 1개, 로마자 0개, 띄어쓰기 0곳 (0.07s)
+ws     또렷이 읽은 글자 0개 되돌림, 기호 1개를 그려 보고 바꿈
+ws     다시 읽기: 미심쩍은 5줄을 다른 설정으로 재인식 → 4줄 교체 (13.2s)
+ws     넓은 틈에서 나눔(0.65 → 0.96): 반 | 번 | 이름
+ws     넓은 틈에서 나눔(0.83 → 0.92): 꼭짓점 ( | , | )
+ws     넓은 틈에서 나눔(0.82 → 0.96): 꼭짓점 ( | , | )
+ws     넓은 틈에서 나눔(0.83 → 0.95): 꼭짓점 ( | , | )
+ws     넓은 틈에서 나눔(0.83 → 0.93): 꼭짓점 ( | , | )
+ws     넓은 틈에서 나눔(0.83 → 0.96): 꼭짓점 ( | , | )
+ws     넓은 틈에서 나눔(0.82 → 0.93): 꼭짓점 ( | , | )
+ws     줄 안의 강조: (5) y = | [굵] I(x | + 2)² + 1
+ws     손글씨 찾기 1.1s
+ws     낱말 살림: (2) y = −kx² + 2x → (2) | ×y=(0.71) | ×−kx²(0.52) | ×+(0.75) | 2x
+ws     낱말 살림: (6) → (6)
+ws     낱말 살림: -3 - → ×-3(0.83) | -φ
+ws     ! 글자가 작게 찍힘(줄 높이 중앙값 21px). 닮은 글자의 오인식을 걸러내기 어려우니 더 가까이서, 또는 더 높은 해상도로 찍어 주세요
+ws     본문 글자색: 무채색 본문(밝기 0) → 검정으로 맞춤 1줄
+ws     쪽 종류: 두 단 · 글상자 낱글 24, 문항 6, 못 읽은 글 4, 상자 이름표 4, 머리말·꼬리말 2, 한두 줄 2
+ws     이웃 줄과 글꼴 맞추기: 9줄
+ws     같은 구실끼리 맞춤: 본문 8줄, 이름표 29줄 → 글꼴 12줄, 크기 17줄, 자리 14줄
+ws     글상자 42개: 글꼴 맞춘 줄 0, 크기 0, 색 0
+ws     글자로 확정 40/25줄
+ws     문서 틀 맞추기: 들여쓰기 10단계로 10줄, 줄 간격 0줄, 크기 1줄 (0.00s)
+ws     채우기: 테두리를 새로 그린 도형 0개, 둘레를 정리한 도형 7개, 속을 채운 도형 0개, 표의 색칸 0줄
+ws [5] 기본 도형 {'rect(선)': 59, 'line': 51, 'ellipse': 26, 'rect': 20, '옅은 선': 73} / 일러스트 묶음 7개(경로 7개) / 이미지 0개
+ws     조각난 줄 0개 (0.8s)
+ws     빠진 글 훑기: X, X, X, X, X, −3-, (사진 조각 6) (4.9s)
+ws     마지막 대조: 고칠 것 없음 (1.5s)
+ws     글꼴 마지막 판정: 41곳 바꿈 (0.7s)
+ws     글상자 안의 글 1개를 본문 크기로
+ws     눈금 숫자 4개를 한 크기로
+ws     홀로 선 글자의 큰·작은 글자: V→v X→x X→x X→x X→x X→x
+ws     끊긴 줄 15개를 스캔에 보이는 끝까지 이음
+ws     이름 칸의 띄어쓰기·괄호 3곳을 바로잡음
+ws     빠진 옅은 눈금선 5개를 되살림
+ws     닮은 도형 3묶음의 줄과 간격을 맞춤(53개)
+ws     줄 읽기: 새로 215번, 기억에서 8번
+ws [6] result.svg 저장 — 평균 차이 1.37/255, 크게 다른 픽셀 0.273% (총 167.65s, CPU 265.85s)
+ws [7] PDF 쪽 만들기 (0.7s)
+worksheet 187.956s ok=true total=167.65 counts={"text_lines":45,"shapes":113,"illustration_groups":3,"illustration_paths":3,"images":6,"formulas":2,"unread_lines":3}
+tb     펴기 모델: 테두리 1.00 → 휜 모양대로 폄 2254x3016 (2.6s)
+tb     쪽 밑에 드러난 다른 종이·책상 띠를 덮음(2변)
+tb     글자 밀도 108: 글자 높이 22px가 되게 긴 변을 2400px로
+tb     (입체 펴기 가로 모델: 오차 1.58→1.56px)
+tb     A4 비율로 맞춤: 1794x2400 (비율 1.338) → 1697x2400
+tb     남은 휨 1: 가로 줄 103개 0.56→0.63px, 세로 22개 0.61→0.72px, 원래 모양으로 둔 것 1개 → 줄마다 곧게
+tb     남은 휨 1: 가로 줄 93개 0.21→0.23px, 세로 26개 0.30→0.48px, 원래 모양으로 둔 것 1개 → 줄마다 곧게
+tb     남은 휨 1: 가로 줄 93개 0.16→0.19px, 세로 25개 0.18→0.20px, 원래 모양으로 둔 것 1개 → 줄마다 곧게
+tb     완전히 펴기: 가장 크게 5px 옮김 (5.8s)
+tb [1] 스캔 준비 1697x2400 (14.0s)
+tb     쪽 끝에 걸린 다른 종이·그늘 1곳을 지움
+tb     겹친 도형 2개를 층으로 읽음(위에 얹은 획 2개)
+tb     점선 타원 1개(토막 71개)
+tb     색 동그라미 번호 3개: ①②③
+tb     속을 칠한 동그라미 번호 1개: 2
+tb     표의 선: 번진 색 1개를 바로잡고, 가짜 선 0개를 빼고, 흐린 바깥선 0개를 넣음
+tb [1] 용지 검출 → 1697x2400px
+tb     (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행: 커닝·합자 없이 글자를 놓음)
+tb     인쇄 얼룩을 고르게 한 칠 1곳
+tb     벡터 식 2개의 자리를 화살표로 찾음
+tb     손글씨 찾기 1.0s
+tb     수식 글꼴: 둥근 것(Latin Modern)으로 2개(글자 2개의 차이 -0.032)
+tb     수식: 찾은 15개 중 2개를 수식으로 다시 그림 (71.96s)
+tb [2] 팔레트 11색: #fdf8af #157394 #91cbe9 #438e70 #e2f4ff #515b63 #000000 #ffdc5d #dc4840 #a08e65 #ffffff / 사진 영역 0곳
+tb     읽기 바꿈(100): 3. 우리나라가 여름일 때 오스트레일리아는 어떤 계절인지 그림 I-7을 보고 설명해 보자. → 3. 우리나라가 여름일 때 오스트레일리아는 어떤 계절인지 그림 Ⅲ-7을 보고 설명해 보자.
+tb     읽기 바꿈(100): 칸 수가 늘어날 때 한 칸이 받는 빚의 양은 어떻게 되는자지 이야기해 보자. → 칸 수가 늘어날 때 한 칸이 받는 빛의 양은 어떻게 되는자지 이야기해 보자.
+tb     읽기 바꿈(100): 그림 Il1-7 지구의 공전과 자전축의 기울기(크가와 거리의 비율은 실제와 다르다.) → 그림 Ⅲ-7 지구의 공전과 자전축의 기울기(크기와 거리의 비율은 실제와 다르다.)
+tb     읽기 바꿈(95):  → 낮의길이
+tb     읽기 바꿈(100):  → 절기
+tb     읽기 바꿈(100): 춘분추분 → 춘분 ·추분
+tb     읽기 바꿈(100): -23.5° → −23.5°
+tb     읽기 바꿈(100): +23.5이 → +23.5°
+tb     읽기 바꿈(97):  → Ⅲ
+tb     으뜸 읽기: 9줄 바뀜, 순위로 고친 낱말 0개 (4.6s)
+tb [3] 글자 줄 후보 76개 → 첫 OCR로 읽힌 줄 62개
+tb [4] 글꼴 대입: 줄 62개 × 후보 글꼴 302개 = 18724쌍 중, 작게 그려 훑기 2991회(전체 글꼴과 견준 줄은 11개) + 제 크기 정밀 비교 783쌍 (8.8s)
+tb     둘째 읽기: 68줄 → 1곳 고침 (0.12s)
+tb     문맥 검사: 낱말 2개 고침, 확인이 필요한 낱말 2개, 로마자 0개, 띄어쓰기 1곳 (0.36s)
+tb     또렷이 읽은 글자 2개 되돌림, 기호 0개를 그려 보고 바꿈
+tb     다시 읽기: 미심쩍은 8줄을 다른 설정으로 재인식 → 1줄 교체 (10.6s)
+tb     넓은 틈에서 나눔(0.73 → 0.85): 2. 지구의 | 운동
+tb     넓은 틈에서 나눔(0.72 → 0.91): 천체가 | 정남쪽에 왔을 때의
+tb     넓은 틈에서 나눔(0.78 → 0.88): 고도. | 하루 중 고도가 가장
+tb     놓친 띄어쓰기(0.79 → 0.90): 그림 Ⅲ-7 지 구의 공전과 자전축의 기울기(크기와 거리의 비율은 실제와 다르다.)
+tb     칸 다시 읽기: ['절기', '', '', ''] → '절기' (일치 0.97, 확신 100)
+tb     칸 다시 읽기: ['낮의 길이'] → '낮의 길이' (일치 0.96, 확신 99)
+tb     칸 다시 읽기: [] → '0°' (일치 0.94, 확신 100)
+tb     표의 칸 3개를 칸 안쪽만 다시 읽어 넣음
+tb     낱말마다 자리를 맞춘 줄 1개(통째로는 맞지 않던 줄)
+tb     ! 글자가 작게 찍힘(줄 높이 중앙값 23px). 닮은 글자의 오인식을 걸러내기 어려우니 더 가까이서, 또는 더 높은 해상도로 찍어 주세요
+tb     본문 글자색: 무채색 본문(밝기 0) → 검정으로 맞춤 17줄
+tb     표 1개(칸 16개)
+tb     쪽 종류: 두 단 · 글상자 표 칸 16, 낱글 14, 못 읽은 글 11, 문항 5, 상자 이름표 4, 문단 3, 머리말·꼬리말 2, 상자 글 2, 한두 줄 2, 제목 1
+tb     이웃 줄과 글꼴 맞추기: 27줄
+tb     같은 구실끼리 맞춤: 이름표 18줄, 본문 23줄, 작은 제목 2줄, 그림 설명 1줄, 칸 4줄, 칸 12줄 → 글꼴 21줄, 크기 33줄, 자리 17줄
+tb     글상자 60개: 글꼴 맞춘 줄 0, 크기 9, 색 3
+tb     글자로 확정 66/76줄
+tb     문서 틀 맞추기: 들여쓰기 9단계로 22줄, 줄 간격 3줄, 크기 25줄 (0.01s)
+tb     채우기: 테두리를 새로 그린 도형 2개, 둘레를 정리한 도형 1개, 속을 채운 도형 0개, 표의 색칸 1줄
+tb     번진 윤곽으로 남은 획 6개를 깨끗한 선으로
+tb     눌린 원을 동그랗게, 비슷한 원·타원끼리 같은 크기로: 9개
+tb     같은 급끼리 맞춤: 제목 0개, 빠진 도 기호 0개, 막대 모서리 1개
+tb [5] 기본 도형 {'rect': 9, 'line': 3, 'ellipse(선)': 3, 'rect(선)': 2, 'ellipse': 15, 'group': 1, '옅은 선': 2} / 일러스트 묶음 11개(경로 131개) / 이미지 0개
+tb     도형으로 되살리지 못한 그림 108×109을 사진으로
+tb     색이 잘못 든 검은 조각 5개를 제 색으로
+tb     기호로 되살림: 화살표 0, ⋯ 0, 변수 1, − 0
+tb     옅게 인쇄된 선 70개의 진하기를 스캔대로
+tb     조각난 줄 다시 읽기: 천체가|정남쪽에왔을때의 → 천체가 정남쪽에 왔을 때의
+tb     조각난 줄 1개 (1.0s)
+tb     빠진 글 훑기: 없음 (3.4s)
+tb     마지막 대조: 고칠 것 없음 (2.9s)
+tb     글꼴 마지막 판정: 25곳 바꿈 (1.6s)
+tb     글상자 안의 글 2개를 본문 크기로
+tb     글자에 겹쳐 남은 조각 3개를 지움
+tb     눈금 숫자 3개를 한 크기로
+tb     낱말 사이가 벌어진 제목 2개의 글자 크기를 바로잡음
+tb     왼쪽 끝이 들쭉날쭉한 4줄을 나란히
+tb     띄어쓰기 1줄을 바로잡음
+tb     문항 번호 0개의 글꼴과 31토막의 크기를 쪽의 것으로
+tb     점과 선: 잉크 조각 19개를 선·원으로, 닮은 것 19곳을 하나로 맞춤, 부스러기 0개 지움
+tb     쪽 끝에 걸린 책상·옆 종이의 줄 2개를 지움
+tb     둥근 상자 1개의 귀를 둥글게
+tb     흐려서 회색으로 보인 검은 글 2줄을 검은색으로
+tb     종이 끝의 그늘 1개를 빼고, 쪽 번호 그림 0개는 스캔대로, 붉은 테두리·줄 0개의 색과 띠 0개의 모서리를 바로잡음
+tb     잘못 묻은 색 3곳을 회색으로
+tb     닮은 도형 1묶음의 줄과 간격을 맞춤(2개)
+tb     선지 1묶음, 간격 맞춘 선지 1개
+tb     표의 글 17곳을 칸 가운데·같은 높이로
+tb     줄 읽기: 새로 214번, 기억에서 5번
+tb [6] result.svg 저장 — 평균 차이 3.04/255, 크게 다른 픽셀 1.027% (총 139.61s, CPU 215.37s)
+tb [7] PDF 쪽 만들기 (0.67s)
+textbook 155.231s ok=true counts={"text_lines":69,"shapes":28,"illustration_groups":10,"illustration_paths":129,"images":1,"formulas":3,"unread_lines":9}
+export 0.059s: {"ok":true,"info":{"pages":2,"fonts":["Noto Serif KR Bold","Poppins Medium","Noto Sans KR Regular","Lora Regular","Noto Sans KR Bold","Inconsolata Regular"],"images":2,"missing_fonts":[]}}
+ink after drawing: 4 strokes (before 2); last tool=pen points=73
+OK

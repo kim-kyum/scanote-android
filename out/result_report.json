@@ -1,0 +1,782 @@
+{
+ "source": "src.jpg",
+ "figures": 5,
+ "qr": 0,
+ "page_found": true,
+ "size": [
+  1697,
+  2400
+ ],
+ "page_mm": [
+  210.0,
+  297.0
+ ],
+ "raqm": false,
+ "descreen": 0,
+ "reclaimed": 0,
+ "math_found": 0,
+ "script_words": 4,
+ "math": [
+  {
+   "latex": "\\mathrm { B r i n g ~ y o u r ~ c u r i o s i t y , }",
+   "score": 0.981,
+   "fine": 0.714,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    128,
+    875,
+    535,
+    942
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "\\mathrm { B r i n g }",
+   "score": 0.988,
+   "fine": 0.799,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    130,
+    876,
+    252,
+    941
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "\\operatorname { y o u r }",
+   "score": 0.989,
+   "fine": 0.933,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    240,
+    885,
+    349,
+    941
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "\\mathrm { c u r i o s i t y }",
+   "score": 0.976,
+   "fine": 0.64,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    338,
+    876,
+    534,
+    941
+   ],
+   "accepted": false
+  }
+ ],
+ "math_font_vote": [
+  0.0,
+  0
+ ],
+ "math_sec": 45.86,
+ "blank_fill_parts": 0,
+ "reader_changed": 1,
+ "rank_fixed": 0,
+ "reader_sec": 2.86,
+ "blur": 1.21,
+ "blur_sigma": 1.21,
+ "blur_from": "edges",
+ "font_candidates": 302,
+ "coarse_evals": 610,
+ "fine_evals": 182,
+ "full_scans": 8,
+ "tree_scans": 8,
+ "lines": 18,
+ "font_match_sec": 5.2,
+ "ko_locl": false,
+ "second_lines": 18,
+ "second_fixed": 0,
+ "second_sec": 0.01,
+ "reread_settled": 4,
+ "reread_lines": 0,
+ "reread_changed": 0,
+ "chars_fixed": 0,
+ "context_fixed": 0,
+ "context_unknown": 0,
+ "context_latin": 0,
+ "context_spacing": 0,
+ "context_sec": 0.5,
+ "gap_split": 0,
+ "gap_spaced": 0,
+ "emph_bold": 0,
+ "emph_color": 0,
+ "column_words": 0,
+ "cells_read": 0,
+ "median_text_px": 36,
+ "low_resolution": false,
+ "text_black_snapped": 0,
+ "tables": 1,
+ "page_kind": "그 밖",
+ "page_kind_why": {
+  "lines": 18,
+  "points": 0,
+  "numbers": 0,
+  "choices": 0,
+  "column": null,
+  "table": 0.11,
+  "wide": 0.28
+ },
+ "box_kinds": {
+  "상자 글": 1,
+  "제목": 1,
+  "표 칸": 9,
+  "한두 줄": 4
+ },
+ "neighbor_fonts": 0,
+ "blocks": 15,
+ "block_font_unified": 0,
+ "block_size_unified": 0,
+ "block_color_unified": 0,
+ "roles": {
+  "face": 0,
+  "size": 1,
+  "line": 2
+ },
+ "indent_levels": 2,
+ "indent_snapped": 4,
+ "pitch_snapped": 0,
+ "size_snapped": 5,
+ "fills": {
+  "outline": 0,
+  "fill": 0,
+  "cells": 0,
+  "tidy": 0
+ },
+ "mean_abs_diff": 2.85,
+ "pixels_off": 1.016,
+ "texts": [
+  {
+   "text": "과학 동아리 신입 부원 모집",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Bold",
+   "score": 0.986,
+   "size_px": 98.1,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.992,
+     "Noto Serif KR Bold"
+    ],
+    [
+     0.976,
+     "Noto Serif KR SemiBold"
+    ],
+    [
+     0.97,
+     "Noto Serif KR Black"
+    ],
+    [
+     0.961,
+     "MaruBuri Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "Science Club Recruitment 2026",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Poppins Medium",
+   "score": 0.924,
+   "size_px": 47.0,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.957,
+     "Poppins Medium"
+    ],
+    [
+     0.938,
+     "Poppins SemiBold"
+    ],
+    [
+     0.932,
+     "Poppins Regular"
+    ],
+    [
+     0.873,
+     "Poppins Bold"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "2",
+     0.67
+    ],
+    [
+     "6",
+     0.51
+    ]
+   ]
+  },
+  {
+   "text": "우리 동아리는 매주 목요일 방과 후에 물리 실험실에서 모입니다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.979,
+   "size_px": 42.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.98,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.954,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.949,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.938,
+     "SUIT Bold"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "우",
+     0.76
+    ]
+   ]
+  },
+  {
+   "text": "천체 관측, 데이터 분석, 간단한 실험을 함께 진행합니다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.965,
+   "size_px": 42.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.973,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.96,
+     "Pretendard Regular"
+    ],
+    [
+     0.957,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.956,
+     "Wanted Sans Medium"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "천",
+     0.75
+    ]
+   ]
+  },
+  {
+   "text": "관심 있는 학생은 누구나 지원할 수 있습니다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.975,
+   "size_px": 42.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.976,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.961,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.932,
+     "SUIT Bold"
+    ],
+    [
+     0.915,
+     "NanumBarunGothic Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "관",
+     0.76
+    ]
+   ]
+  },
+  {
+   "text": "We meet every Thursday after school in the physics lab.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Lora Regular",
+   "score": 0.948,
+   "size_px": 40.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.968,
+     "Lora Regular"
+    ],
+    [
+     0.935,
+     "MaruBuri SemiBold"
+    ],
+    [
+     0.928,
+     "MaruBuri Regular"
+    ],
+    [
+     0.924,
+     "Playfair Display Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "Bring your curiosity, a notebook, and a sharp pencil.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Lora Regular",
+   "score": 0.95,
+   "size_px": 40.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.967,
+     "Lora Regular"
+    ],
+    [
+     0.932,
+     "MaruBuri SemiBold"
+    ],
+    [
+     0.915,
+     "MaruBuri Bold"
+    ],
+    [
+     0.892,
+     "MaruBuri Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "활동",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.978,
+   "size_px": 38.6,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.985,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.98,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.975,
+     "SUIT Bold"
+    ],
+    [
+     0.964,
+     "Noto Sans KR Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "요일",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.987,
+   "size_px": 38.6,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.987,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.987,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.985,
+     "SUIT Bold"
+    ],
+    [
+     0.976,
+     "Noto Sans KR Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "장소",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.992,
+   "size_px": 38.6,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.992,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.989,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.982,
+     "SUIT Bold"
+    ],
+    [
+     0.976,
+     "Noto Sans KR Black"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "학교 옥상",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.959,
+   "size_px": 38.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.975,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.965,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.952,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.947,
+     "SUIT Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "천체 관측",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.936,
+   "size_px": 37.1,
+   "word_spacing_px": 1.52,
+   "alternatives": [
+    [
+     0.966,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.954,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.941,
+     "SUIT Bold"
+    ],
+    [
+     0.935,
+     "NanumHuman TTF Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "목요일",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.977,
+   "size_px": 38.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.985,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.961,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.949,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.947,
+     "Gothic A1 Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "데이터 분석",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.942,
+   "size_px": 38.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.954,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.953,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.941,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.936,
+     "NanumBarunGothic Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "화요일",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.985,
+   "size_px": 38.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.985,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.953,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.946,
+     "Hahmlet Regular"
+    ],
+    [
+     0.943,
+     "NanumHuman TTF Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "컴퓨터실",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.973,
+   "size_px": 38.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.984,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.948,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.936,
+     "Hahmlet Regular"
+    ],
+    [
+     0.929,
+     "NanumBarunGothic Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "문의: 2학년 3반 교실 앞 게시판",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.975,
+   "size_px": 40.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.976,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.967,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.947,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.94,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "python scan2svg.py photo.jpg − o result.svg",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Inconsolata Regular",
+   "score": 0.652,
+   "size_px": 37.0,
+   "word_spacing_px": -4.45,
+   "alternatives": [
+    [
+     0.908,
+     "Inconsolata Regular"
+    ],
+    [
+     0.886,
+     "Inconsolata Bold"
+    ],
+    [
+     0.885,
+     "JetBrains Mono Italic"
+    ],
+    [
+     0.81,
+     "Orbit Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     ".",
+     0.5
+    ],
+    [
+     "p",
+     0.33
+    ],
+    [
+     "h",
+     0.34
+    ],
+    [
+     "o",
+     0.48
+    ],
+    [
+     "t",
+     0.22
+    ],
+    [
+     "o",
+     0.3
+    ],
+    [
+     ".",
+     0.03
+    ],
+    [
+     "j",
+     0.35
+    ],
+    [
+     "p",
+     0.33
+    ],
+    [
+     "g",
+     0.51
+    ],
+    [
+     "−",
+     0.04
+    ],
+    [
+     "o",
+     0.45
+    ]
+   ]
+  }
+ ],
+ "palette": [
+  "#fef2a6",
+  "#de493c",
+  "#000000",
+  "#fddb5e",
+  "#29458e",
+  "#615a4a"
+ ],
+ "counts": {
+  "text_lines": 18,
+  "shapes": 6,
+  "illustration_groups": 6,
+  "illustration_paths": 14,
+  "images": 1,
+  "formulas": 0,
+  "unread_lines": 0
+ },
+ "seconds": {
+  "rectify": 13.73,
+  "segment": 50.19,
+  "ocr": 9.51,
+  "fonts_index": 0.0,
+  "font_match": 6.46,
+  "reread": 0.63,
+  "shapes": 3.17
+ },
+ "stages": {
+  "준비": 13.73,
+  "용지 펴기": 19.15,
+  "수식": 31.07,
+  "색 나누기": 12.69,
+  "글자 읽기": 6.16,
+  "글꼴 맞추기": 0.07,
+  "문맥 검사": 6.97,
+  "도형·그림": 1.16,
+  "조각 모으기": 0.78,
+  "빠진 글": 0.99,
+  "마지막 대조": 1.69,
+  "글꼴 판정": 0.8
+ },
+ "total_sec": 99.53,
+ "cpu_sec": 99.25,
+ "page_px": [
+  1697,
+  2400
+ ]
+}

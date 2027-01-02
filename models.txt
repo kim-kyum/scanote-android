@@ -1,0 +1,34 @@
+ok   mfd.onnx 44573224
+ok   mfr_encoder.onnx 87496990
+ok   mfr_decoder.onnx 30114937
+ok   config.json 4556
+ok   generation_config.json 210
+ok   preprocessor_config.json 450
+ok   tokenizer.json 39161
+ok   tokenizer_config.json 1181
+ok   special_tokens_map.json 964
+int8 mfr_encoder 23966185
+int8 mfr_decoder 9305287
+ok   ko_rec.onnx 13418787
+ok   unwarp.onnx 31684066
+cross 61 [('encoder_hidden_states', 1, ['batch_size', 'encoder_sequence_length', 384])]
+step 1466 ['input_ids', 'c0k', 'c0v', 'c1k', 'c1v', 'c2k', 'c2v', 'c3k', 'c3v', 'c4k', 'c4v', 'c5k', 'c5v']
+total 136484
+drwxr-xr-x 2 runner runner     4096 Jan  2 16:13 .
+drwxr-xr-x 4 runner runner     4096 Jan  2 16:13 ..
+-rw-r--r-- 1 runner runner     4556 Jan  2 16:13 config.json
+-rw-r--r-- 1 runner runner      210 Jan  2 16:13 generation_config.json
+-rw-r--r-- 1 runner runner  3280764 Jan  2 16:13 hand.onnx
+-rw-r--r-- 1 runner runner 13450247 Jan  2 16:13 ko_rec.onnx
+-rw-r--r-- 1 runner runner 13450247 Jan  2 16:13 ko_rec_blur.onnx
+-rw-r--r-- 1 runner runner    47710 Jan  2 16:13 ko_rec_dict.txt
+-rw-r--r-- 1 runner runner 44573224 Jan  2 16:13 mfd.onnx
+-rw-r--r-- 1 runner runner  1210419 Jan  2 16:13 mfr_cross.onnx
+-rw-r--r-- 1 runner runner 23966185 Jan  2 16:13 mfr_encoder.onnx
+-rw-r--r-- 1 runner runner  8004606 Jan  2 16:13 mfr_step.onnx
+-rw-r--r-- 1 runner runner      450 Jan  2 16:13 preprocessor_config.json
+-rw-r--r-- 1 runner runner      964 Jan  2 16:13 special_tokens_map.json
+-rw-r--r-- 1 runner runner    39161 Jan  2 16:13 tokenizer.json
+-rw-r--r-- 1 runner runner     1181 Jan  2 16:13 tokenizer_config.json
+-rw-r--r-- 1 runner runner 31684066 Jan  2 16:13 unwarp.onnx
+134M	app/src/main/assets/models

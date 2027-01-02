@@ -1,0 +1,2370 @@
+{
+ "source": "src.jpg",
+ "figures": 3,
+ "qr": 0,
+ "page_found": true,
+ "size": [
+  1697,
+  2400
+ ],
+ "page_mm": [
+  210.0,
+  297.0
+ ],
+ "raqm": false,
+ "descreen": 1,
+ "reclaimed": 0,
+ "math_found": 2,
+ "script_words": 11,
+ "math": [
+  {
+   "latex": "\\mathrm{h } = 9 0 ^ { \\circ } - \\varphi + \\delta",
+   "score": 0.94,
+   "fine": 0.747,
+   "hand": 0.08,
+   "det": 0.778,
+   "box": [
+    1359,
+    1101,
+    1578,
+    1164
+   ],
+   "accepted": true
+  },
+  {
+   "latex": "\\mathrm { 0 } ^ { \\circ }",
+   "score": 0.977,
+   "fine": 0.939,
+   "hand": 0.0,
+   "det": 0.586,
+   "box": [
+    841,
+    1300,
+    899,
+    1362
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "5 1 \\pi",
+   "score": 0.867,
+   "fine": 0.603,
+   "hand": 0.0,
+   "det": 0.8,
+   "box": [
+    616,
+    2058,
+    680,
+    2109
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "^ \\frac { \\pi } { \\lambda }",
+   "score": 0.754,
+   "fine": 0.531,
+   "hand": 0.0,
+   "det": 0.8,
+   "box": [
+    533,
+    2059,
+    580,
+    2109
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "+ 2 3 . 5 ^ { \\circ }",
+   "score": 0.807,
+   "fine": 0.572,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    824,
+    1372,
+    917,
+    1417
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "2 3 . 5 ^ { \\circ }",
+   "score": 0.948,
+   "fine": 0.882,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    1064,
+    390,
+    1148,
+    434
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "5 2 . 5 ^ { \\circ }",
+   "score": 0.975,
+   "fine": 0.944,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    1079,
+    1308,
+    1160,
+    1353
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "2 9 . 0 ^ { \\circ }",
+   "score": 0.979,
+   "fine": 0.952,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    1080,
+    1436,
+    1161,
+    1481
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "2 3 . 5 ^ { \\circ }",
+   "score": 0.976,
+   "fine": 0.935,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    837,
+    1437,
+    917,
+    1481
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "7 6 . 0 ^ { \\circ }",
+   "score": 0.973,
+   "fine": 0.916,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    1080,
+    1372,
+    1160,
+    1417
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "6 0 ^ { \\circ } ,",
+   "score": 0.98,
+   "fine": 0.911,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    534,
+    1734,
+    603,
+    1785
+   ],
+   "accepted": true
+  },
+  {
+   "latex": "3 5 ^ { \\circ }",
+   "score": 0.979,
+   "fine": 0.947,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    461,
+    2060,
+    523,
+    2107
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "3 7 . 5 ^ { \\circ } )",
+   "score": 0.955,
+   "fine": 0.858,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    732,
+    1164,
+    827,
+    1212
+   ],
+   "accepted": false
+  },
+  {
+   "latex": "\\circ ^ { \\circ }",
+   "score": 0.789,
+   "fine": 0.619,
+   "hand": 0.0,
+   "det": 0.0,
+   "box": [
+    847,
+    1308,
+    893,
+    1352
+   ],
+   "accepted": false
+  }
+ ],
+ "degrees": [
+  [
+   1076,
+   402,
+   1136,
+   422,
+   "23.5°"
+  ],
+  [
+   1091,
+   1320,
+   1148,
+   1341,
+   "52.5°"
+  ],
+  [
+   1092,
+   1448,
+   1149,
+   1469,
+   "29.0°"
+  ],
+  [
+   849,
+   1449,
+   905,
+   1469,
+   "23.5°"
+  ],
+  [
+   1092,
+   1384,
+   1148,
+   1405,
+   "76.0°"
+  ],
+  [
+   473,
+   2072,
+   511,
+   2095,
+   "35°"
+  ]
+ ],
+ "math_font_vote": [
+  -0.032,
+  2
+ ],
+ "math_sec": 71.96,
+ "blank_fill_parts": 0,
+ "reader_changed": 9,
+ "rank_fixed": 0,
+ "reader_sec": 4.55,
+ "blur": 1.21,
+ "blur_sigma": 1.21,
+ "blur_from": "edges",
+ "font_candidates": 302,
+ "coarse_evals": 2991,
+ "fine_evals": 783,
+ "full_scans": 11,
+ "tree_scans": 9,
+ "lines": 62,
+ "font_match_sec": 7.85,
+ "ko_locl": false,
+ "second_lines": 68,
+ "second_fixed": 1,
+ "second_sec": 0.12,
+ "reread_settled": 37,
+ "reread_lines": 8,
+ "reread_changed": 1,
+ "chars_fixed": 0,
+ "reread_sec": 10.03,
+ "context_fixed": 2,
+ "context_unknown": 2,
+ "context_latin": 0,
+ "context_spacing": 1,
+ "context_sec": 0.36,
+ "gap_split": 3,
+ "gap_spaced": 1,
+ "emph_bold": 0,
+ "emph_color": 0,
+ "column_words": 0,
+ "cells_read": 3,
+ "wordy": 1,
+ "median_text_px": 23,
+ "low_resolution": true,
+ "text_black_snapped": 17,
+ "tables": 1,
+ "page_kind": "두 단",
+ "page_kind_why": {
+  "lines": 66,
+  "points": 0,
+  "numbers": 9,
+  "choices": 0,
+  "column": 1044,
+  "table": 0.07,
+  "wide": 0.03
+ },
+ "box_kinds": {
+  "낱글": 14,
+  "머리말·꼬리말": 2,
+  "못 읽은 글": 11,
+  "문단": 3,
+  "문항": 5,
+  "상자 글": 2,
+  "상자 이름표": 4,
+  "제목": 1,
+  "표 칸": 16,
+  "한두 줄": 2
+ },
+ "neighbor_fonts": 27,
+ "blocks": 57,
+ "block_font_unified": 0,
+ "block_size_unified": 9,
+ "block_color_unified": 3,
+ "roles": {
+  "face": 21,
+  "size": 33,
+  "line": 17
+ },
+ "indent_levels": 9,
+ "indent_snapped": 22,
+ "pitch_snapped": 3,
+ "size_snapped": 25,
+ "fills": {
+  "outline": 2,
+  "fill": 0,
+  "cells": 1,
+  "tidy": 1
+ },
+ "mean_abs_diff": 3.04,
+ "pixels_off": 1.027,
+ "texts": [
+  {
+   "text": "2. 지구의",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Medium",
+   "score": 0.811,
+   "size_px": 28.1,
+   "word_spacing_px": -1.59,
+   "alternatives": [
+    [
+     0.815,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.812,
+     "Spoqa Han Sans Neo Medium"
+    ],
+    [
+     0.806,
+     "Pretendard SemiBold"
+    ],
+    [
+     0.805,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "운동",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Medium",
+   "score": 0.921,
+   "size_px": 22.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.815,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.812,
+     "Spoqa Han Sans Neo Medium"
+    ],
+    [
+     0.806,
+     "Pretendard SemiBold"
+    ],
+    [
+     0.805,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "계절에 따라 태양의 고도는 왜 달라질까?",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.896,
+   "size_px": 54.2,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.957,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.957,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.948,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.945,
+     "Pretendard Bold"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "태",
+     0.75
+    ]
+   ]
+  },
+  {
+   "text": "Ⅲ",
+   "ocr_conf": 97,
+   "accepted": true,
+   "font": "Dongle Bold",
+   "score": 0.978,
+   "size_px": 44.2,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.978,
+     "Dongle Bold"
+    ],
+    [
+     0.975,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.964,
+     "Noto Sans KR Black"
+    ],
+    [
+     0.949,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "남중 고도",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.817,
+   "size_px": 26.3,
+   "word_spacing_px": 6.98,
+   "alternatives": [
+    [
+     0.939,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.938,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.933,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.93,
+     "Pretendard Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "와",
+   "ocr_conf": 32,
+   "accepted": false,
+   "font": "Gasoek One Regular",
+   "score": 0.566,
+   "size_px": 22.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.566,
+     "Gasoek One Regular"
+    ]
+   ]
+  },
+  {
+   "text": "천체가",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.896,
+   "size_px": 27.0,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.882,
+     "Hahmlet Regular"
+    ],
+    [
+     0.882,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.879,
+     "D2Coding Regular"
+    ],
+    [
+     0.878,
+     "Gothic A1 Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "정남쪽에 왔을 때의",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.887,
+   "size_px": 25.8,
+   "word_spacing_px": -0.97,
+   "alternatives": [
+    [
+     0.882,
+     "Hahmlet Regular"
+    ],
+    [
+     0.882,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.879,
+     "D2Coding Regular"
+    ],
+    [
+     0.878,
+     "Gothic A1 Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "우",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Spoqa Han Sans Neo Bold",
+   "score": 0.978,
+   "size_px": 25.1,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.981,
+     "Wanted Sans ExtraBold"
+    ],
+    [
+     0.976,
+     "Pretendard Bold"
+    ],
+    [
+     0.964,
+     "Jua Regular"
+    ],
+    [
+     0.963,
+     "Noto Sans KR Black"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "고도.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.846,
+   "size_px": 25.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.942,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.936,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.934,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.933,
+     "Pretendard Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     ".",
+     0.43
+    ]
+   ]
+  },
+  {
+   "text": "하루 중 고도가 가장",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.869,
+   "size_px": 25.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.942,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.936,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.934,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.933,
+     "Pretendard Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "고",
+     0.68
+    ]
+   ]
+  },
+  {
+   "text": "주",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Spoqa Han Sans Neo Bold",
+   "score": 0.973,
+   "size_px": 25.1,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.976,
+     "Noto Sans KR Black"
+    ],
+    [
+     0.967,
+     "Wanted Sans ExtraBold"
+    ],
+    [
+     0.967,
+     "Pretendard ExtraBold"
+    ],
+    [
+     0.963,
+     "Paperlogy 6 SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "23.5°",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Tinos Regular",
+   "score": 0.913,
+   "size_px": 29.5,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.936,
+     "Tinos Regular"
+    ],
+    [
+     0.929,
+     "Noto Sans Regular"
+    ],
+    [
+     0.911,
+     "Inter Light"
+    ],
+    [
+     0.909,
+     "Arimo Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "기울어진",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR SemiBold",
+   "score": 0.948,
+   "size_px": 26.2,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.943,
+     "Pretendard ExtraBold"
+    ],
+    [
+     0.943,
+     "Pretendard Bold"
+    ],
+    [
+     0.938,
+     "Pretendard SemiBold"
+    ],
+    [
+     0.919,
+     "Pretendard Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "높다.",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.925,
+   "size_px": 25.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.923,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.921,
+     "Hahmlet Regular"
+    ],
+    [
+     0.917,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.909,
+     "Wanted Sans Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     ".",
+     0.15
+    ]
+   ]
+  },
+  {
+   "text": "방향이 바뀌지 않는다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.907,
+   "size_px": 26.3,
+   "word_spacing_px": 0.72,
+   "alternatives": [
+    [
+     0.945,
+     "Pretendard Bold"
+    ],
+    [
+     0.945,
+     "Pretendard ExtraBold"
+    ],
+    [
+     0.934,
+     "Pretendard SemiBold"
+    ],
+    [
+     0.907,
+     "Pretendard Medium"
+    ]
+   ],
+   "weak_chars": [
+    [
+     ".",
+     0.48
+    ]
+   ]
+  },
+  {
+   "text": "6",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Tinos Regular",
+   "score": 0.94,
+   "size_px": 28.7,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.947,
+     "Tinos Regular"
+    ],
+    [
+     0.93,
+     "Open Sans Regular"
+    ],
+    [
+     0.924,
+     "Noto Sans Regular"
+    ],
+    [
+     0.924,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "12",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Tinos Regular",
+   "score": 0.942,
+   "size_px": 28.7,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.943,
+     "Tinos Regular"
+    ],
+    [
+     0.905,
+     "LMSans10 Regular"
+    ],
+    [
+     0.905,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.902,
+     "NanumBarunGothic Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "공전 궤도면",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.885,
+   "size_px": 26.3,
+   "word_spacing_px": 2.11,
+   "alternatives": [
+    [
+     0.951,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.947,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.944,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.943,
+     "Spoqa Han Sans Neo Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "지구가 태양 둘레를 도는",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.82,
+   "size_px": 25.8,
+   "word_spacing_px": 1.9,
+   "alternatives": [
+    [
+     0.92,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.905,
+     "Hahmlet Regular"
+    ],
+    [
+     0.903,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.902,
+     "Gothic A1 Medium"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "지",
+     0.67
+    ]
+   ]
+  },
+  {
+   "text": "21",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.929,
+   "size_px": 22.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.926,
+     "LMSans10 Regular"
+    ],
+    [
+     0.924,
+     "Noto Sans Regular"
+    ],
+    [
+     0.917,
+     "Roboto Condensed Regular"
+    ],
+    [
+     0.916,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "3",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.913,
+   "size_px": 22.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.936,
+     "Tinos Regular"
+    ],
+    [
+     0.909,
+     "LMSans10 Regular"
+    ],
+    [
+     0.908,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.905,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "길을 품은 평면.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.876,
+   "size_px": 25.8,
+   "word_spacing_px": 2.41,
+   "alternatives": [
+    [
+     0.94,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.932,
+     "Gothic A1 Medium"
+    ],
+    [
+     0.927,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.925,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "황도면이라고도 한다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.902,
+   "size_px": 25.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.939,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.923,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.896,
+     "Spoqa Han Sans Neo Light"
+    ],
+    [
+     0.891,
+     "Spoqa Han Sans Neo Medium"
+    ]
+   ],
+   "weak_chars": [
+    [
+     ".",
+     0.44
+    ]
+   ]
+  },
+  {
+   "text": "21",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.931,
+   "size_px": 22.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.925,
+     "LMRoman10 Regular"
+    ],
+    [
+     0.923,
+     "LMSans10 Regular"
+    ],
+    [
+     0.923,
+     "Tinos Regular"
+    ],
+    [
+     0.921,
+     "Noto Sans Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "22",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.913,
+   "size_px": 22.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.947,
+     "LMSans10 Regular"
+    ],
+    [
+     0.936,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.932,
+     "LMRoman10 Regular"
+    ],
+    [
+     0.929,
+     "Tinos Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "12",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.815,
+   "size_px": 19.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.932,
+     "Noto Serif KR Medium"
+    ],
+    [
+     0.914,
+     "Noto Serif KR Light"
+    ],
+    [
+     0.901,
+     "Noto Serif KR SemiBold"
+    ],
+    [
+     0.896,
+     "MaruBuri Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "6",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.927,
+   "size_px": 22.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.928,
+     "Tinos Regular"
+    ],
+    [
+     0.925,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.92,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.916,
+     "Noto Sans Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "가까우면 더 더울까?",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.917,
+   "size_px": 26.3,
+   "word_spacing_px": 1.51,
+   "alternatives": [
+    [
+     0.966,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.963,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.963,
+     "Pretendard Bold"
+    ],
+    [
+     0.96,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "지구는 1월 초에 태양에 가장",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.883,
+   "size_px": 25.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.948,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.944,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.934,
+     "Hahmlet Regular"
+    ],
+    [
+     0.932,
+     "Orbit Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "1",
+     0.79
+    ]
+   ]
+  },
+  {
+   "text": "9",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.88,
+   "size_px": 22.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.922,
+     "Tinos Regular"
+    ],
+    [
+     0.918,
+     "Noto Sans Regular"
+    ],
+    [
+     0.916,
+     "LMRoman10 Regular"
+    ],
+    [
+     0.916,
+     "LMSans10 Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "23",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Serif KR Regular",
+   "score": 0.891,
+   "size_px": 22.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.92,
+     "LMSans10 Regular"
+    ],
+    [
+     0.92,
+     "Tinos Regular"
+    ],
+    [
+     0.913,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.911,
+     "Gothic A1 Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "가깝다. 그런데도 북반구가",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.889,
+   "size_px": 25.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.943,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.94,
+     "Orbit Regular"
+    ],
+    [
+     0.94,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.938,
+     "Wanted Sans Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "겨울인 것은 태양의 남중",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.893,
+   "size_px": 25.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.941,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.938,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.928,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.922,
+     "Hahmlet Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "그림 Ⅲ-7 지 구의 공전과 자전축의 기울기(크기와 거리의 비율은 실제와 다르다.)",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.904,
+   "size_px": 23.8,
+   "word_spacing_px": 0.98,
+   "alternatives": [
+    [
+     0.943,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.943,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.938,
+     "Pretendard Regular"
+    ],
+    [
+     0.928,
+     "Pretendard Medium"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "Ⅲ",
+     0.73
+    ],
+    [
+     "지",
+     0.38
+    ]
+   ]
+  },
+  {
+   "text": "고도가 낮기 때문이다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.865,
+   "size_px": 25.8,
+   "word_spacing_px": 1.08,
+   "alternatives": [
+    [
+     0.93,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.921,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.919,
+     "Hahmlet Regular"
+    ],
+    [
+     0.899,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "37.5°)",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Tinos Regular",
+   "score": 0.944,
+   "size_px": 29.5,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.944,
+     "Tinos Regular"
+    ],
+    [
+     0.895,
+     "Tinos Bold"
+    ],
+    [
+     0.884,
+     "LMSans10 Regular"
+    ],
+    [
+     0.881,
+     "Noto Sans Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "태양의 적위",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Pretendard Bold",
+   "score": 0.938,
+   "size_px": 26.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.97,
+     "Pretendard ExtraBold"
+    ],
+    [
+     0.963,
+     "Pretendard Bold"
+    ],
+    [
+     0.942,
+     "Pretendard SemiBold"
+    ],
+    [
+     0.916,
+     "Pretendard Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "남중 고도",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Pretendard Bold",
+   "score": 0.95,
+   "size_px": 26.8,
+   "word_spacing_px": 1.51,
+   "alternatives": [
+    [
+     0.967,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.937,
+     "Spoqa Han Sans Neo Medium"
+    ],
+    [
+     0.869,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.868,
+     "Hahmlet Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "춘분 ·추분",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.838,
+   "size_px": 25.3,
+   "word_spacing_px": -2.98,
+   "alternatives": [
+    [
+     0.931,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.924,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.923,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.921,
+     "Spoqa Han Sans Neo Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "52.5°",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.936,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.936,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.929,
+     "Source Sans 3 Regular"
+    ],
+    [
+     0.925,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.923,
+     "LMSans10 Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "약 12시간",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.936,
+   "size_px": 25.3,
+   "word_spacing_px": -1.3,
+   "alternatives": [
+    [
+     0.951,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.916,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.906,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.901,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "하지",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.949,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.954,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.95,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.949,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.941,
+     "Wanted Sans Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "+23.5°",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.93,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.942,
+     "Source Sans 3 Regular"
+    ],
+    [
+     0.935,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.927,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.921,
+     "Noto Sans Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "76.0°",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.928,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.941,
+     "Source Sans 3 Regular"
+    ],
+    [
+     0.941,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.934,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.92,
+     "LMSans10 Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "약 14시간 45분",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.924,
+   "size_px": 25.3,
+   "word_spacing_px": -1.3,
+   "alternatives": [
+    [
+     0.948,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.92,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.915,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.906,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "29.0°",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.944,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.946,
+     "Source Sans 3 Regular"
+    ],
+    [
+     0.944,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.927,
+     "NanumBarunGothic Bold"
+    ],
+    [
+     0.922,
+     "LMSans10 Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "−23.5°",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.954,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.954,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.943,
+     "Source Sans 3 Regular"
+    ],
+    [
+     0.91,
+     "Gothic A1 Medium"
+    ],
+    [
+     0.908,
+     "Noto Sans KR Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "약 9시간 35분",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.91,
+   "size_px": 25.3,
+   "word_spacing_px": -1.39,
+   "alternatives": [
+    [
+     0.937,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.919,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.919,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.906,
+     "Spoqa Han Sans Neo Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "동지",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.937,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.94,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.938,
+     "Gothic A1 Regular"
+    ],
+    [
+     0.937,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.934,
+     "Spoqa Han Sans Neo Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "빛이 비치는 각도에 따라 밝기는 어떻게 달라질까?",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Noto Sans KR Bold",
+   "score": 0.935,
+   "size_px": 31.1,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.966,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.964,
+     "Pretendard ExtraBold"
+    ],
+    [
+     0.962,
+     "Pretendard Bold"
+    ],
+    [
+     0.959,
+     "Noto Sans KR Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "탐구",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Spoqa Han Sans Neo Bold",
+   "score": 0.884,
+   "size_px": 25.1,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.97,
+     "Noto Sans KR Black"
+    ],
+    [
+     0.97,
+     "Pretendard ExtraBold"
+    ],
+    [
+     0.97,
+     "Wanted Sans ExtraBold"
+    ],
+    [
+     0.967,
+     "Noto Sans KR Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "모눈종이에서 15 cm 떨어진 곳에 손전등을 두고 수직으로 비춘 뒤, 밝은 부분의",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.896,
+   "size_px": 27.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.925,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.924,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.923,
+     "Pretendard Regular"
+    ],
+    [
+     0.922,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "서",
+     0.78
+    ]
+   ]
+  },
+  {
+   "text": "칸 수를 센다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.913,
+   "size_px": 27.3,
+   "word_spacing_px": 2.28,
+   "alternatives": [
+    [
+     0.941,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.935,
+     "Pretendard Medium"
+    ],
+    [
+     0.934,
+     "Spoqa Han Sans Neo Medium"
+    ],
+    [
+     0.931,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "30°로 기울여 가며 칸 수를 센다.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.914,
+   "size_px": 26.7,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.941,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.933,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.927,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.918,
+     "Noto Sans KR SemiBold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "거리는 그대로 두고 손전등을",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.878,
+   "size_px": 26.9,
+   "word_spacing_px": 2.59,
+   "alternatives": [
+    [
+     0.926,
+     "Pretendard Medium"
+    ],
+    [
+     0.925,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.92,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.919,
+     "Pretendard Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "거",
+     0.73
+    ]
+   ]
+  },
+  {
+   "text": "칸 수가 늘어날 때 한 칸이 받는 빛의 양은 어떻게 되는지 이야기해 보자.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.894,
+   "size_px": 25.8,
+   "word_spacing_px": 1.17,
+   "alternatives": [
+    [
+     0.837,
+     "Spoqa Han Sans Neo Regular"
+    ],
+    [
+     0.834,
+     "Pretendard Medium"
+    ],
+    [
+     0.834,
+     "Spoqa Han Sans Neo Medium"
+    ],
+    [
+     0.833,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "어",
+     0.32
+    ],
+    [
+     "날",
+     0.48
+    ],
+    [
+     "칸",
+     0.42
+    ],
+    [
+     "이",
+     0.25
+    ],
+    [
+     "빛",
+     0.49
+    ],
+    [
+     "의",
+     0.4
+    ],
+    [
+     "양",
+     0.45
+    ],
+    [
+     "어",
+     0.3
+    ],
+    [
+     "게",
+     0.49
+    ]
+   ]
+  },
+  {
+   "text": "수직으로",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.914,
+   "size_px": 22.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.924,
+     "Wanted Sans Medium"
+    ],
+    [
+     0.917,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.914,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.909,
+     "Spoqa Han Sans Neo Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "기울여서",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.934,
+   "size_px": 22.9,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.939,
+     "Wanted Sans Medium"
+    ],
+    [
+     0.934,
+     "Wanted Sans Regular"
+    ],
+    [
+     0.934,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.933,
+     "Spoqa Han Sans Neo Regular"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "1. 자전축이 기울어져 있지 않다면 서울의 남중 고도는 일 년 동안 어떻게 될지 말해 보자.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.856,
+   "size_px": 27.1,
+   "word_spacing_px": 1.14,
+   "alternatives": [
+    [
+     0.93,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.93,
+     "Pretendard Medium"
+    ],
+    [
+     0.925,
+     "Pretendard Regular"
+    ],
+    [
+     0.925,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "1",
+     0.67
+    ],
+    [
+     "자",
+     0.54
+    ],
+    [
+     "전",
+     0.68
+    ],
+    [
+     "자",
+     0.76
+    ]
+   ]
+  },
+  {
+   "text": "스스로 확인하기",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR SemiBold",
+   "score": 0.916,
+   "size_px": 30.4,
+   "word_spacing_px": 1.2,
+   "alternatives": [
+    [
+     0.956,
+     "Spoqa Han Sans Neo Bold"
+    ],
+    [
+     0.955,
+     "Noto Sans KR Bold"
+    ],
+    [
+     0.952,
+     "Noto Sans KR SemiBold"
+    ],
+    [
+     0.951,
+     "Pretendard Bold"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "2. 북위 35°인 곳에서 하짓날 태양의 남중 고도를 구해 보자.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.895,
+   "size_px": 27.3,
+   "word_spacing_px": 0.7,
+   "alternatives": [
+    [
+     0.929,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.925,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.916,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.914,
+     "Spoqa Han Sans Neo Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "보",
+     0.75
+    ],
+    [
+     "자",
+     0.7
+    ],
+    [
+     ".",
+     0.47
+    ]
+   ]
+  },
+  {
+   "text": "3. 우리나라가 여름일 때 오스트레일리아는 어떤 계절인지 그림 Ⅲ-7을 보고 설명해 보자.",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.862,
+   "size_px": 27.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.924,
+     "Pretendard Medium"
+    ],
+    [
+     0.921,
+     "NanumHuman TTF Regular"
+    ],
+    [
+     0.919,
+     "Noto Sans KR Medium"
+    ],
+    [
+     0.912,
+     "Noto Sans KR Regular"
+    ]
+   ],
+   "weak_chars": [
+    [
+     "3",
+     0.67
+    ],
+    [
+     ".",
+     0.4
+    ],
+    [
+     "우",
+     0.73
+    ],
+    [
+     "리",
+     0.67
+    ],
+    [
+     "나",
+     0.69
+    ],
+    [
+     "라",
+     0.72
+    ],
+    [
+     "가",
+     0.74
+    ]
+   ]
+  },
+  {
+   "text": "87",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Source Sans 3 Regular",
+   "score": 0.919,
+   "size_px": 28.1,
+   "word_spacing_px": 0.0,
+   "alternatives": [
+    [
+     0.923,
+     "Noto Sans KR Regular"
+    ],
+    [
+     0.92,
+     "LMSans10 Regular"
+    ],
+    [
+     0.919,
+     "Source Sans 3 Regular"
+    ],
+    [
+     0.919,
+     "Noto Sans KR Medium"
+    ]
+   ],
+   "weak_chars": []
+  },
+  {
+   "text": "절기",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Pretendard Bold",
+   "score": 0.965,
+   "size_px": 26.8,
+   "word_spacing_px": 0.0,
+   "alternatives": [],
+   "weak_chars": []
+  },
+  {
+   "text": "낮의 길이",
+   "ocr_conf": 99,
+   "accepted": true,
+   "font": "Pretendard Bold",
+   "score": 0.959,
+   "size_px": 26.8,
+   "word_spacing_px": 1.33,
+   "alternatives": [],
+   "weak_chars": []
+  },
+  {
+   "text": "0°",
+   "ocr_conf": 100,
+   "accepted": true,
+   "font": "Noto Sans KR Regular",
+   "score": 0.923,
+   "size_px": 25.3,
+   "word_spacing_px": 0.0,
+   "alternatives": [],
+   "weak_chars": []
+  }
+ ],
+ "palette": [
+  "#fdf8af",
+  "#157394",
+  "#91cbe9",
+  "#438e70",
+  "#e2f4ff",
+  "#515b63",
+  "#000000",
+  "#ffdc5d",
+  "#dc4840",
+  "#a08e65",
+  "#ffffff"
+ ],
+ "counts": {
+  "text_lines": 69,
+  "shapes": 28,
+  "illustration_groups": 10,
+  "illustration_paths": 129,
+  "images": 1,
+  "formulas": 3,
+  "unread_lines": 9
+ },
+ "seconds": {
+  "rectify": 3.98,
+  "segment": 76.4,
+  "ocr": 12.14,
+  "fonts_index": 0.0,
+  "font_match": 8.79,
+  "reread": 10.62,
+  "shapes": 3.31
+ },
+ "stages": {
+  "준비": 3.98,
+  "용지 펴기": 19.28,
+  "수식": 57.12,
+  "색 나누기": 16.95,
+  "글자 읽기": 8.53,
+  "글꼴 맞추기": 9.88,
+  "다시 읽기": 0.3,
+  "문맥 검사": 6.58,
+  "도형·그림": 1.4,
+  "조각 모으기": 1.04,
+  "빠진 글": 3.43,
+  "마지막 대조": 2.86,
+  "글꼴 판정": 1.58
+ },
+ "total_sec": 139.61,
+ "cpu_sec": 215.37,
+ "page_px": [
+  1697,
+  2400
+ ]
+}
