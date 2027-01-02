@@ -1,0 +1,208 @@
+01-02 15:59:13.998 D/AndroidRuntime( 4637): >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+01-02 15:59:14.001 I/AndroidRuntime( 4637): Using default boot image
+01-02 15:59:14.001 I/AndroidRuntime( 4637): Leaving lock profiling enabled
+01-02 15:59:14.129 D/AndroidRuntime( 4637): Calling main entry com.android.commands.am.Am
+01-02 15:59:17.364 I/scan2svg( 4650): ARM full start 08_book_spread.jpg
+01-02 15:59:18.329 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 15:59:18.329 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 15:59:19.719 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/preprocessor_config.json' mode='r' encoding='utf-8'>
+01-02 15:59:19.720 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:19.721 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/generation_config.json' mode='r' encoding='utf-8'>
+01-02 15:59:19.721 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:19.721 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/config.json' mode='r' encoding='utf-8'>
+01-02 15:59:19.721 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:19.733 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/korean_lm.py:189: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/files/chaquopy/AssetFinder/app/ko_lex.txt.gz'>
+01-02 15:59:19.733 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:19.734 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/korean_lm.py:189: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/files/chaquopy/AssetFinder/app/ko_school.txt'>
+01-02 15:59:19.734 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:19.755 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/tokenizer.json' mode='r' encoding='utf-8'>
+01-02 15:59:19.755 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:20.531 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/08_book_spread.jpg'>
+01-02 15:59:20.538 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:24.008 W/libc    ( 4650): Access denied finding property "ro.hardware.chipname"
+01-02 15:59:33.615 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.618 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.618 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.629 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.640 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.656 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.659 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.660 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.665 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:33.670 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:34.657 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:34.672 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:34.679 W/libc    ( 1074): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:36.175 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 15:59:36.181 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:00:01.823 W/libc    ( 1462): Access denied finding property "ro.hardware.chipname"
+01-02 16:00:02.276 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:02.276 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:00:10.914 I/lowmemorykiller(  134): lmkd data connection established
+01-02 16:00:10.953 I/lowmemorykiller(  134): Using psi monitors for memory pressure detection
+01-02 16:00:10.953 I/lowmemorykiller(  134): Properties reinitilized
+01-02 16:00:10.955 I/lowmemorykiller( 5238): lmkd updated properties successfully
+01-02 16:00:10.955 I/lowmemorykiller(  134): lmkd data connection dropped
+01-02 16:00:10.955 I/lowmemorykiller(  134): closing lmkd data connection
+01-02 16:00:13.001 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:13.001 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:00:30.578 I/ActivityManager(  522): Process com.google.android.gms (pid 1462) has died: fg  BTOP
+01-02 16:00:30.602 I/ActivityManager(  522): Process com.google.android.gms.persistent (pid 1419) has died: fg  BFGS
+01-02 16:00:34.837 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:34.841 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:00:49.916 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:49.916 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:00:50.482 W/libc    ( 5418): Access denied finding property "ro.hardware.chipname"
+01-02 16:00:52.632 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:52.636 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:00:55.885 I/scan2svg( 4650):     펴기 모델: 테두리 1.00 → 휜 모양대로 폄 3022x2030 (92.8s)
+01-02 16:00:59.337 I/scan2svg( 4650):     쪽 밑에 드러난 다른 종이·책상 띠를 덮음(3변)
+01-02 16:00:59.576 I/scan2svg( 4650):     글자 밀도 104: 글자 높이 23px가 되게 긴 변을 2400px로
+01-02 16:01:02.795 I/scan2svg( 4650):     글줄·표 선으로 아는 곳의 기울기로 폄(최대 27px)
+01-02 16:01:03.950 I/scan2svg( 4650):     (입체 펴기 가로 모델: 오차 1.17→1.15px)
+01-02 16:01:04.214 I/scan2svg( 4650):     A4 비율로 맞춤: 2400x1612 (비율 1.489) → 2280x1612
+01-02 16:01:09.528 I/scan2svg( 4650):     남은 휨 1: 가로 줄 43개 0.95→0.77px, 세로 3개 0.00→0.00px, 원래 모양으로 둔 것 3개 → 줄마다 곧게
+01-02 16:01:12.340 I/scan2svg( 4650):     남은 휨 1: 가로 줄 41개 0.50→0.51px, 세로 3개 0.00→0.00px, 원래 모양으로 둔 것 3개 → 줄마다 곧게
+01-02 16:01:15.117 I/scan2svg( 4650):     남은 휨 1: 가로 줄 43개 0.34→0.36px, 세로 3개 0.00→0.00px, 원래 모양으로 둔 것 3개 → 줄마다 곧게
+01-02 16:01:15.548 I/scan2svg( 4650):     완전히 펴기: 가장 크게 7px 옮김 (8.4s)
+01-02 16:01:16.841 I/scan2svg( 4650): [1] 스캔 준비 2280x1612 (117.0s)
+01-02 16:01:17.266 I/scan2svg( 4650):     쪽 끝에 걸린 다른 종이·그늘 1곳을 지움
+01-02 16:01:19.743 I/scan2svg( 4650):     겹친 도형 3개를 층으로 읽음(위에 얹은 획 1개)
+01-02 16:01:23.124 I/scan2svg( 4650):     펼친 책 두 쪽으로 보임(나눌 자리: 가로 50%) — 앱이 나눌지 묻는다
+01-02 16:01:23.128 I/scan2svg( 4650): ARM   0.08 용지 펴기
+01-02 16:01:23.129 I/scan2svg( 4650): [1] 용지 검출 → 2280x1612px
+01-02 16:01:23.129 I/scan2svg( 4650):     (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행: 커닝·합자 없이 글자를 놓음)
+01-02 16:01:34.402 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:01:34.402 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:01:51.171 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:01:51.171 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:02:26.468 I/ActivityManager(  522): Process com.google.android.gms.ui (pid 4139) has died: cch+99 CEM 
+01-02 16:02:53.110 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:02:53.114 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:03:09.860 W/libc    ( 4650): Access denied finding property "ro.hardware.chipname"
+01-02 16:03:13.961 I/scan2svg( 4650):     수식 상자 1개를 한 줄 전체로 고침
+01-02 16:03:14.404 I/scan2svg( 4650): ARM   0.14 수식
+01-02 16:03:25.286 I/scan2svg( 4650): ARM   0.18 수식
+01-02 16:03:33.576 I/scan2svg( 4650): ARM   0.22 수식
+01-02 16:03:41.105 I/scan2svg( 4650): ARM   0.26 수식
+01-02 16:03:48.664 I/scan2svg( 4650):     수식: 찾은 4개 중 0개를 수식으로 다시 그림 (138.08s)
+01-02 16:03:48.850 I/scan2svg( 4650): ARM   0.32 색 나누기
+01-02 16:03:48.851 I/scan2svg( 4650): [2] 팔레트 7색: #d8dbda #000000 #feffe3 #93c2e0 #234354 #b8a794 #d3a048 / 사진 영역 0곳
+01-02 16:03:53.871 I/lowmemorykiller(  134): lmkd data connection established
+01-02 16:03:53.905 I/lowmemorykiller(  134): Using psi monitors for memory pressure detection
+01-02 16:03:53.905 I/lowmemorykiller(  134): Properties reinitilized
+01-02 16:03:53.906 I/lowmemorykiller( 5995): lmkd updated properties successfully
+01-02 16:03:53.906 I/lowmemorykiller(  134): lmkd data connection dropped
+01-02 16:03:53.906 I/lowmemorykiller(  134): closing lmkd data connection
+01-02 16:03:57.245 I/scan2svg( 4650):     읽기 바꿈(99): 곳이면 어디에서나 볼 수 있다 지구의 그림자는 달보다 훨씬 커서 달이 그 속을 다 → 곳이면 어디에서나 볼 수 있다. 지구의 그림자는 달보다 훨씬 커서 달이 그 속을 다
+01-02 16:04:00.679 I/scan2svg( 4650): ARM   0.32 색 나누기
+01-02 16:04:11.504 I/scan2svg( 4650):     읽기 바꿈(99): 휘어진 햇빛이 달에 닿기 때문이다 푸른빛은 대기에서 흩어지고 붉은빛이 남는다 → 휘어진 햇빛이 달에 닿기 때문이다. 푸른빛은 대기에서 흩어지고 붉은빛이 남는다
+01-02 16:04:11.505 I/scan2svg( 4650): ARM   0.32 색 나누기
+01-02 16:04:18.588 I/scan2svg( 4650):     읽기 바꿈(100): 방향에서 바라본다 그래서 달은 가느다란 눈썹 모양이 되기도 하고, 둥근 갱반이 → 방향에서 바라본다. 그래서 달은 가느다란 눈썹 모양이 되기도 하고, 둥근 쟁반이
+01-02 16:04:21.882 I/scan2svg( 4650):     읽기 바꿈(100): 향해 달이 보이지 않는다 이레좀 지나면 오른쪽 절반이 밝은 상현달이 되고, 다시 → 향해 달이 보이지 않는다. 이레쯤 지나면 오른쪽 절반이 밝은 상현달이 되고, 다시
+01-02 16:04:21.883 I/scan2svg( 4650): ARM   0.32 색 나누기
+01-02 16:04:25.382 I/scan2svg( 4650):     읽기 바꿈(100): 27.3일보다 이틀쯤 길다 달이 도는 동안 지구도 태양 둘레를 움직여서, 셋이 다시 → 27.3일보다 이틀쯤 길다. 달이 도는 동안 지구도 태양 둘레를 움직여서, 셋이 다시
+01-02 16:04:31.973 I/scan2svg( 4650):     읽기 바꿈(100): 달은 스스로 빛나지 않는다 우리가 보는 달빛은 달의 표면에 부딪혀 돌아온 → 달은 스스로 빛나지 않는다. 우리가 보는 달빛은 달의 표면에 부딪혀 돌아온
+01-02 16:04:31.974 I/scan2svg( 4650): ARM   0.32 색 나누기
+01-02 16:04:35.519 I/scan2svg( 4650):     읽기 바꿈(100): 삭이라고 해서 늘 일식이 일어니지는 않는다. 달이 도는 길은 지구가 도는 → 삭이라고 해서 늘 일식이 일어나지는 않는다. 달이 도는 길은 지구가 도는
+01-02 16:04:42.451 I/scan2svg( 4650):     읽기 바꿈(100): 완전히 가려진 달은 검게 사라지지 않고 구릿빛 으로 물든다 지구의 대기를 스쳐 → 완전히 가려진 달은 검게 사라지지 않고 구릿빛 으로 물든다. 지구의 대기를 스쳐
+01-02 16:04:42.452 I/scan2svg( 4650): ARM   0.32 색 나누기
+01-02 16:04:45.837 I/scan2svg( 4650):     읽기 바꿈(100): 달이 태양과 같은 쪽에 있을 때를 삭이라고 한다 이때는 어두운 면이 우리를 → 달이 태양과 같은 쪽에 있을 때를 삭이라고 한다. 이때는 어두운 면이 우리를
+01-02 16:04:45.838 I/scan2svg( 4650):     으뜸 읽기: 9줄 바뀜, 순위로 고친 낱말 0개 (52.5s)
+01-02 16:04:57.921 I/scan2svg( 4650):     동그라미 번호: 상현달 → ④ 상현달
+01-02 16:04:58.170 I/scan2svg( 4650): ARM   0.42 글자 읽기
+01-02 16:04:58.170 I/scan2svg( 4650): [3] 글자 줄 후보 56개 → 첫 OCR로 읽힌 줄 44개
+01-02 16:05:10.683 I/scan2svg( 4650): ARM   0.42 글자 읽기
+01-02 16:05:14.258 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:05:14.258 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:05:28.139 I/scan2svg( 4650): ARM   0.42 글자 읽기
+01-02 16:05:39.675 I/scan2svg( 4650): ARM   0.42 글자 읽기
+01-02 16:05:54.187 I/scan2svg( 4650): ARM   0.42 글자 읽기
+01-02 16:05:59.770 I/scan2svg( 4650): ARM   0.55 글꼴 맞추기
+01-02 16:05:59.771 I/scan2svg( 4650): [4] 글꼴 대입: 줄 44개 × 후보 글꼴 302개 = 13288쌍 중, 작게 그려 훑기 1490회(전체 글꼴과 견준 줄은 13개) + 제 크기 정밀 비교 481쌍 (62.4s)
+01-02 16:06:10.074 I/scan2svg( 4650):     둘째 읽기: 48줄 → 3곳 고침 (10.3s)
+01-02 16:06:13.090 I/scan2svg( 4650): ARM   0.62 다시 읽기
+01-02 16:06:16.386 I/scan2svg( 4650): ARM   0.6363636 다시 읽기
+01-02 16:06:16.782 I/scan2svg( 4650): ARM   0.65272725 다시 읽기
+01-02 16:06:16.999 I/scan2svg( 4650): ARM   0.6690909 다시 읽기
+01-02 16:06:18.865 I/scan2svg( 4650): ARM   0.68545455 다시 읽기
+01-02 16:06:21.308 I/scan2svg( 4650): ARM   0.70181817 다시 읽기
+01-02 16:06:22.281 I/scan2svg( 4650): ARM   0.7181818 다시 읽기
+01-02 16:06:22.953 I/scan2svg( 4650): ARM   0.73454547 다시 읽기
+01-02 16:06:29.682 I/scan2svg( 4650): ARM   0.7509091 다시 읽기
+01-02 16:06:29.682 I/scan2svg( 4650): ARM   0.7672727 다시 읽기
+01-02 16:06:29.682 I/scan2svg( 4650): ARM   0.7836364 다시 읽기
+01-02 16:06:34.770 I/scan2svg( 4650): ARM   0.82 문맥 검사
+01-02 16:06:38.236 I/scan2svg( 4650):     문맥 검사: 낱말 6개 고침, 확인이 필요한 낱말 1개, 로마자 0개, 띄어쓰기 2곳 (3.46s)
+01-02 16:06:38.288 I/scan2svg( 4650):     또렷이 읽은 글자 1개 되돌림, 기호 1개를 그려 보고 바꿈
+01-02 16:06:38.289 I/scan2svg( 4650):     다시 읽기: 미심쩍은 11줄을 다른 설정으로 재인식 → 7줄 교체 (38.5s)
+01-02 16:06:40.204 I/scan2svg( 4650):     넓은 틈에서 나눔(0.64 → 0.83): 지나간다 | 두 길이 만나는 곳 가까이에서 상이 될 때만 달이 태양을 가린다
+01-02 16:06:44.878 I/scan2svg( 4650):     넓은 틈에서 나눔(0.77 → 0.86): 완전히 가려진 달은 검게 사라지지 않고 구릿빛으로 물든다. 지구의 대기를 | 스쳐
+01-02 16:06:46.222 I/scan2svg( 4650):     넓은 틈에서 나눔(0.78 → 0.86): 상에서 다음 삭까지는 약 29.5일이 걸린다 | 달이 지구를 한 바퀴 도는 데 걸리는
+01-02 16:06:48.355 I/scan2svg( 4650):     줄 안의 강조: 식이 일어날 때의 배열(크기와 | [굵] 거리 | 의 비율은 실제와 다로
+01-02 16:07:23.465 I/scan2svg( 4650):     손글씨 찾기 30.4s
+01-02 16:07:23.797 I/scan2svg( 4650):     낱말 살림: 달 → 달
+01-02 16:07:25.990 I/scan2svg( 4650):     잉크에 있는데 빠진 마침표·쉼표 8개를 채움
+01-02 16:07:25.990 I/scan2svg( 4650):     낱말마다 자리를 맞춘 줄 8개(통째로는 맞지 않던 줄)
+01-02 16:07:30.806 I/scan2svg( 4650):     ! 글자가 작게 찍힘(줄 높이 중앙값 25px). 닮은 글자의 오인식을 걸러내기 어려우니 더 가까이서, 또는 더 높은 해상도로 찍어 주세요
+01-02 16:07:30.830 I/scan2svg( 4650):     본문 글자색: 무채색 본문(밝기 0) → 검정으로 맞춤 1줄
+01-02 16:07:30.899 I/scan2svg( 4650):     쪽 종류: 두 단 · 글상자 낱글 13, 못 읽은 글 13, 문단 5, 한두 줄 3, 머리말·꼬리말 2, 제목 1
+01-02 16:07:34.372 I/scan2svg( 4650):     이웃 줄과 글꼴 맞추기: 2줄
+01-02 16:07:35.118 I/scan2svg( 4650):     같은 구실끼리 맞춤: 이름표 13줄, 본문 28줄 → 글꼴 4줄, 크기 19줄, 자리 2줄
+01-02 16:07:35.283 I/scan2svg( 4650):     옅게 찍혀 가는 글꼴로 본 3줄을 보통 굵기로
+01-02 16:07:35.447 I/scan2svg( 4650):     글상자 37개: 글꼴 맞춘 줄 0, 크기 10, 색 1
+01-02 16:07:35.863 I/scan2svg( 4650):     글자로 확정 45/56줄
+01-02 16:07:35.881 I/scan2svg( 4650):     문서 틀 맞추기: 들여쓰기 5단계로 20줄, 줄 간격 6줄, 크기 22줄 (0.02s)
+01-02 16:07:35.890 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:3945: RuntimeWarning: invalid value encountered in matmul
+01-02 16:07:36.201 I/scan2svg( 4650): ARM   0.82 문맥 검사
+01-02 16:07:42.417 I/scan2svg( 4650):     채우기: 테두리를 새로 그린 도형 3개, 둘레를 정리한 도형 0개, 속을 채운 도형 0개, 표의 색칸 0줄
+01-02 16:07:43.297 I/scan2svg( 4650):     번진 윤곽으로 남은 획 5개를 깨끗한 선으로
+01-02 16:07:44.901 I/scan2svg( 4650):     눌린 원을 동그랗게, 비슷한 원·타원끼리 같은 크기로: 8개
+01-02 16:07:45.185 I/scan2svg( 4650): ARM   0.92 도형·그림
+01-02 16:07:45.185 I/scan2svg( 4650): [5] 기본 도형 {'ellipse': 17, 'ellipse(선)': 4, 'line': 4, 'rect': 8, 'path': 1, '옅은 선': 2} / 일러스트 묶음 31개(경로 59개) / 이미지 0개
+01-02 16:07:45.248 I/scan2svg( 4650):     까맣게 눌린 넓은 칠 1개를 제 색으로
+01-02 16:07:46.253 I/scan2svg( 4650):     초점이 나가 못 읽은 줄 1개는 스캔 그대로
+01-02 16:07:46.385 I/scan2svg( 4650):     색이 잘못 든 검은 조각 44개를 제 색으로
+01-02 16:07:54.145 I/scan2svg( 4650):     획으로 남은 글을 다시 읽음: 상현달
+01-02 16:07:54.196 I/scan2svg( 4650): ARM   0.93 조각 모으기
+01-02 16:08:08.690 I/scan2svg( 4650):     조각난 줄 다시 읽기: 북극위에서내려다본달의공전.안쪽은달의실제모습,바깥쪽은지구에서본모양이 → 북극 위에서 내려다본 달의 공전. 안쪽은 달의 실제 모습, 바깥쪽은 지구
+01-02 16:08:08.690 I/scan2svg( 4650):     조각난 줄 다시 읽기: 달을|걷는 → 달을 따라 걷는 밤
+01-02 16:08:08.690 I/scan2svg( 4650):     조각난 줄 다시 읽기: 식이일어날때의배열(크기와 → 일식이 일어날 때의 배열(크기와
+01-02 16:08:08.690 I/scan2svg( 4650):     조각난 줄 3개 (14.5s)
+01-02 16:08:08.700 I/scan2svg( 4650): ARM   0.94 빠진 글
+01-02 16:09:08.842 I/scan2svg( 4650):     빠진 글 훑기: 초승달, 그믐달, 리의 비율은 실제와 다르다)., (사진 조각 7) (60.1s)
+01-02 16:09:08.848 I/scan2svg( 4650): ARM   0.96 마지막 대조
+01-02 16:09:36.178 W/libc    ( 3331): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:09:36.178 W/libc    ( 3331): Access denied finding property "service.adb.tls.port"
+01-02 16:10:23.762 I/scan2svg( 4650):     마지막 대조: 상→삭, 래→레, 상→삭 (74.9s)
+01-02 16:10:23.764 I/scan2svg( 4650): ARM   0.97 글꼴 판정
+01-02 16:10:35.441 I/scan2svg( 4650):     글꼴 마지막 판정: 7곳 바꿈 (11.7s)
+01-02 16:10:35.489 I/scan2svg( 4650): ARM   0.985 저장
+01-02 16:10:35.787 I/scan2svg( 4650):     붙여 읽은 띄어쓰기:  지구의 그림자는,  햇빛이 달에 닿
+01-02 16:10:36.860 I/scan2svg( 4650):     글상자 안의 글 5개를 본문 크기로
+01-02 16:10:36.889 I/scan2svg( 4650):     글자에 겹쳐 남은 조각 1개를 지움
+01-02 16:10:37.162 I/scan2svg( 4650):     회색으로 인쇄된 글: 일식이 일어날 때의 배열(
+01-02 16:11:25.487 I/scan2svg( 4650):     끝만 남은 옅은 획 2개를 되살림
+01-02 16:11:25.515 I/scan2svg( 4650):     문항 번호 0개의 글꼴과 21토막의 크기를 쪽의 것으로
+01-02 16:11:26.290 I/scan2svg( 4650):     점과 선: 잉크 조각 0개를 선·원으로, 닮은 것 7곳을 하나로 맞춤, 부스러기 0개 지움
+01-02 16:11:26.460 I/scan2svg( 4650):     쪽 끝에 걸린 책상·옆 종이의 줄 1개를 지움
+01-02 16:11:30.922 I/scan2svg( 4650):     스캔과 다르게 그려진 그림 388×317(46%)을 사진으로
+01-02 16:11:33.395 I/scan2svg( 4650):     한 줄의 토막: 기준선 1개를 맞추고 3곳을 이음: 삭에서 다음 삭까지는 약 29.5일이 걸린다 · 지나간다. 두 길이 만나는 곳 가까이에서 삭 · 완전히 가려진 달은 검게 사라지지 않고 구릿
+01-02 16:11:34.106 I/scan2svg( 4650):     닮은 도형 2묶음의 줄과 간격을 맞춤(5개)
+01-02 16:11:36.454 I/scan2svg( 4650):     줄 읽기: 새로 322번, 기억에서 2번
+01-02 16:11:36.454 I/scan2svg( 4650): [6] result.svg 저장 — 평균 차이 4.33/255, 크게 다른 픽셀 1.761% (총 618.77s, CPU 1020.57s)
+01-02 16:11:37.532 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_h_m_t_x.py:91: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/Diphylleia-Regular.ttf'>
+01-02 16:11:37.532 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:11:37.768 I/scan2svg( 4650): [7] PDF 쪽 만들기 (1.29s)
+01-02 16:11:37.781 I/scan2svg( 4650): ARM full end ok=true 
+01-02 16:11:37.844 I/scan2svg( 4650): ARM edit start
+01-02 16:11:38.618 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_h_m_t_x.py:66: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/MaruBuri-Regular.ttf'>
+01-02 16:11:38.618 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:11:38.619 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_h_m_t_x.py:66: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/MaruBuri-Bold.ttf'>
+01-02 16:11:38.619 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:11:38.619 W/python.stderr( 4650): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_h_m_t_x.py:66: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/Diphylleia-Regular.ttf'>
+01-02 16:11:38.619 W/python.stderr( 4650): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:11:39.215 I/scan2svg( 4650): ARM edit end ok=true {"ok":true,"applied":4,"failed":[]}
+01-02 16:11:39.216 I/scan2svg( 4650): ARM docx start
+01-02 16:11:40.277 I/scan2svg( 4650): ARM docx end 120538 {"ok": true, "info": {"pages": 1, "pictures": 13}}
+01-02 16:11:40.285 I/AndroidRuntime( 4637): VM exiting with result code 0.
