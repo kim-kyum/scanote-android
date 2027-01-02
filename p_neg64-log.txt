@@ -1,0 +1,39 @@
+01-02 16:00:25.043 D/AndroidRuntime( 4167): >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+01-02 16:00:25.063 I/AndroidRuntime( 4167): Using default boot image
+01-02 16:00:25.073 I/AndroidRuntime( 4167): Leaving lock profiling enabled
+01-02 16:00:25.361 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:25.366 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:25.416 D/AndroidRuntime( 4167): Calling main entry com.android.commands.am.Am
+01-02 16:00:25.748 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:25.775 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:25.786 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:25.885 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:26.324 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:26.327 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:28.927 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:28.928 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:33.983 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:33.996 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:35.477 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:35.477 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:40.069 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:40.087 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:40.090 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:00:41.571 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:41.582 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:41.951 W/libc    ( 1464): Access denied finding property "ro.hardware.chipname"
+01-02 16:00:45.574 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:45.581 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:46.841 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:46.846 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:47.929 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:47.929 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:49.262 I/scan2svg( 4202): ARM probe start neg64
+01-02 16:00:49.426 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:49.434 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:50.866 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:50.866 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:52.238 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:52.238 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:00:53.485 I/scan2svg( 4202): ARM probe end neg64 4218884.0
+01-02 16:00:53.505 I/AndroidRuntime( 4167): VM exiting with result code 0.

@@ -1,0 +1,8 @@
+
+app.scanote.ArmTest:.
+
+Time: 9.464
+
+OK (1 test)
+
+

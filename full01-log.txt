@@ -1,0 +1,366 @@
+01-02 16:00:53.983 D/AndroidRuntime( 4943): >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+01-02 16:00:53.994 I/AndroidRuntime( 4943): Using default boot image
+01-02 16:00:53.994 I/AndroidRuntime( 4943): Leaving lock profiling enabled
+01-02 16:00:54.359 D/AndroidRuntime( 4943): Calling main entry com.android.commands.am.Am
+01-02 16:00:59.290 I/scan2svg( 4955): ARM full start 01_math_arch.jpg
+01-02 16:01:02.364 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/preprocessor_config.json' mode='r' encoding='utf-8'>
+01-02 16:01:02.365 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:02.365 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/korean_lm.py:189: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/files/chaquopy/AssetFinder/app/ko_lex.txt.gz'>
+01-02 16:01:02.365 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:02.367 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/korean_lm.py:189: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/files/chaquopy/AssetFinder/app/ko_school.txt'>
+01-02 16:01:02.367 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:02.376 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/generation_config.json' mode='r' encoding='utf-8'>
+01-02 16:01:02.376 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:02.378 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/config.json' mode='r' encoding='utf-8'>
+01-02 16:01:02.384 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:02.414 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/tokenizer.json' mode='r' encoding='utf-8'>
+01-02 16:01:02.414 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:03.691 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/01_math_arch.jpg'>
+01-02 16:01:03.694 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:10.569 W/libc    ( 4955): Access denied finding property "ro.hardware.chipname"
+01-02 16:01:27.903 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:27.905 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:27.912 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:27.923 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:27.927 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:27.947 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:28.089 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:28.148 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:28.158 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:28.166 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:28.176 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:28.217 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:28.301 W/libc    ( 1061): Access denied finding property "ro.vendor.aware_available"
+01-02 16:01:30.901 W/libc    ( 1464): Access denied finding property "ro.hardware.chipname"
+01-02 16:01:54.175 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:01:54.175 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:02:14.221 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:02:14.226 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:02:15.192 I/lowmemorykiller(  131): lmkd data connection established
+01-02 16:02:15.240 I/lowmemorykiller(  131): Using psi monitors for memory pressure detection
+01-02 16:02:15.240 I/lowmemorykiller(  131): Properties reinitilized
+01-02 16:02:15.240 I/lowmemorykiller( 5530): lmkd updated properties successfully
+01-02 16:02:15.241 I/lowmemorykiller(  131): lmkd data connection dropped
+01-02 16:02:15.241 I/lowmemorykiller(  131): closing lmkd data connection
+01-02 16:02:18.435 I/ActivityManager(  520): Process com.google.android.gms.persistent (pid 1405) has died: fg  BTOP
+01-02 16:02:18.511 I/ActivityManager(  520): Process com.google.android.gms (pid 1464) has died: fg  BFGS
+01-02 16:02:21.401 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:02:21.401 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:02:24.823 I/scan2svg( 4955):     펴기 모델: 테두리 1.00 → 휜 모양대로 폄 2148x3100 (75.6s)
+01-02 16:02:28.817 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:02:28.823 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:02:29.683 I/ActivityManager(  520): Process com.android.settings (pid 1061) has died: cch+75 CEM 
+01-02 16:02:29.815 W/libc    ( 5689): Access denied finding property "ro.hardware.chipname"
+01-02 16:02:35.123 I/scan2svg( 4955):     글자 밀도 107: 글자 높이 22px가 되게 긴 변을 2400px로
+01-02 16:02:37.505 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:02:37.510 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:02:42.661 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:836: RuntimeWarning: invalid value encountered in matmul
+01-02 16:02:44.830 I/scan2svg( 4955):     (입체 펴기 가로 모델: 오차 1.32→1.22px)
+01-02 16:02:45.413 I/scan2svg( 4955):     A4 비율로 맞춤: 1663x2400 (비율 1.443) → 1663x2352
+01-02 16:03:00.001 I/scan2svg( 4955):     남은 휨 1: 가로 줄 75개 1.25→0.72px, 세로 30개 0.65→0.80px, 원래 모양으로 둔 것 1개
+01-02 16:03:00.927 I/scan2svg( 4955):     남은 휨 2: 가로 줄 75개 0.58→0.65px, 세로 30개 0.65→0.80px, 원래 모양으로 둔 것 4개 → 줄마다 곧게
+01-02 16:03:07.955 I/scan2svg( 4955):     남은 휨 1: 가로 줄 67개 0.09→0.11px, 세로 21개 0.94→0.97px, 원래 모양으로 둔 것 0개 → 줄마다 곧게
+01-02 16:03:14.966 I/scan2svg( 4955):     남은 휨 1: 가로 줄 69개 0.14→0.16px, 세로 22개 0.93→0.95px, 원래 모양으로 둔 것 0개 → 줄마다 곧게
+01-02 16:03:16.503 I/scan2svg( 4955):     완전히 펴기: 가장 크게 26px 옮김 (23.8s)
+01-02 16:03:18.972 I/scan2svg( 4955): [1] 스캔 준비 1663x2352 (136.5s)
+01-02 16:03:19.722 I/scan2svg( 4955):     쪽 끝에 걸린 다른 종이·그늘 3곳을 지움
+01-02 16:03:24.550 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/drawing.py:659: RuntimeWarning: invalid value encountered in matmul
+01-02 16:03:26.581 I/scan2svg( 4955):     이어진 선 그림 2개를 새로 그림(선 16개)
+01-02 16:03:29.326 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:03:29.326 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:03:29.536 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:03:29.536 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:03:54.704 I/scan2svg( 4955):     색 동그라미 번호 1개: ③
+01-02 16:04:01.425 I/scan2svg( 4955):     큰 중괄호 1개는 선이 아니라 글로
+01-02 16:04:01.637 I/scan2svg( 4955):     표의 선: 번진 색 2개를 바로잡고, 가짜 선 0개를 빼고, 흐린 바깥선 0개를 넣음
+01-02 16:04:01.914 I/scan2svg( 4955): ARM   0.08 용지 펴기
+01-02 16:04:01.914 I/scan2svg( 4955): [1] 용지 검출 → 1663x2352px
+01-02 16:04:01.915 I/scan2svg( 4955):     (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행: 커닝·합자 없이 글자를 놓음)
+01-02 16:04:16.993 I/ActivityManager(  520): Process com.google.android.gms.ui (pid 4268) has died: cch+5 CEM 
+01-02 16:04:24.340 I/lowmemorykiller(  131): lmkd data connection established
+01-02 16:04:24.376 I/lowmemorykiller(  131): Using psi monitors for memory pressure detection
+01-02 16:04:24.376 I/lowmemorykiller(  131): Properties reinitilized
+01-02 16:04:24.377 I/lowmemorykiller( 6230): lmkd updated properties successfully
+01-02 16:04:24.377 I/lowmemorykiller(  131): lmkd data connection dropped
+01-02 16:04:24.377 I/lowmemorykiller(  131): closing lmkd data connection
+01-02 16:04:30.828 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:04:30.837 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:06:42.804 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:06:42.808 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:07:13.628 I/scan2svg( 4955):     수식 속의 가로줄 1개(루트·분수)를 수식에 되돌림
+01-02 16:07:24.875 W/libc    ( 4955): Access denied finding property "ro.hardware.chipname"
+01-02 16:07:31.940 I/scan2svg( 4955):     수식 상자 7개를 한 줄 전체로 고침
+01-02 16:07:33.380 I/scan2svg( 4955): ARM   0.14 수식
+01-02 16:08:35.720 I/scan2svg( 4955): ARM   0.14333333 수식
+01-02 16:08:40.501 I/ActivityManager(  520): Process com.google.android.dialer (pid 2806) has died: cch+5 CEM 
+01-02 16:10:47.553 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:10:47.553 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:12:50.866 I/scan2svg( 4955): ARM   0.14666666 수식
+01-02 16:13:13.482 I/scan2svg( 4955): ARM   0.15 수식
+01-02 16:13:31.243 I/scan2svg( 4955): ARM   0.15333334 수식
+01-02 16:13:45.979 I/scan2svg( 4955): ARM   0.15666667 수식
+01-02 16:15:30.590 I/scan2svg( 4955): ARM   0.16 수식
+01-02 16:15:47.727 I/scan2svg( 4955): ARM   0.16333333 수식
+01-02 16:16:07.349 I/scan2svg( 4955): ARM   0.16666667 수식
+01-02 16:16:22.725 I/scan2svg( 4955): ARM   0.17 수식
+01-02 16:16:40.304 I/scan2svg( 4955): ARM   0.17333333 수식
+01-02 16:16:55.420 I/scan2svg( 4955): ARM   0.17666666 수식
+01-02 16:17:08.001 I/scan2svg( 4955): ARM   0.18 수식
+01-02 16:17:22.686 I/scan2svg( 4955): ARM   0.18333334 수식
+01-02 16:17:35.283 I/scan2svg( 4955): ARM   0.18666667 수식
+01-02 16:17:49.542 I/scan2svg( 4955): ARM   0.19 수식
+01-02 16:18:02.387 I/scan2svg( 4955): ARM   0.19333333 수식
+01-02 16:18:22.344 I/scan2svg( 4955): ARM   0.19666667 수식
+01-02 16:18:38.469 I/scan2svg( 4955): ARM   0.2 수식
+01-02 16:18:53.912 I/scan2svg( 4955): ARM   0.20333333 수식
+01-02 16:19:10.222 I/scan2svg( 4955): ARM   0.20666666 수식
+01-02 16:19:28.621 I/scan2svg( 4955): ARM   0.21 수식
+01-02 16:19:48.846 I/scan2svg( 4955): ARM   0.21333334 수식
+01-02 16:20:07.553 W/libc    ( 2983): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:20:07.553 W/libc    ( 2983): Access denied finding property "service.adb.tls.port"
+01-02 16:21:07.355 I/scan2svg( 4955):     손글씨 찾기 58.2s
+01-02 16:21:07.426 I/scan2svg( 4955): ARM   0.21666667 수식
+01-02 16:21:22.582 I/scan2svg( 4955): ARM   0.22 수식
+01-02 16:21:40.915 I/scan2svg( 4955): ARM   0.22333333 수식
+01-02 16:21:54.230 I/scan2svg( 4955): ARM   0.22666667 수식
+01-02 16:22:07.380 I/scan2svg( 4955): ARM   0.23 수식
+01-02 16:22:21.916 I/scan2svg( 4955): ARM   0.23333333 수식
+01-02 16:22:32.950 I/scan2svg( 4955): ARM   0.23666666 수식
+01-02 16:22:33.296 I/scan2svg( 4955): ARM   0.24 수식
+01-02 16:22:33.298 I/scan2svg( 4955): ARM   0.24333334 수식
+01-02 16:22:33.299 I/scan2svg( 4955): ARM   0.24666667 수식
+01-02 16:22:33.301 I/scan2svg( 4955): ARM   0.25 수식
+01-02 16:22:33.302 I/scan2svg( 4955): ARM   0.25333333 수식
+01-02 16:22:44.522 I/scan2svg( 4955): ARM   0.25666666 수식
+01-02 16:22:44.523 I/scan2svg( 4955): ARM   0.26 수식
+01-02 16:22:55.576 I/scan2svg( 4955): ARM   0.26333332 수식
+01-02 16:23:07.572 I/scan2svg( 4955): ARM   0.26666668 수식
+01-02 16:23:32.042 I/scan2svg( 4955): ARM   0.27 수식
+01-02 16:23:35.497 I/scan2svg( 4955):     수식: 찾은 48개 중 18개를 수식으로 다시 그림 (971.0s)
+01-02 16:23:35.685 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:23:35.686 I/scan2svg( 4955): [2] 팔레트 3색: #e1e3e3 #000000 #a8a8a8 / 사진 영역 0곳
+01-02 16:23:36.088 I/scan2svg( 4955):     빈칸 손글씨: 밑줄 위 조각 3개를 글자 줄에서 뺌
+01-02 16:23:36.808 I/scan2svg( 4955):     옆의 세로줄에 묶인 덩어리 1개를 줄마다 나눔
+01-02 16:23:43.265 I/scan2svg( 4955):     읽기 바꿈(100):  → 3x − 1 (x ≥ 1)
+01-02 16:23:44.706 I/scan2svg( 4955):     읽기 바꿈(94):  → . f(0)f(1) < 0
+01-02 16:23:46.232 I/scan2svg( 4955):     읽기 바꿈(92): 으5N → . f(x) x = 1
+01-02 16:23:46.233 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:23:47.297 I/scan2svg( 4955):     읽기 바꿈(89):  → 수학 Ⅱ
+01-02 16:23:48.723 I/scan2svg( 4955):     읽기 바꿈(96):  → + a (x < 1)
+01-02 16:23:51.313 I/scan2svg( 4955):     읽기 바꿈(76):  → r vacl
+01-02 16:23:52.406 I/scan2svg( 4955):     읽기 바꿈(100):  → y = f′(x)
+01-02 16:23:53.487 I/scan2svg( 4955):     읽기 바꿈(100):  → (1, − 3)
+01-02 16:23:54.394 I/scan2svg( 4955):     읽기 바꿈(97):  → 1 / 4)
+01-02 16:23:57.891 I/scan2svg( 4955):     읽기 바꿈(100): 풀 → 풀이 과정
+01-02 16:23:57.893 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:24:00.254 I/scan2svg( 4955):     읽기 바꿈(100):  → 서답형 1
+01-02 16:24:01.175 I/scan2svg( 4955):     읽기 바꿈(100):  → f(x) =
+01-02 16:24:03.763 I/scan2svg( 4955):     읽기 바꿈(100):  → ① − 2
+01-02 16:24:04.668 I/scan2svg( 4955):     읽기 바꿈(100):  → (0, 1)
+01-02 16:24:05.574 I/scan2svg( 4955):     읽기 바꿈(100):  → ① − 3
+01-02 16:24:06.465 I/scan2svg( 4955):     읽기 바꿈(100):  → ① − 2
+01-02 16:24:07.370 I/scan2svg( 4955):     읽기 바꿈(100):  → ② − 1
+01-02 16:24:08.258 I/scan2svg( 4955):     읽기 바꿈(100):  → ② − 1
+01-02 16:24:08.259 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:24:09.112 I/scan2svg( 4955):     읽기 바꿈(98):  → ? [4 ]
+01-02 16:24:09.938 I/scan2svg( 4955):     읽기 바꿈(100):  → t = 3
+01-02 16:24:10.662 I/scan2svg( 4955):     읽기 바꿈(100):  → , f(2)
+01-02 16:24:11.562 I/scan2svg( 4955):     읽기 바꿈(100):  → ② − 1
+01-02 16:24:12.426 I/scan2svg( 4955):     읽기 바꿈(100): , → ① − 1
+01-02 16:24:13.162 I/scan2svg( 4955):     읽기 바꿈(100):  → , f(x)
+01-02 16:24:13.838 I/scan2svg( 4955):     읽기 바꿈(100):  → f(x)
+01-02 16:24:14.539 I/scan2svg( 4955):     읽기 바꿈(100):  → f(x)
+01-02 16:24:16.786 I/scan2svg( 4955):     읽기 바꿈(100): 22개수 → 2026
+01-02 16:24:19.184 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:24:19.835 I/scan2svg( 4955):     읽기 바꿈(100):  → ④4
+01-02 16:24:20.526 I/scan2svg( 4955):     읽기 바꿈(100):  → ③0
+01-02 16:24:21.211 I/scan2svg( 4955):     읽기 바꿈(100):  → ②0
+01-02 16:24:21.839 I/scan2svg( 4955):     읽기 바꿈(100): 4 → ③4
+01-02 16:24:22.973 I/scan2svg( 4955):     읽기 바꿈(100):  → ②2
+01-02 16:24:23.655 I/scan2svg( 4955):     읽기 바꿈(100):  → ⑤2
+01-02 16:24:24.378 I/scan2svg( 4955):     읽기 바꿈(100):  → ④2
+01-02 16:24:25.004 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/app/ranked.py:190: RuntimeWarning: Mean of empty slice.
+01-02 16:24:25.005 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/numpy/core/_methods.py:129: RuntimeWarning: invalid value encountered in scalar divide
+01-02 16:24:25.006 I/scan2svg( 4955):     읽기 바꿈(100): 2365 → ⑤6
+01-02 16:24:25.736 I/scan2svg( 4955):     읽기 바꿈(100):  → ③0
+01-02 16:24:26.524 I/scan2svg( 4955):     읽기 바꿈(100):  → ⑤5
+01-02 16:24:27.225 I/scan2svg( 4955):     읽기 바꿈(100):  → ③3
+01-02 16:24:27.862 I/scan2svg( 4955):     읽기 바꿈(100):  → ①2
+01-02 16:24:28.575 I/scan2svg( 4955):     읽기 바꿈(100):  → ②3
+01-02 16:24:29.270 I/scan2svg( 4955):     읽기 바꿈(100):  → ⑤2
+01-02 16:24:29.271 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:24:29.903 I/scan2svg( 4955):     읽기 바꿈(100):  → ④3
+01-02 16:24:30.611 I/scan2svg( 4955):     읽기 바꿈(100):  → ⑤5
+01-02 16:24:31.301 I/scan2svg( 4955):     읽기 바꿈(100): 3 → ⑤3
+01-02 16:24:31.913 I/scan2svg( 4955):     읽기 바꿈(99):  → a, b
+01-02 16:24:32.647 I/scan2svg( 4955):     읽기 바꿈(100):  → ④1
+01-02 16:24:33.363 I/scan2svg( 4955):     읽기 바꿈(100):  → ③1
+01-02 16:24:33.989 I/scan2svg( 4955):     읽기 바꿈(100):  → ③1
+01-02 16:24:34.694 I/scan2svg( 4955):     읽기 바꿈(100):  → ④1
+01-02 16:24:35.406 I/scan2svg( 4955):     읽기 바꿈(100):  → ⑤1
+01-02 16:24:36.162 I/scan2svg( 4955):     읽기 바꿈(100): 은그r → ①1
+01-02 16:24:36.766 I/scan2svg( 4955):     읽기 바꿈(100):  → ④5
+01-02 16:24:37.488 I/scan2svg( 4955):     읽기 바꿈(100):  → ? [4
+01-02 16:24:38.175 I/scan2svg( 4955):     읽기 바꿈(100):  → ? [3
+01-02 16:24:38.794 I/scan2svg( 4955):     읽기 바꿈(100):  → ? [3
+01-02 16:24:39.530 I/scan2svg( 4955):     읽기 바꿈(100):  → ? [4
+01-02 16:24:39.531 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:24:40.319 I/scan2svg( 4955):     읽기 바꿈(100):  → ? [4
+01-02 16:24:40.934 I/scan2svg( 4955):     읽기 바꿈(100):  → ? [4
+01-02 16:24:41.653 I/scan2svg( 4955):     읽기 바꿈(100):  → ? [4
+01-02 16:24:42.172 I/scan2svg( 4955):     읽기 바꿈(100): 23 → (50
+01-02 16:24:42.786 I/scan2svg( 4955):     읽기 바꿈(90):  → − 1
+01-02 16:24:43.295 I/scan2svg( 4955):     읽기 바꿈(100):  → ab
+01-02 16:24:43.720 I/scan2svg( 4955):     읽기 바꿈(100):  → 7.
+01-02 16:24:44.230 I/scan2svg( 4955):     읽기 바꿈(100):  → 8.
+01-02 16:24:44.654 I/scan2svg( 4955):     읽기 바꿈(100):  → 4.
+01-02 16:24:45.189 I/scan2svg( 4955):     읽기 바꿈(100): 6 → 6.
+01-02 16:24:45.629 I/scan2svg( 4955):     읽기 바꿈(99):  → 1.
+01-02 16:24:46.143 I/scan2svg( 4955):     읽기 바꿈(99):  → 2.
+01-02 16:24:46.568 I/scan2svg( 4955):     읽기 바꿈(99):  → 3.
+01-02 16:24:46.992 I/scan2svg( 4955):     읽기 바꿈(99):  → 5.
+01-02 16:24:47.506 I/scan2svg( 4955):     읽기 바꿈(100):  → ②
+01-02 16:24:49.849 I/scan2svg( 4955):     읽기 바꿈(99):  → ⑤
+01-02 16:24:49.850 I/scan2svg( 4955): ARM   0.32 색 나누기
+01-02 16:24:50.358 I/scan2svg( 4955):     읽기 바꿈(100): @ → ①
+01-02 16:24:50.780 I/scan2svg( 4955):     읽기 바꿈(100): @@ → ④
+01-02 16:24:51.307 I/scan2svg( 4955):     읽기 바꿈(100):  → 12
+01-02 16:24:51.737 I/scan2svg( 4955):     읽기 바꿈(100):  → [ 7
+01-02 16:24:52.249 I/scan2svg( 4955):     읽기 바꿈(100):  → 0
+01-02 16:24:52.669 I/scan2svg( 4955):     읽기 바꿈(100):  → 0
+01-02 16:24:53.185 I/scan2svg( 4955):     읽기 바꿈(100):  → P
+01-02 16:24:53.610 I/scan2svg( 4955):     으뜸 읽기: 79줄 바뀜, 순위로 고친 낱말 0개 (72.1s)
+01-02 16:24:54.948 I/scan2svg( 4955): ARM   0.42 글자 읽기
+01-02 16:24:54.950 I/scan2svg( 4955): [3] 글자 줄 후보 106개 → 첫 OCR로 읽힌 줄 79개
+01-02 16:25:07.375 I/scan2svg( 4955): ARM   0.42 글자 읽기
+01-02 16:25:17.471 I/scan2svg( 4955): ARM   0.42 글자 읽기
+01-02 16:25:27.687 I/scan2svg( 4955): ARM   0.42 글자 읽기
+01-02 16:25:31.165 I/scan2svg( 4955): ARM   0.55 글꼴 맞추기
+01-02 16:25:31.166 I/scan2svg( 4955): [4] 글꼴 대입: 줄 79개 × 후보 글꼴 302개 = 23858쌍 중, 작게 그려 훑기 2758회(전체 글꼴과 견준 줄은 37개) + 제 크기 정밀 비교 822쌍 (37.6s)
+01-02 16:25:31.955 I/scan2svg( 4955):     둘째 읽기: 86줄 → 2곳 고침 (0.79s)
+01-02 16:25:34.561 I/scan2svg( 4955): ARM   0.62 다시 읽기
+01-02 16:25:38.695 I/scan2svg( 4955): ARM   0.6363636 다시 읽기
+01-02 16:25:41.868 I/scan2svg( 4955): ARM   0.65272725 다시 읽기
+01-02 16:25:46.291 I/scan2svg( 4955): ARM   0.6690909 다시 읽기
+01-02 16:25:47.362 I/scan2svg( 4955): ARM   0.68545455 다시 읽기
+01-02 16:25:47.363 I/scan2svg( 4955): ARM   0.70181817 다시 읽기
+01-02 16:25:47.910 I/scan2svg( 4955): ARM   0.7181818 다시 읽기
+01-02 16:25:47.911 I/scan2svg( 4955): ARM   0.73454547 다시 읽기
+01-02 16:25:49.502 I/scan2svg( 4955): ARM   0.7509091 다시 읽기
+01-02 16:25:51.438 I/scan2svg( 4955): ARM   0.7672727 다시 읽기
+01-02 16:25:51.439 I/scan2svg( 4955): ARM   0.7836364 다시 읽기
+01-02 16:25:52.548 I/scan2svg( 4955): ARM   0.82 문맥 검사
+01-02 16:25:52.972 I/scan2svg( 4955):     또렷이 읽은 글자 0개 되돌림, 기호 21개를 그려 보고 바꿈
+01-02 16:25:52.972 I/scan2svg( 4955):     다시 읽기: 미심쩍은 11줄을 다른 설정으로 재인식 → 7줄 교체 (21.8s)
+01-02 16:25:54.345 I/scan2svg( 4955):     칸 다시 읽기: [] → 'X' (일치 0.83, 확신 89)
+01-02 16:25:54.822 I/scan2svg( 4955):     칸 다시 읽기: [''] → '1' (일치 0.95, 확신 95)
+01-02 16:25:55.683 I/scan2svg( 4955):     칸 다시 읽기: [] → 'f ′(x)' (일치 0.65, 확신 100)
+01-02 16:25:56.270 I/scan2svg( 4955):     칸 다시 읽기: [] → '+' (일치 0.98, 확신 100)
+01-02 16:25:56.769 I/scan2svg( 4955):     칸 다시 읽기: [''] → '+' (일치 0.98, 확신 100)
+01-02 16:25:57.643 I/scan2svg( 4955):     칸 다시 읽기: [] → 'f(x)' (일치 0.83, 확신 100)
+01-02 16:26:00.609 I/scan2svg( 4955):     표의 칸 6개를 칸 안쪽만 다시 읽어 넣음
+01-02 16:26:58.208 I/scan2svg( 4955):     손글씨 찾기 56.8s
+01-02 16:26:58.796 I/scan2svg( 4955):     낱말 살림: 수학 Ⅱ → 수학 | ×Ⅱ(0.81)
+01-02 16:26:59.272 I/scan2svg( 4955):     낱말 살림: ②2 → ② 2
+01-02 16:26:59.666 I/scan2svg( 4955):     낱말 살림: ⑤5 → ×⑤5(0.93) | 5
+01-02 16:27:00.122 I/scan2svg( 4955):     낱말 살림: ③3 → ×③3(0.92) | 3
+01-02 16:27:00.573 I/scan2svg( 4955):     낱말 살림: ④ 4 → ×④(0.90) | 4
+01-02 16:27:00.998 I/scan2svg( 4955):     낱말 살림: ③0 → ×③0(0.91) | 0
+01-02 16:27:01.462 I/scan2svg( 4955):     낱말 살림: ⑤2 → ×⑤2(0.93) | 2
+01-02 16:27:01.917 I/scan2svg( 4955):     낱말 살림: ②-1 → ② | ×−1(0.49) | 1
+01-02 16:27:02.418 I/scan2svg( 4955):     낱말 살림: ③1 → ③ 1
+01-02 16:27:02.708 I/scan2svg( 4955):     낱말 살림: ④3 → ×④3(0.86) | 3
+01-02 16:27:03.617 I/scan2svg( 4955):     낱말 살림: ③1 → ③ 1
+01-02 16:27:04.038 I/scan2svg( 4955):     낱말 살림: ①-1 → ① | ×−1(0.52) | 1
+01-02 16:27:04.750 I/scan2svg( 4955):     낱말 살림: ④2 → ×④2(0.94) | 2
+01-02 16:27:05.241 I/scan2svg( 4955):     낱말 살림: ③4 → ③ 4
+01-02 16:27:05.534 I/scan2svg( 4955):     낱말 살림: ①2 → ① 2
+01-02 16:27:05.819 I/scan2svg( 4955):     낱말 살림: ②3 → ×②3(0.91) | 3
+01-02 16:27:06.577 I/scan2svg( 4955):     낱말 살림: ④5 → ×④(0.61) | 5
+01-02 16:27:06.974 I/scan2svg( 4955):     낱말 살림: ⑤3 → ×⑤3(0.92) | 3
+01-02 16:27:07.472 I/scan2svg( 4955):     낱말 살림: ⑤2 → ⑤ 2
+01-02 16:27:07.882 I/scan2svg( 4955):     낱말 살림: ③0 → ×③0(0.91) | 0
+01-02 16:27:08.464 I/scan2svg( 4955):     낱말 살림: ④1 → ④ 1
+01-02 16:27:08.896 I/scan2svg( 4955):     낱말 살림: ②-1 → ② | ×−1(0.49) | 1
+01-02 16:27:09.391 I/scan2svg( 4955):     낱말 살림: ⑤1 → ⑤ 1
+01-02 16:27:09.560 I/scan2svg( 4955):     낱말 살림: ④ ² → ④ | ×²(0.61)
+01-02 16:27:10.496 I/scan2svg( 4955):     낱말 살림: . f(0)f(1) < 0 → ×. | f(0)f(1) | ×< | ×0(0.96)
+01-02 16:27:11.147 I/scan2svg( 4955):     낱말 살림: .f(x) X=1 → ×. | f(x) | x | ×=(0.58) | ×1(0.70)
+01-02 16:27:12.928 I/scan2svg( 4955):     낱말 살림: r vacl → r | ×vacl(0.73)
+01-02 16:27:12.989 I/scan2svg( 4955):     낱말마다 자리를 맞춘 줄 3개(통째로는 맞지 않던 줄)
+01-02 16:27:15.635 I/scan2svg( 4955):     ! 글자가 작게 찍힘(줄 높이 중앙값 22px). 닮은 글자의 오인식을 걸러내기 어려우니 더 가까이서, 또는 더 높은 해상도로 찍어 주세요
+01-02 16:27:15.727 I/scan2svg( 4955):     본문 글자색: 무채색 본문(밝기 0) → 검정으로 맞춤 4줄
+01-02 16:27:15.732 I/scan2svg( 4955):     선 몇 개로 끊긴 테두리 1개를 네모 하나로 이음
+01-02 16:27:15.735 I/scan2svg( 4955):     표 1개(칸 18개)
+01-02 16:27:16.655 I/scan2svg( 4955):     쪽 종류: 시험지 · 글상자 낱글 35, 못 읽은 글 33, 선택지 25, 표 칸 9, 문항 8, 머리말·꼬리말 2, 상자 이름표 2, 한두 줄 2, 상자 글 1, 제목 1
+01-02 16:27:18.766 I/scan2svg( 4955):     이웃 줄과 글꼴 맞추기: 13줄
+01-02 16:27:22.067 I/scan2svg( 4955):     같은 구실끼리 맞춤: 이름표 42줄, 본문 10줄, 선지 25줄, 칸 3줄, 칸 6줄 → 글꼴 31줄, 크기 34줄, 자리 33줄
+01-02 16:27:22.571 I/scan2svg( 4955):     번호·보기 14개를 다시 한 벌로 맞춤
+01-02 16:27:22.572 I/scan2svg( 4955):     글상자 118개: 글꼴 맞춘 줄 1, 크기 2, 색 0
+01-02 16:27:23.097 I/scan2svg( 4955):     글자로 확정 89/106줄
+01-02 16:27:23.151 I/scan2svg( 4955):     문서 틀 맞추기: 들여쓰기 19단계로 46줄, 줄 간격 1줄, 크기 11줄 (0.05s)
+01-02 16:27:23.719 I/scan2svg( 4955): ARM   0.82 문맥 검사
+01-02 16:27:33.735 I/scan2svg( 4955): ARM   0.82 문맥 검사
+01-02 16:27:40.203 I/scan2svg( 4955):     채우기: 테두리를 새로 그린 도형 0개, 둘레를 정리한 도형 1개, 속을 채운 도형 0개, 표의 색칸 0줄
+01-02 16:27:40.569 I/scan2svg( 4955):     번진 윤곽으로 남은 획 14개를 깨끗한 선으로
+01-02 16:27:45.320 I/scan2svg( 4955):     같은 구실로 고침: 빼기표 0개, 줄에 붙은 문항 번호 0개, 못 읽은 선지 번호 13개, 굵은 숫자 0개
+01-02 16:27:45.537 I/scan2svg( 4955): ARM   0.92 도형·그림
+01-02 16:27:45.538 I/scan2svg( 4955): [5] 기본 도형 {'ellipse': 13, 'rect': 69, 'line': 24, 'rect(선)': 2, 'ellipse(선)': 3, 'group': 1} / 일러스트 묶음 16개(경로 31개) / 이미지 0개
+01-02 16:27:47.272 I/scan2svg( 4955):     초점이 나가 못 읽은 줄 1개는 스캔 그대로
+01-02 16:27:47.311 I/scan2svg( 4955):     그래프: 축에 스치는 곡선 1개를 이음, 선을 덮은 옅은 칠 0개를 밑으로
+01-02 16:27:47.499 I/scan2svg( 4955):     어긋난 네모 2개를 스캔의 선 위로, 글에 딸려 간 변 0토막을 뗌
+01-02 16:27:53.461 I/scan2svg( 4955):     기호로 되살림: 화살표 3, ⋯ 2, 변수 6, − 0
+01-02 16:27:54.313 I/scan2svg( 4955):     옅게 인쇄된 선 2개의 진하기를 스캔대로
+01-02 16:28:07.642 I/scan2svg( 4955): ARM   0.93 조각 모으기
+01-02 16:28:24.443 I/scan2svg( 4955):     조각난 줄 다시 읽기: (50 → (50 )
+01-02 16:28:24.443 I/scan2svg( 4955):     조각난 줄 1개 (16.8s)
+01-02 16:28:24.446 I/scan2svg( 4955): ARM   0.94 빠진 글
+01-02 16:28:29.548 I/scan2svg( 4955):     빠진 글 훑기: ⋯ (5.1s)
+01-02 16:28:29.560 I/scan2svg( 4955): ARM   0.96 마지막 대조
+01-02 16:29:09.675 I/scan2svg( 4955):     마지막 대조: 고칠 것 없음 (40.1s)
+01-02 16:29:09.686 I/scan2svg( 4955): ARM   0.97 글꼴 판정
+01-02 16:29:22.989 I/scan2svg( 4955):     글꼴 마지막 판정: 66곳 바꿈 (13.3s)
+01-02 16:29:23.155 I/scan2svg( 4955): ARM   0.985 저장
+01-02 16:29:23.811 I/scan2svg( 4955):     식과 겹쳐 두 번 놓인 글을 지움: f ′(x), f(x)
+01-02 16:29:24.240 I/scan2svg( 4955):     회색으로 인쇄된 글: 풀이 과정
+01-02 16:29:31.674 I/scan2svg( 4955):     떨어진 뒷토막을 이음: 12 11 1
+01-02 16:29:31.675 I/scan2svg( 4955):     떨어진 뒷토막을 이음: ② −
+01-02 16:29:31.675 I/scan2svg( 4955):     떨어진 뒷토막을 이음: ① −
+01-02 16:29:31.676 I/scan2svg( 4955):     떨어진 뒷토막을 이음: ② −
+01-02 16:29:31.821 I/scan2svg( 4955):     끝만 남은 옅은 획 2개를 되살림
+01-02 16:29:31.932 I/scan2svg( 4955):     흔한 잘못 읽기를 고침: (1, − 3) · (0, 1)
+01-02 16:29:32.620 I/scan2svg( 4955):     보기·표의 수 33개를 수식 글꼴로
+01-02 16:29:33.171 I/scan2svg( 4955):     글 속의 식 7개를 LaTeX로: f(x) y=f′(x) ab f(x) t=3 f(x) X
+01-02 16:29:33.907 I/scan2svg( 4955):     점선으로 두른 칸 694×125을 점선 상자 하나로
+01-02 16:29:35.020 I/scan2svg( 4955):     점과 선: 잉크 조각 11개를 선·원으로, 닮은 것 0곳을 하나로 맞춤, 부스러기 0개 지움
+01-02 16:29:58.984 I/scan2svg( 4955):     표의 빼기표 1개를 글로
+01-02 16:29:58.984 I/scan2svg( 4955):     나란한 수 5개의 글꼴과 크기를 하나로
+01-02 16:30:14.443 I/scan2svg( 4955):     선지 7묶음, 간격 맞춘 선지 33개
+01-02 16:30:14.656 I/scan2svg( 4955):     나뉘어 있던 문항 글 0조각과 따로 놓인 수식 2개를 제 글상자로
+01-02 16:30:14.698 I/scan2svg( 4955):     번호 있는 글상자 7줄을 나란히, 짝인 (가)·(나)·ㄱ·ㄴ 0곳을 한 모양으로
+01-02 16:30:14.822 I/scan2svg( 4955):     표의 글 12곳을 칸 가운데·같은 높이로
+01-02 16:30:32.345 I/scan2svg( 4955):     줄 읽기: 새로 365번, 기억에서 40번
+01-02 16:30:32.345 I/scan2svg( 4955): [6] result.svg 저장 — 평균 차이 1.54/255, 크게 다른 픽셀 0.516% (총 1631.69s, CPU 2646.58s)
+01-02 16:30:35.513 I/scan2svg( 4955): [7] PDF 쪽 만들기 (3.13s)
+01-02 16:30:35.536 I/scan2svg( 4955): ARM full end ok=true 
+01-02 16:30:35.642 I/scan2svg( 4955): ARM edit start
+01-02 16:30:39.240 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/STIXTwoText-Regular.ttf'>
+01-02 16:30:39.240 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:39.241 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/NotoSansKR-Bold.ttf'>
+01-02 16:30:39.241 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:39.242 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/DejaVuSans.ttf'>
+01-02 16:30:39.242 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:39.242 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/DejaVuSans-Bold.ttf'>
+01-02 16:30:39.243 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:39.243 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/GowunBatang-Regular.ttf'>
+01-02 16:30:39.243 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:39.244 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/STIXTwoText-Italic.ttf'>
+01-02 16:30:39.244 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:39.245 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/GowunBatang-Bold.ttf'>
+01-02 16:30:39.245 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:39.245 W/python.stderr( 4955): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:112: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/STIXTwoMath-Regular.ttf'>
+01-02 16:30:39.245 W/python.stderr( 4955): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:30:40.224 I/scan2svg( 4955): ARM edit end ok=true {"ok":true,"applied":4,"failed":[]}
+01-02 16:30:40.225 I/scan2svg( 4955): ARM docx start
+01-02 16:30:45.514 I/scan2svg( 4955): ARM docx end 75159 {"ok": true, "info": {"pages": 1, "pictures": 30}}
+01-02 16:30:45.522 I/AndroidRuntime( 4943): VM exiting with result code 0.
