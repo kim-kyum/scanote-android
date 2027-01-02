@@ -21,7 +21,10 @@ class SettingsActivity : Activity() {
         build()
     }
 
+    private var scroll: android.widget.ScrollView? = null
+
     private fun build() {
+        val at = scroll?.scrollY ?: 0                      // 다시 그려도 보던 자리 그대로
         val a = this
         val pad = Ui.dpi(a, 20)
         val box = Ui.col(a).apply { setPadding(pad, 0, pad, Ui.dpi(a, 40)) }
@@ -90,6 +93,8 @@ class SettingsActivity : Activity() {
         } else row("버전 ${Updater.installed(a)}", "", null) {}
 
         val sc = android.widget.ScrollView(a).apply { isVerticalScrollBarEnabled = false; addView(box) }
+        scroll = sc
+        if (at > 0) sc.post { sc.scrollTo(0, at) }
         val top = Ui.row(a).apply {
             setPadding(Ui.dpi(a, 8), Ui.dpi(a, 6), pad, 0)
             addView(Ui.icon(a, R.drawable.ic_arrow_back, "뒤로") { finish() })

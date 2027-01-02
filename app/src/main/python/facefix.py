@@ -85,6 +85,7 @@ def run(texts, faces, gray, S):
             T.append(dict(e=e, f=f, n=letters(e["text"]), v={}, dep=DEPTH[0]))
     if len(T) < 4:
         return []
+    usual_size = float(np.median([t["e"]["size"] for t in T]))
     # 잉크는 그 줄의 가장 진한 점을 1로 놓고 잰다. 초점이 흐려 옅어진 줄은 잉크가 많아 보여 굵은 글이 되었다(시험지 오른쪽 단) → 옅어진 만큼을 절반 돌려준다
     mid = float(np.median([t["dep"] for t in T]))
     tint = [t for t in T if t["n"] <= 6 and 70 < np.mean(t["e"]["bgr"]) < 165]
@@ -288,6 +289,8 @@ def run(texts, faces, gray, S):
                 if t["tag"]:                               # 초점이 많이 나간 자리의 짧은 이름표는 번져서 굵어 보인다
                     lim += 0.7 * max(0.0, -t["dim"] - 0.1)
                 lim += usual[k] - 0.05 * (t["e"]["face"].weight >= 600 and not t["head"]) + (0.1 if len(re.findall(r"[^\w\s.]", t["e"]["text"])) >= t["n"] / 2 else 0) + (0.12 if t["n"] <= 3 and re.search(r"[()/]", t["e"]["text"]) else 0)      # 괄호가 반인 글(')번')은 획이 적어 흔들린다
+                if t["e"]["size"] > 1.5 * usual_size and t["e"]["face"].weight >= 600:      # 큰 글은 획이 굵어 번짐·인쇄의 영향이 작다: 본문 둘레와 견준 값보다 제 모양을 믿는다(1065)
+                    lim -= 0.2
                 t.setdefault("c", {})[k] = None if z is None else pair[k][int(t["e"]["face"].weight >= 600 if t["white"] else z > lim)]
 
         def score(t, k):
@@ -330,7 +333,6 @@ def run(texts, faces, gray, S):
             clear = 0.12 if t["n"] >= 4 and sum_ * t["d"] < 0 and re.search("[가-힣]{2}", t["e"]["text"]) else 0.2      # 한글 네 글자면 제 모양이 말해 준다(회색 고딕 '풀이 과정'이 명조 숫자들에 끌려가 굵은 명조가 됐다, 1062)
             if abs(sum_) > 0.08 and abs(t["d"]) < clear / w:
                 t["pull"] = 0.4 if sum_ > 0 else -0.4
-    usual_size = float(np.median([t["e"]["size"] for t in T]))
     for g in G.values():
         for t in g:
             e, s, best = t["e"], t["s"], t["best"]
@@ -395,12 +397,16 @@ def run(texts, faces, gray, S):
         own = e["face"]
         if own.family in fam or tot < 60:
             continue
-        fc = pair[lead][int(own.weight >= 600)] or pair[lead][0]
+        like = [k for k in fam if S.is_serif(pair[k][0]) == S.is_serif(own)]      # 고딕이면 고딕으로(큰 제목 '수학 II'가 명조가 됐다, 1065)
+        if not like and e["size"] > 1.5 * usual_size:
+            continue
+        to = lead if not like or lead in like else like[0]
+        fc = pair[to][int(own.weight >= 600)] or pair[to][0]
         a, b = variables.tight(own, e["text"]), variables.tight(fc, e["text"])
         if not a or not b or not all(fc.supports(c) for c in e["text"] if not c.isspace()):
             continue
         c, base = (e["x"] + edit._right(e)) / 2, e["y"] + a[3] / 200 * e["size"]
-        near = sorted(t["e"]["size"] for t in T if t["e"]["face"].family == lead)
+        near = sorted(t["e"]["size"] for t in T if t["e"]["face"].family == to)
         size = e["size"] * (a[3] - a[1]) / max(1, b[3] - b[1])
         size = min([v for v in near if abs(math.log(v / size)) < 0.08], key=lambda v: abs(math.log(v / size)), default=size)      # 멀면 억지로 맞추지 않는다(제목이 0.72배로 줄었다)
         e.update(face=fc, size=size)

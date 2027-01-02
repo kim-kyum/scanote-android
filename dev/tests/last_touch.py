@@ -120,4 +120,10 @@ for f_, name in ((NB, "Noto Sans KR"), (pick("HCR Batang", 700), "HCR Batang")):
     T = [el("수학 Ⅱ", 400, 120, 58, pick("Gothic A1", 700) if f_ is NB else f_)] + [el(t, x, y, 30, k) for t, x, y, _, k in num] + [el(t, 110, 250 + 50 * i, 30, HB) for i, t in enumerate(L)]
     facefix.run(T, F, g, S)
     check(f"큰 제목의 글꼴 {name}", T[0]["face"].family == name and T[0]["face"].weight == 700 and T[9]["face"].family == "HCR Batang", (T[0]["face"].label, T[9]["face"].label))
+fit_ = facefix._fit                                      # 바로 밑의 줄에 붙어 잴 수 없는 제목도 고딕은 고딕으로
+facefix._fit = lambda e, *a: None if "수학" in e["text"] else fit_(e, *a)
+T = [el("수학 Ⅱ", 400, 120, 58, pick("Gothic A1", 700))] + [el(t, x, y, 30, k) for t, x, y, _, k in num] + [el(t, 110, 250 + 50 * i, 30, HB) for i, t in enumerate(L)]
+facefix.run(T, F, g, S)
+facefix._fit = fit_
+check("잴 수 없는 큰 제목", not S.is_serif(T[0]["face"]) and T[0]["face"].weight >= 600, T[0]["face"].label)
 sys.exit(bad)
