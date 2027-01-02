@@ -92,4 +92,20 @@ g, b = page([("x", 600, 300, 30, IT)] + BP, blur=2.2)
 U, T, M = [scrap(*ink(g, 590, 270, 630, 312, 205))], body(), []
 n = leftovers.letters(M, T, U, F, g, 1.0, 1000, 700, None, S)
 check("흐린 축의 x", n == ["x"] and not U, n)
+
+# 8) 부호 표의 −: 같은 행에 +가 있을 때만
+tab = dict(type="group", items=[], table=dict(rows=[60, 120, 180], cols=[100, 200, 300], cells=[[100, 60, 200, 120], [200, 60, 300, 120], [100, 120, 200, 180], [200, 120, 300, 180]]))
+bar = lambda y: dict(type="rect", x=240.0, y=float(y), w=18.0, h=2.0, rx=0.0, bgr=np.uint8([114, 105, 97]))
+T, U = [el("+", 140, 100), el("0", 140, 160)] + body(), [tab, bar(89), bar(149)]
+n = finish.dashes(T, (U,), 1000, 700)
+m_ = edit.bbox(T[-1], 1000, 700)
+check("표의 빼기표", n == 1 and T[-1]["text"] == "−" and len(U) == 2 and abs((m_[0] + m_[2]) / 2 - 249) < 1, (n, len(U), m_))
+
+# 9) 글자 위에 남은 세로획과 뒤의 점
+for t, want in (("일 때", "일 때,"), ("이다", "이다."), ("함수", "함수")):
+    T = [el(t, 100, 100)] + body()
+    r = edit.bbox(T[0], 1000, 700)[2]
+    U = [dict(type="line", x1=r - 5, x2=r - 5, y1=75, y2=102, sw=2.8, stroke=1), dict(type="ellipse", cx=r + 6, cy=99.0, rx=2.0, ry=2.5), dict(type="line", x1=r + 60, x2=r + 60, y1=75, y2=102, sw=2.8, stroke=1)]
+    n = finish.crumbs(T, (U,), 1000, 700)
+    check(f"남은 획과 점 {t}", T[0]["text"] == want and n[0] == 1 and len(U) == (1 if want != t else 2), (T[0]["text"], n, len(U)))
 sys.exit(bad)

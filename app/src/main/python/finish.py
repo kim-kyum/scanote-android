@@ -286,6 +286,75 @@ def faded(texts, maths, flat, W, H):
     return n
 
 
+def _box(e):
+    """낱개 획·점의 (x0, y0, x1, y1)"""
+    t = e.get("type")
+    if t == "line":
+        r = float(e.get("sw") or 0) / 2
+        return min(e["x1"], e["x2"]) - r, min(e["y1"], e["y2"]) - r, max(e["x1"], e["x2"]) + r, max(e["y1"], e["y2"]) + r
+    if t == "ellipse":
+        return e["cx"] - e["rx"], e["cy"] - e["ry"], e["cx"] + e["rx"], e["cy"] + e["ry"]
+    if t == "rect":
+        return e["x"], e["y"], e["x"] + e["w"], e["y"] + e["h"]
+    return None
+
+
+def dashes(texts, pools, W, H):
+    """부호 표의 '−'가 가는 네모로 남은 것: 같은 행에 '+'가 있으면 그것과 같은 글로 놓는다. 놓은 수"""
+    n = 0
+    for q in [e["table"] for p in pools for e in p if e.get("table")]:
+        cell = lambda b: next((z for z in q.get("cells", ()) if z[0] < (b[0] + b[2]) / 2 < z[2] and z[1] < (b[1] + b[3]) / 2 < z[3]), None)
+        plus = [(e, cell(edit.bbox(e, W, H))) for e in texts if e["text"].strip() == "+"]
+        put = [edit.bbox(e, W, H) for e in texts]
+        for p in pools:
+            for e in list(p):
+                b = _box(e) if not e.get("dash") else None
+                z = cell(b) if b is not None else None
+                k = next((t for t, y in plus if z and y and y[1] == z[1]), None)
+                if k is None or not 0.3 * k["size"] < b[2] - b[0] < 1.0 * k["size"] or b[3] - b[1] > 0.25 * (b[2] - b[0]) or not k["face"].supports("−"):
+                    continue
+                if not _free((z[0] + 2, z[1] + 2, z[2] - 2, z[3] - 2), put, 0.02):
+                    continue
+                t = {i: v for i, v in k.items() if i not in ("id", "fit", "alts", "ctx")}
+                t.update(text="−", fit=None)
+                r = edit.bbox(t, W, H)
+                t["x"] += (b[0] + b[2]) / 2 - (r[0] + r[2]) / 2
+                texts.append(t)
+                p[:] = [i for i in p if i is not e]
+                n += 1
+    return n
+
+
+_MORE = re.compile(r"(?:때|며|면|고|서|여|나|만|데|니|까|자)$")
+
+
+def crumbs(texts, pools, W, H):
+    """글을 놓은 뒤에도 그 글자 위에 남은 낱개 획은 지우고(때의 ㅐ가 굵어 보였다), 글 바로 뒤 줄 바닥의 점은 쉼표·마침표로. (지운 수, 채운 글)"""
+    n, said = 0, []
+    for e in texts:
+        if e.get("rot") or not re.search("[가-힣]$", e["text"]):
+            continue
+        s, b = e["size"], edit.bbox(e, W, H)
+        on = b[2] - 0.95 * s                               # 마지막 글자
+        for p in pools:
+            for q in list(p):
+                z = _box(q)
+                if z is None or q.get("id") is None and q.get("table") or max(z[2] - z[0], z[3] - z[1]) > 1.1 * s or z[1] < e["y"] - 0.98 * s or z[3] > e["y"] + 0.3 * s:
+                    continue
+                w, h, m = z[2] - z[0], z[3] - z[1], (z[0] + z[2]) / 2
+                if q["type"] == "line" and h > 0.5 * s and w < 0.2 * s and on < m < b[2]:
+                    p[:] = [i for i in p if i is not q]
+                    n += 1
+                elif q["type"] in ("ellipse", "rect") and max(w, h) < 0.25 * s and b[2] - 0.08 * s < m < b[2] + 0.45 * s and abs((z[1] + z[3]) / 2 - e["y"]) < 0.17 * s:
+                    c = "," if _MORE.search(e["text"]) else "." if e["text"].endswith("다") else None
+                    if c and e["face"].supports(c):
+                        e.update(text=e["text"] + c, fit=None)
+                        p[:] = [i for i in p if i is not q]
+                        said.append(e["text"][-6:])
+                        break
+    return n, said
+
+
 def run(texts, maths, pools, flat, gray, W, H):
     """→ 적을 말"""
     out = []
@@ -295,6 +364,12 @@ def run(texts, maths, pools, flat, gray, W, H):
     a = minus(texts, gray)
     if a:
         out.append("물결로 읽힌 빼기표: " + " ".join(a))
+    n = dashes(texts, pools, W, H)
+    if n:
+        out.append(f"표의 빼기표 {n}개를 글로")
+    n, a = crumbs(texts, pools, W, H)
+    if n or a:
+        out.append(f"글자 위에 남은 획 {n}개를 지우고, 점을 글로: " + " ".join(a))
     n = twins(maths, W, H)
     if n:
         out.append(f"두 번 놓인 식 {n}개를 뺌")

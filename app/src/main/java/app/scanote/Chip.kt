@@ -101,6 +101,22 @@ object Chip {
         if (v == null) "$n: 아직 겨루지 않음\n" else "$n: ${if (v.optBoolean("use")) "넘김" else "CPU"} ${v.apply { remove("stamp") }}\n"
     }
 
+    /** 설정에 보여 줄 말(사용자: "GPU가 하고 있다는 것을 어떻게 확인할 수 있는 거지?"): 같은 그림으로 잰 CPU가 일한 시간을 그대로 */
+    fun lines(ctx: Context): String {
+        if (Build.VERSION.SDK_INT < 29) return "이 안드로이드 버전에서는 CPU로만 계산해요"
+        val s = { v: JSONObject, k: String -> "%.1f초".format(java.util.Locale.US, v.optDouble(k, 0.0) / 1000) }
+        return listOf("unwarp" to "종이 펴기", "mfd" to "수식 찾기", "mfr_encoder" to "수식 읽기").joinToString("\n") { (n, t) ->
+            val v = verdict(ctx, n)
+            "$t: " + when {
+                v == null -> "아직 재지 않았어요"
+                v.optBoolean("use") -> "넘겼어요. CPU가 일한 시간 ${s(v, "cpu")} → ${s(v, "gpu_cpu")}"
+                v.has("cpu") && !v.optBoolean("same") -> "CPU로 해요. 넘기면 답이 달라져요"
+                v.has("cpu") -> "CPU로 해요. 넘겨도 이득이 없어요(${s(v, "cpu")} → ${s(v, "gpu_cpu")})"
+                else -> "CPU로 해요. 이 폰에서는 넘길 수 없어요"
+            }
+        }
+    }
+
     /** 시험 프로세스에서: 하나씩 겨뤄 적는다 */
     fun test(ctx: Context) {
         for (name in sizes.keys) {

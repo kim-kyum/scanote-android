@@ -69,5 +69,23 @@ got, n = V.merge([(60, 30, 170, 62, 3)], [(25, 30, 172, 62, 0.7, "embedding")], 
 check("번호까지 문 상자는 바꾸기", n == 1 and len(got) == 1 and got[0][0] == 60, got)
 check("한 줄 array 벗기기", V.plain(r"\begin{array} { c } { { \vec { a } + b } } \end{array}") == r"\vec { a } + b")
 check("여러 줄은 그대로", "begin" in V.plain(r"\begin{array}{c} a \\ b \end{array}"))
+g = np.full((70, 300, 3), 255, np.uint8)                 # 식 앞의 '풀이' 배지(1065)
+g[18:48, 10:60] = (200, 110, 90)
+cv2.line(g, (22, 24), (22, 42), (255, 255, 255), 3)
+for x in (90, 130, 170):
+    cv2.line(g, (x, 22), (x + 12, 44), (20, 20, 20), 3)
+t = r"\fbox { \mathrm { C E } } \ \overrightarrow { \mathrm { A B } } = \vec { b }"
+check("배지의 오른쪽 끝", 58 <= V.badge(t, g) <= 62, V.badge(t, g))
+check("배지가 없으면 그대로", V.badge(r"\vec { a } = \vec { b }", g) == 0)
+g[18:48, 10:60] = 255
+check("테두리로 잘못 읽은 글자는 자르지 않기", V.badge(t, g) == 0, V.badge(t, g))
+thin = np.full((300, 600), 255, np.uint8)                # 대는 가늘고 연하며, 촉만 진한 화살표
+for x in (60, 105):
+    k = np.zeros((300, 600), np.uint8); letter(k, x, 42); thin[k > 0] = 30
+    k = np.zeros((300, 600), np.uint8); arrow(k, x - 2, 33, 20); thin[k > 0] = 165
+    thin[30:37, x + 12:x + 15] = np.minimum(thin[30:37, x + 12:x + 15], 60)
+two = r"\vec { a } + \vec { b }"
+check("한 기준으로는 못 세는 연한 화살표", not V.sure(two, thin < 128))
+check("기준을 바꿔 세기", V.sure(two, thin < 128, thin), [len(V.boxes(thin < q)) for q in (150, 170, 190, 210)])
 print("모두 통과" if not bad else f"실패 {bad}개")
 sys.exit(bad > 0)

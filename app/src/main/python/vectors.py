@@ -20,6 +20,22 @@ def tidy(tex):
     return re.sub(r"^\s*(?:\\textcircled\s*\{[^{}]*\}|\\(?:mathbb|mathbf)\s*\{\s*[OΘ]\s*\}|\\(?:Theta|ominus|oplus|odot|otimes|bullet))\s*(?=(?:\\[!,:;]\s*)*[({\s]*\\(?:vec|overrightarrow))", "", tex)
 
 
+def badge(tex, crop):
+    """식 앞의 '풀이' 같은 배지까지 읽었으면(\\fbox{…}로 읽힌다) 그 배지의 오른쪽 끝, 아니면 0"""
+    at = tex.find("\\fbox")
+    first = _VEC.search(tex[at:]) if 0 <= at <= 40 else None
+    if not first:
+        return 0
+    dark = (crop.min(2) < 0.9 * float(np.percentile(crop.min(2), 85))).sum(0)
+    xs = np.nonzero(dark)[0]
+    if not len(xs) or xs[0] > 0.2 * crop.shape[1]:
+        return 0
+    gap = np.nonzero(dark[xs[0]:] == 0)[0]
+    end = xs[0] + int(gap[0]) if len(gap) else crop.shape[1]
+    w = end - xs[0]                                        # 글자보다 넓고, 세로로 꽉 차 있다
+    return end if 0.35 * crop.shape[0] <= w <= 0.4 * crop.shape[1] and dark[xs[0]:end].mean() >= 0.2 * crop.shape[0] and dark[xs[0]:end].min() >= 0.1 * crop.shape[0] else 0
+
+
 def count(tex):
     return len(_VEC.findall(tex))
 
@@ -157,7 +173,15 @@ def plain(tex):
     return t
 
 
-def sure(tex, ink):
-    """읽은 식의 화살표가 잉크에도 그만큼 있는가"""
+def sure(tex, ink, gray=None):
+    """읽은 식의 화살표가 잉크에도 그만큼 있는가. gray: 다른 글을 지운 그 자리의 밝기. 가는 화살표의 촉은 한 가지 기준으로 가르면
+    대와 끊긴다('OA = a, OB = b'가 0개로 세어졌다) → 기준을 몇 가지로 바꿔 세어 본다"""
     k = count(tex)
-    return k > 0 and max(1, 0.6 * k) <= arrows(ink) <= k + 1
+    ok = lambda z: max(1, 0.6 * k) <= arrows(z) <= k + 1
+    if k == 0 or ok(ink):
+        return k > 0
+    if gray is None:
+        return False
+    paper = float(np.percentile(gray, 85))
+    near = cv2.dilate((np.asarray(ink) > 0).astype(np.uint8), np.ones((5, 21), np.uint8)) > 0      # 화살표의 대는 옆으로 길다
+    return sum(ok((gray < t * paper) & near) for t in (0.6, 0.67, 0.75, 0.82)) >= 2

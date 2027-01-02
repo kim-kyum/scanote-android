@@ -136,6 +136,33 @@ def _smooth(P, s):
     return np.c_[np.convolve(Q[:, 0], w, "valid"), np.convolve(Q[:, 1], w, "valid")]
 
 
+def _bowed(seg, w):
+    """축에서 잘린 곡선 토막은 덜 휘어 보여 곧은 선이 되곤 한다(포물선의 왼쪽 가지, 1065) → 한쪽으로 고르게 휘었고, 마디 너머의
+    곡선과 매끈하게 이어지면 곡선이다. 휜 종이 탓에 살짝 굽은 진짜 곧은 선은 이어지는 곡선이 없어 그대로다"""
+    def way(s, n):
+        P = s["P"] if s["a"] == n else s["P"][::-1]
+        i, j = min(len(P) // 4, int(2.5 * w)), min(len(P) - 1, int(7 * w))
+        v = P[j] - P[i]
+        return v / (np.linalg.norm(v) + 1e-9)
+    k = 0
+    for s in seg:
+        if not s["line"] or s["L"] < 20 * w:
+            continue
+        Q = s["Q0"]
+        o, d = s["o"], s["d"]
+        t, n = (Q - o) @ d, (Q - o) @ np.array([-d[1], d[0]])
+        f = np.polyfit(t, n, 2)
+        bow = abs(f[0]) * float(np.ptp(t)) ** 2 / 4
+        if bow < max(1.5, 0.3 * w) or np.std(n - np.polyval(f, t)) > 0.5 * np.std(n):
+            continue
+        for e in (s["a"], s["b"]):
+            if any(q is not s and not q["line"] and e in (q["a"], q["b"]) and q["L"] > 8 * w and way(s, e) @ way(q, e) < -0.96 for q in seg):
+                s["line"] = False
+                k += 1
+                break
+    return k
+
+
 def _curve(P, tol, u):
     """울퉁불퉁한 가운데 줄 → 몇 개의 3차 곡선으로 맞춘 매끈한 점들"""
     import scan2svg as S
@@ -339,6 +366,7 @@ def vectorize(m, u, w=None, skip=None, over=None):
                     s["ell"] = dict(cx=A[0], cy=A[1], rx=a_, ry=b_, angle=0.0 if a_ == b_ else math.degrees(A[4]))
                 elif A[6] - A[5] > math.radians(12):
                     s["arc"] = A
+    _bowed(seg, w)
     E_ = [s for s in seg if "ell" in s]
     if E_:   # 맞닿은 원 사이의 짧은 이음은 원의 일부다
         def on(p):

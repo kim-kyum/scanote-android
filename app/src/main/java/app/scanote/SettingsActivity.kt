@@ -63,6 +63,7 @@ class SettingsActivity : Activity() {
         switch("맞는 글꼴이 없으면 기본 글꼴로", "끄면 그런 줄은 원래 모양 그대로 남겨요", Settings.fallbackFont(a)) { Settings.setFallbackFont(a, it) }
         val n = Pipeline.userFontDir(a).listFiles()?.count { it.isFile } ?: 0
         row("글꼴 추가", if (n > 0) "지금까지 ${n}개 추가했어요" else "원본에 쓰인 글꼴 파일을 넣으면 더 똑같아져요", null) { pickFonts() }
+        row("CPU 대신 다른 칩에 맡긴 일", "변환이 없을 때 같은 그림으로 재어 보고, 답이 같고 CPU가 절반 아래로 일할 때만 GPU 같은 칩에 맡겨요\n" + Chip.lines(a), null) { build() }
         head("앱")
         if (Outbox.available) switch("스캔 자료 보내기", "변환한 쪽(불러온 PDF도)의 사진과 결과를 개발자에게 보내 인식을 더 정확하게 고쳐요. 한 쪽에 몇 MB이고 모바일 데이터도 써요. " +
             "앱이 갑자기 꺼졌을 때의 기록도 함께 보내요. 필기와 문서 이름은 보내지 않아요" + (Outbox.count(a).let { if (it > 0) ". ${it}쪽이 남았어요" else "" }),

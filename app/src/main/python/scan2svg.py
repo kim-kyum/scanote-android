@@ -8675,8 +8675,13 @@ def place_formulas(flat, labels, u, stats, seen=None):
         vec_ = False
         if "arrow" in tex or "\\vec" in tex:               # 벡터: 잉크에 화살표가 그만큼 있으면 바르게 읽은 것이다(1065)
             import vectors
+            x_ = vectors.badge(tex, crop) if (x1, y1) not in again_ else 0
+            if x_ and X0 + x_ + 2 < x2 - 2 * u:
+                again_.add((X0 + x_ + 2, y1))
+                boxes.insert(k_ + 1, (X0 + x_ + 2, y1, x2, y2, sc, kind))
+                continue
             tex = vectors.plain(vectors.tidy(tex))
-            vec_ = vectors.sure(tex, ink) or dk_ is not None and vectors.sure(tex, dk_[Y0:Y1, X0:X1] & (cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0))
+            vec_ = vectors.sure(tex, ink, crop.min(2)) or dk_ is not None and vectors.sure(tex, dk_[Y0:Y1, X0:X1] & (cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0))
         if r"\beta" in tex:
             import formula
             tex = formula.greek(tex)
@@ -8708,6 +8713,8 @@ def place_formulas(flat, labels, u, stats, seen=None):
         if tex.count("\\,") > 1:                          # 등호 둘레마다 \\,를 넣어 'y  =  x²'으로 벌어지던 것(1061)
             cands.append(re.sub(r"\s*\\,\s*", " ", t2 or tex).strip())
 
+        if "\\!" in tex:                                    # 기호마다 좁히기를 붙여 'p⃗ = a⃗ + …'가 실제보다 짧게 그려졌다(1065)
+            cands.append(re.sub(r"\s*\\!\s*", " ", t2 or tex).strip())
         if "\\scriptstyle" in tex and "\\begin" not in tex:   # 제 크기인 것을 작은 글씨로 읽곤 한다((r > 0, …), 1064)
             cands.append(re.sub(r"\\script(?:script)?style\s*", "", t2 or tex))
 
@@ -8782,6 +8789,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
             hw = hand_share(flat, (X0, Y0, X1, Y1), ink)
             ok = hw < 0.4
         prose_ = math_rows.prose(tex)                      # 영어 낱말뿐이면 글이다
+        prose_ = prose_ or vec_ and "\\fbox" in tex        # 배지를 떼어 내지 못했다
         ok, vec_ = ok and not prose_, vec_ and ok and not prose_
         loose = None
         if not ok and not prose_ and kind != "script" and n_sym >= 7 and score >= 0.7 and sc >= 0.6 and "\\begin" not in tex and han <= 2:      # 간격이 쌓여 어긋난 긴 식(1064)
