@@ -292,6 +292,10 @@ def run(texts, faces, gray, S):
 
         def score(t, k):
             q = val(t, t["c"].get(k) or pair[k][0])
+            ws = {(t["c"].get(j) or pair[j][0]).weight >= 600 for j in fam}
+            if q is not None and len(ws) == 2 and t["n"] >= 8 and not t["white"]:
+                # 번진 글은 어느 글꼴이든 굵은 판이 더 맞는다: 굵은 명조와 보통 고딕을 견주면 명조가 이긴다(신문 2면의 고딕 본문, 1065) → 가족은 가장 잘 맞는 굵기끼리 견준다
+                q = max((v for v in (val(t, fc) for fc in pair[k]) if v), key=lambda v: v[0]["score"])
             return None if q is None else q[0]["score"] - (0.0 if k == (tags if t["tag"] else lead) else 0.012 + 0.02 / math.sqrt(t["n"]))
         for t in g:
             t["s"] = {k: v for k, v in ((k, score(t, k)) for k in fam) if v is not None}

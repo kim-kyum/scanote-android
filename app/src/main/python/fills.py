@@ -811,6 +811,92 @@ def blurry(unread, texts, flat, u, S, others=(), graphs=()):
     return out
 
 
+def untangle(unread, shapes, rules, flat, u):
+    """못 읽은 글 덩어리에 딸려 간 긴 줄을 떼어 제 색의 줄로 둔다(신문의 빨간 줄이 오른쪽만 검게 됐다, 1065).
+    남은 글은 멀리 떨어진 것끼리 나눈다('소나무 … 목련 … 수리'). 떼어 낸 줄의 수"""
+    import edit
+    H, W = flat.shape[:2]
+    n, out = 0, []
+    for g in unread:
+        I = [(e, edit.bbox(e, W, H)) for e in g.get("items") or []]
+        bar = [(e, b) for e, b in I if b[2] - b[0] > max(0.12 * W, 25 * (b[3] - b[1])) and b[3] - b[1] < 10 * u]
+        if g.get("type") != "group" or not bar:
+            out.append(g)
+            continue
+        for e, b in bar:
+            n += 1
+            lies = lambda q: q[0] <= b[0] + 3 * u and q[2] >= b[2] - 3 * u and q[1] <= b[1] + 3 * u and q[3] >= b[3] - 3 * u and q[3] - q[1] < 4 * (b[3] - b[1]) + 4 * u
+            if any(lies(edit.bbox(q, W, H)) for L in (shapes, rules) for q in L):
+                continue                                        # 그 줄은 이미 그려져 있다
+            p = flat[int(b[1]):int(b[3]) + 1, int(b[0]):int(b[2]) + 1]
+            core = p[np.arange(len(p)) == p.astype(int).sum(2).mean(1).argmin()].reshape(-1, 3)
+            e["bgr"] = np.median(core, axis=0).astype(np.uint8)
+            shapes.append(e)
+        I = sorted(((e, b) for e, b in I if not any(e is q for q, _ in bar)), key=lambda q: q[1][0])
+        if not I:
+            continue
+        y0, y1 = int(min(b[1] for _, b in I)), int(np.ceil(max(b[3] for _, b in I)))
+        h, ink = y1 - y0, np.nonzero(flat[y0:y1 + 1].min(2).min(0) < 228)[0]
+        while I:
+            k, end = 1, I[0][1][2]
+            while k < len(I) and I[k][1][0] - end < 3 * h:
+                end = max(end, I[k][1][2])
+                k += 1
+            part, I = I[:k], I[k:]
+            x0, x1 = int(part[0][1][0]), int(np.ceil(end))
+            for x in ink[ink > x1]:                             # 옅어서 윤곽이 안 잡힌 글자까지('목련'의 점만 남았다)
+                if x - x1 > h or I and x >= I[0][1][0]:
+                    break
+                x1 = int(x)
+            out.append({**g, "items": [e for e, _ in part], "ocr": "", "box": [x0, y0, x1, y1]})
+    unread[:] = out
+    return n
+
+
+def poor(unread, pools, others, readable, flat, u, S):
+    """못 읽은 글을 따라 그린 것이 스캔과 덜 닮았으면(획이 끊기거나 빠졌다) 스캔 그대로 둔다. 새 사진 상자들 [(x, y, w, h)].
+    실제 쪽들에서 온전한 윤곽은 0.95를 넘고, 끊긴 것은 0.92 아래였다(1065). pools: 함께 그려지는 도형 목록들, others: 그 밖의 그려지는 것, readable: 읽은 글·식"""
+    import edit
+    H, W = flat.shape[:2]
+    if not unread:
+        return []
+    g = cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY)
+    r = cv2.cvtColor(S.render([e for L in pools for e in L] + list(unread) + list(others) + list(readable), W, H)[..., :3], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    T, out, gone = [edit.bbox(t, W, H) for t in readable], [], set()
+    over = lambda a, b: max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    for e in unread:
+        x0, y0, x1, y1 = [int(v) for v in (e.get("box") or edit.bbox(e, W, H))]
+        h = y1 - y0
+        if not 10 * u < h < 60 * u or x1 - x0 < 1.4 * h or any(over(b, (x0, y0, x1, y1)) > 0.02 * h * (x1 - x0) for b in T):
+            continue
+        row = np.nonzero((g[max(0, y0):y1 + 1] < 228).any(0))[0]
+        for x in row[row < x0][::-1]:
+            if x0 - x > 0.5 * h:
+                break
+            x0 = int(x)
+        for x in row[row > x1]:
+            if x - x1 > 0.5 * h:
+                break
+            x1 = int(x)
+        if any(over(b, (x0, y0, x1, y1)) > 0 for b in T):
+            x0, x1 = int(e["box"][0]), int(e["box"][2])
+        a, b = g[max(0, y0):y1 + 1, max(0, x0):x1 + 1].astype(np.float32), r[max(0, y0):y1 + 1, max(0, x0):x1 + 1]
+        if a.size < 80 or a.std() < 4:
+            continue
+        like = max(float(np.corrcoef(cv2.GaussianBlur(b, (0, 0), s).ravel(), a.ravel())[0, 1]) for s in (0.4, 0.7, 1.0, 1.5)) if b.std() > 0 else 0.0
+        if like > 0.93:
+            continue
+        m = int(round(2 * u))
+        q = max(0, x0 - m), max(0, y0 - m), min(W, x1 + m), min(H, y1 + m)
+        gone.add(id(e))
+        out.append((q[0], q[1], q[2] - q[0], q[3] - q[1]))
+    inside = lambda b: any(q[0] <= b[0] + 2 and q[1] <= b[1] + 2 and b[2] <= q[0] + q[2] + 2 and b[3] <= q[1] + q[3] + 2 for q in out)
+    unread[:] = [e for e in unread if id(e) not in gone]
+    for L in list(pools) + [unread]:
+        L[:] = [e for e in L if "table" in e or e.get("_in_cell") or not inside(edit.bbox(e, W, H))]
+    return out
+
+
 def softness(raw, texts, u, W, H):
     """그림이 바로 옆 글자보다 몇 배 흐린가를 재는 함수를 돌려준다(1061, 사용자: "해상도가 낮으면 그냥 냅둬야 할 가능성이 높잖아. 그래프는 아닐 수 있지만").
     실제 스캔에서 사진 1.14~4.3배, 그래프·표 1.0배 아래, 회색으로 칠한 도형 1.0~2.0배 → 이것만으로 정하지 말고 무게로만 쓴다.

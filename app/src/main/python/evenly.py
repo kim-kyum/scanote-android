@@ -687,6 +687,24 @@ def faces(texts, flat, S):
         if kind:
             G.setdefault((kind, np.ptp(np.asarray(e["bgr"], int)) >= 30), []).append(e)
             ink[id(e)] = k
+    seen, bolds = {}, [k for (_, w), k in wt.items() if w >= 600 and not S.is_serif(k)][:3]
+
+    def fake(z):
+        """잉크는 보통인데 굵은 명조로 잡힌 줄들: 같은 굵기의 고딕으로 그려도 그만큼 맞으면 흐려서 잘못 고른 것이다(신문 오른쪽 단, 1065)"""
+        import facefix
+        long = sorted((q for q in z if _n(q) >= 6), key=lambda q: -_n(q))[:7]
+        key = tuple(id(q) for q in long)
+        if key not in seen:
+            D = []
+            for q in long:
+                f = facefix._fit(q, gray, S)
+                if f is None:
+                    continue
+                a, B_ = f.fine(q["face"]), [v for v in (f.fine(k) for k in {k.label: k for k in (base, *bolds)}.values()) if v]
+                if a and B_:
+                    D.append(max(v["score"] for v in B_) - a["score"])
+            seen[key] = len(D) >= 3 and float(np.median(D)) > -0.01
+        return seen[key]
     n = 0
     for (kind, _), g_ in G.items():
         done = set()
@@ -695,8 +713,10 @@ def faces(texts, flat, S):
                 continue
             z = [q for q in g_ if abs(q["size"] / e["size"] - 1) < 0.14]
             sf = [q for q in z if S.is_serif(q["face"])]
+            if kind == "보통" and len(sf) >= 12 and fake([q for q in sf if q["face"].weight >= 600]):
+                sf = [q for q in sf if q["face"].weight < 600]
             if 12 <= len(sf) <= len(z) - 12:                # 명조 제목이 열두 줄 넘게 섞여 있으면 고딕 본문과는 다른 무리다
-                z = sf if S.is_serif(e["face"]) else [q for q in z if not S.is_serif(q["face"])]
+                z = sf if any(q is e for q in sf) else [q for q in z if not S.is_serif(q["face"])]
             c, m = {}, {}
             for q in z:
                 c[q["face"].label] = c.get(q["face"].label, 0) + 1
@@ -723,6 +743,15 @@ def faces(texts, flat, S):
                 q = _worn(e, m[top])
                 to = size if abs(q["size"] / size - 1) < 0.07 else q["size"]
                 _put(e, m[top], to)
+                n += 1
+    if any(seen.values()):                                 # 잉크를 못 가린 줄도 같은 단의 위아래를 따른다
+        for e in [e for e in L if S.is_serif(e["face"]) and e["face"].weight >= 600 and ink.get(id(e), 1.0) < 1.32]:
+            mate = [q for q in L if q is not e and abs(q["size"] / e["size"] - 1) < 0.14 and abs(q["y"] - e["y"]) < 12 * e["size"]
+                    and min(edit._right(q), edit._right(e)) - max(q["x"], e["x"]) > 0.5 * min(edit._right(q) - q["x"], edit._right(e) - e["x"])]
+            own = [q for q in mate if q["face"] is base]
+            if len(own) >= 5 and len(own) >= 0.6 * len(mate):
+                size, w = float(np.median([q["size"] for q in own])), _worn(e, base)
+                _put(e, base, size if abs(w["size"] / size - 1) < 0.07 else w["size"])
                 n += 1
     # 같은 이름표('우수상'·'동상')나 한 세로줄에 선 짧은 이름표는 굵기가 같다
     tag = [e for e, _ in X if _n(e) <= 5 and id(e) in ink]

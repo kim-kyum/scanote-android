@@ -12190,6 +12190,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         for x, y, w, h in fills.give_up(shapes, illus, unread, texts, flat, u, sys.modules[__name__], raw):
             images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=scanned(flat[y:y + h, x:x + w].copy(), x, y), alpha=np.full((h, w), 255, np.uint8)))
             log(f"    도형으로 되살리지 못한 그림 {w}×{h}을 사진으로")
+        n_ = fills.untangle(unread, shapes, rules, flat, u)
+        if n_:
+            log(f"    못 읽은 글에 딸려 간 긴 줄 {n_}개를 떼어 제 색으로")
         hold_ = [e for e in unread if any(b["fill"] is not None and badge.inside(b, e["box"]) for b in pills)]    # 칠한 이름표 속 글은 스캔 조각을 얹지 않는다
         unread[:] = [e for e in unread if not any(e is q for q in hold_)]
         n_ = fills.blurry(unread, texts, raw, u, sys.modules[__name__], (shapes, illus), [edit.bbox(g_, W, H) for g_ in illus if g_["type"] == "group" and len(g_["items"]) >= 4])
@@ -12514,6 +12517,11 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         import lastlook
         for x_, y_, w_, h_, k_ in lastlook.run(texts, maths, images, shapes, illus, unread, rules, flat, u, sys.modules[__name__], scanned, hand):
             log(f"    스캔과 다르게 그려진 그림 {w_}×{h_}({100 * k_:.0f}%)을 사진으로")
+        n_ = fills.poor(unread, [shapes, illus], list(images) + list(rules), texts + maths, flat, u, sys.modules[__name__])
+        for x, y, w, h in n_:
+            images.append(dict(type="image", id=f"photo-{len(images) + 1}", x=x, y=y, bgr=flat[y:y + h, x:x + w].copy(), alpha=np.full((h, w), 255, np.uint8), _blur=True))
+        if n_:
+            log(f"    따라 그린 획이 끊긴 못 읽은 글 {len(n_)}줄은 스캔 그대로")
     except Exception as e:
         log(f"    ! 그림 마지막 검사 실패({type(e).__name__}: {str(e)[:120]})")
     try:
