@@ -39,6 +39,7 @@ class LibraryActivity : Activity(), Engine.Listener {
     private var cols = 3
     private lateinit var updBar: LinearLayout
     private lateinit var updText: TextView
+    private lateinit var updTank: Ui.Tank
     private lateinit var updBtn: android.widget.Button
     private val adapter = DocAdapter()
     private val thumbs = HashMap<String, Bitmap?>()
@@ -58,6 +59,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         Engine.resume(this)
         Outbox.kick(this)
         handleShare(intent)
+        if (savedInstanceState == null) handleUpdate(intent)
         // 알림 허용(안드로이드 13부터): 다른 앱을 쓰는 동안 '변환 중 n쪽 남음'을 보여 주려고 한 번만 묻는다(거절해도 변환은 이어진다)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
@@ -97,7 +99,8 @@ class LibraryActivity : Activity(), Engine.Listener {
         updText = Ui.text(ctx, "", 14f)
         updBtn = Ui.button(ctx, "업데이트", 1) { Updater.start(this) }
         updBar = Ui.row(ctx).apply {
-            background = Ui.round(Ui.SURFACE, Ui.dp(ctx, 16f))
+            updTank = Ui.Tank(Ui.SURFACE, Ui.KEY_PALE, Ui.dp(ctx, 16f))
+            background = updTank
             setPadding(Ui.dpi(ctx, 16), Ui.dpi(ctx, 8), Ui.dpi(ctx, 8), Ui.dpi(ctx, 8))
             addView(updText, Ui.lp(0, -2, 1f))
             addView(updBtn)
@@ -236,15 +239,19 @@ class LibraryActivity : Activity(), Engine.Listener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShare(intent)
+        handleUpdate(intent)
     }
 
     private fun showUpdate() {
         val i = Updater.info
         updBar.visibility = if (i == null) View.GONE else View.VISIBLE
         if (i == null) return
-        updText.text = "새 버전 ${i.code} (${i.size / 1_000_000}MB)"
+        val going = Updater.percent >= 0
+        updText.text = Updater.line
         updBtn.text = Updater.label
-        updBtn.isEnabled = Updater.percent < 0
+        updBtn.isEnabled = !going
+        updBtn.background.alpha = if (going) 0 else 255      // 받는 동안은 단추가 아니라 몇 퍼센트인지 보이는 글자
+        updTank.to(if (going) Updater.frac else 0f)
     }
 
     override fun onResume() {
@@ -254,6 +261,7 @@ class LibraryActivity : Activity(), Engine.Listener {
         window.decorView.removeCallbacks(tick); window.decorView.postDelayed(tick, 200)
         refresh()
         Updater.onChange = { showUpdate() }
+        Updater.front = this
         showUpdate()
         Updater.resume(this)
     }
@@ -261,6 +269,7 @@ class LibraryActivity : Activity(), Engine.Listener {
     override fun onPause() {
         super.onPause()
         Updater.onChange = null
+        Updater.front = null
         Engine.removeListener(this)
         window.decorView.removeCallbacks(tick)
     }
@@ -308,6 +317,13 @@ class LibraryActivity : Activity(), Engine.Listener {
     }
 
     /** 다른 앱(갤러리 등)의 '공유'로 받은 사진 → 새 묶음 */
+    /** '다 받았어요' 알림을 눌러 들어왔으면 바로 설치(또는 이어 받기) */
+    private fun handleUpdate(i: Intent?) {
+        if (i?.getBooleanExtra(Updater.EXTRA_GO, false) != true) return
+        i.removeExtra(Updater.EXTRA_GO)
+        Updater.go = true
+    }
+
     private fun handleShare(i: Intent?) {
         if (i == null) return
         val uris = ArrayList<Uri>()

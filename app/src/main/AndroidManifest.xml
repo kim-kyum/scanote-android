@@ -73,6 +73,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 새 버전 받기: 앱을 나가도 이어 받는다(Updater.kt) -->
+        <service
+            android:name=".UpdateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- 변환 일꾼(Crew.kt): 쪽마다 따로 프로세스에서 -->
         <service android:name=".Worker$One" android:process=":w1" android:exported="false" />
         <service android:name=".Worker$Two" android:process=":w2" android:exported="false" />

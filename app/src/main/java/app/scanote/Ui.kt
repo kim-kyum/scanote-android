@@ -110,6 +110,44 @@ object Ui {
         moveTo(l, t); lineTo(r, t); lineTo(r, b - c); lineTo(r - c, b); lineTo(l, b); close()
     }
 
+    /** 칸의 바탕이 왼쪽부터 차오르는 칸(앱 업데이트, 1066 사용자: "뒤에 바가 차는 것"). [to]로 갈 곳만 알려 주면 부드럽게 따라간다. 음수면 비운다 */
+    class Tank(private val fill: Int, private val water: Int, private val rad: Float) : android.graphics.drawable.Drawable() {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val path = android.graphics.Path()
+        private var goal = 0f
+        private var shown = 0f
+        private var last = 0L
+
+        fun to(f: Float) {
+            if (f < 0f || f < shown) shown = f.coerceIn(0f, 1f)     // 비우거나 처음부터 다시 받을 때는 바로
+            goal = f.coerceIn(0f, 1f); last = 0L
+            invalidateSelf()
+        }
+        override fun onBoundsChange(b: android.graphics.Rect) {
+            val c = minOf(rad, b.width() / 2f, b.height() / 2f)
+            path.reset(); path.addRoundRect(android.graphics.RectF(b), c, c, android.graphics.Path.Direction.CW)
+        }
+        override fun draw(cv: android.graphics.Canvas) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = if (last == 0L) 16L else (now - last).coerceIn(0, 100)
+            last = now
+            shown += (goal - shown) * (1 - kotlin.math.exp(-dt / 250f))
+            if (goal - shown < 0.0005f) shown = goal
+            p.color = fill; cv.drawPath(path, p)
+            if (shown > 0f) {
+                // 둥근 칸과 같은 테두리에 맞춰 자른다: 잘라 낸 자리도 매끈하게(clipPath는 계단이 진다)
+                val w = android.graphics.Path().apply { addRect(bounds.left.toFloat(), bounds.top.toFloat(), bounds.left + bounds.width() * shown, bounds.bottom.toFloat(), android.graphics.Path.Direction.CW) }
+                w.op(path, android.graphics.Path.Op.INTERSECT)
+                p.color = water; cv.drawPath(w, p)
+            }
+            if (shown != goal) invalidateSelf()
+        }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) { p.colorFilter = cf }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
     /** 누르는 동안 살짝 어두워지게 */
     fun <T : View> press(v: T): T = v.apply {
         foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x24808080), null, Box(Color.WHITE, dp(context, 12f)))
