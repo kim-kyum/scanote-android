@@ -78,6 +78,9 @@
         <service android:name=".Worker$Two" android:process=":w2" android:exported="false" />
         <service android:name=".Worker$Three" android:process=":w3" android:exported="false" />
 
+        <!-- 모델을 GPU·NPU에 넘겨도 되는지 겨뤄 보는 곳(Chip.kt) -->
+        <service android:name=".ChipTest" android:process=":chip" android:exported="false" />
+
         <service
             android:name=".Outbox$SendJob"
             android:permission="android.permission.BIND_JOB_SERVICE"

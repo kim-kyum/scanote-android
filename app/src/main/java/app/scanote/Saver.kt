@@ -282,7 +282,7 @@ object Saver {
             val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             z.write(("앱 ${pi.versionName}\n" +
                 "기기 ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n" +
-                "메모리 페이지 ${android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)} B\n").toByteArray())
+                "메모리 페이지 ${android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)} B\n" + Chip.report(ctx)).toByteArray())
             z.closeEntry()
         }
     }

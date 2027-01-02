@@ -58,6 +58,7 @@ class ScanCameraActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)      // 종이를 바꿔 놓는 사이에 화면이 꺼지지 않게(1065)
         Ui.applyTheme(this)
         window.statusBarColor = Color.BLACK
         auto = Settings.autoShoot(this)
@@ -434,12 +435,17 @@ class ScanCameraActivity : ComponentActivity() {
     private fun onSaved(f: File) {
         busy = false
         shots.add(f.absolutePath)
+        // 찍는 동안에도 앞 장부터 바로 변환한다: 카메라를 닫을 때 한꺼번에 넘기면 그때까지 아무것도 시작하지 못했다(1065, 사용자)
+        if (live) writer.execute {
+            val d = Store.get(this, intent.getStringExtra(EXTRA_DOC)!!)
+            try { Shots.add(this, d!!, f); added++ } catch (_: Throwable) { left.add(f.absolutePath) }
+        } else left.add(f.absolutePath)
         lastShotAt = System.currentTimeMillis()
         lastShotQuad = overlay.quad?.copyOf()
         recent.clear()
         if (part) { finishWithShots(); return }
         updateCount()
-        hint.text = "${shots.size}장 찍음. 다음 장을 놓으세요"
+        hint.text = if (live && shots.size == 1) "앞 장은 바로 변환해요. 다음 장을 놓으세요" else "${shots.size}장 찍음. 다음 장을 놓으세요"
     }
 
     private fun shoot() {
@@ -512,9 +518,24 @@ class ScanCameraActivity : ComponentActivity() {
 
     private fun finishWithShots() {
         if (shots.isEmpty()) { setResult(RESULT_CANCELED); finish(); return }
-        setResult(RESULT_OK, Intent().putStringArrayListExtra(EXTRA_FILES, shots))
-        finish()
+        if (leaving) return
+        leaving = true
+        writer.execute {                   // 마지막 장을 쪽으로 넣는 일까지 끝나고 돌아간다
+            runOnUiThread {
+                setResult(RESULT_OK, Intent().putStringArrayListExtra(EXTRA_FILES, ArrayList(left)).putExtra(EXTRA_ADDED, added))
+                finish()
+            }
+        }
     }
+
+    // 찍는 대로 문서에 넣기. 메모리가 적어 앱 안에서 변환하는 기기는 카메라와 함께 돌리지 않는다
+    private val live by lazy { !part && intent.hasExtra(EXTRA_DOC) && Crew.size(this) > 0 }
+    private val left = java.util.Collections.synchronizedList(ArrayList<String>())
+    @Volatile private var added = 0
+    private var leaving = false
+
+    override fun onStart() { super.onStart(); Engine.shooting(this, true) }
+    override fun onStop() { Engine.shooting(this, false); super.onStop() }
 
     @Deprecated("framework API")
     override fun onBackPressed() = finishWithShots()
@@ -584,6 +605,9 @@ class ScanCameraActivity : ComponentActivity() {
         /** 카메라 화면은 늘 어둡게: 아이콘 다크 모드판처럼 짙은 회색 + 베이지 펜 */
         val CAM_INK = 0xFFF7F5F0.toInt()
         const val EXTRA_FILES = "files"
+        /** 찍는 대로 쪽을 넣을 문서, 그렇게 넣은 수 */
+        const val EXTRA_DOC = "doc"
+        const val EXTRA_ADDED = "added"
         /** 있으면 한 부분만 다시 찍기: 그 부분의 지금 모습(그림 파일) */
         const val EXTRA_PART = "part"
         private const val PART_HINT = "종이를 손으로 펴고, 이 부분이 화면에 가득 차게 가까이 대 주세요"

@@ -148,6 +148,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     override fun onDestroy() {
         super.onDestroy()
+        // 카메라 앱이 갑자기 꺼지면 안드로이드가 이 화면까지 결과 없이 닫는다: 쪽이 하나도 없는 문서를 남기지 않는다(1065)
+        if (isFinishing && ::doc.isInitialized && intent.getStringExtra(EXTRA_START) == START_CAMERA && doc.pages.isEmpty() && Store.isAutoTitle(doc.title)) Store.delete(this, doc)
         if (::pageView.isInitialized) pageView.release()
         thumbPool.shutdown()
     }
@@ -876,6 +878,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         } catch (_: Exception) { Ui.toast(this, "스캔 그림을 읽지 못했어요"); return }
         // 카메라에 가 있는 동안 이 화면이 닫혔다 다시 열려도 이어지게
         getPreferences(MODE_PRIVATE).edit().putString("part", p.id + "|" + b.joinToString(",")).apply()
+        if (!Settings.silentShot(this)) {
+            Ui.toast(this, "종이를 펴고, 고른 부분이 화면에 가득 차게 찍어 주세요")
+            takeSystemPhoto(REQ_PART_PHONE)
+            return
+        }
         startActivityForResult(Intent(this, ScanCameraActivity::class.java).putExtra(ScanCameraActivity.EXTRA_PART, thumb.path), REQ_PART)
     }
 
@@ -1611,16 +1618,35 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
     }
 
-    /** 스캔 전용 카메라(실시간 종이 찾기·자동 찍기·여러 장). 쓸 수 없으면 기기의 카메라 앱으로. */
+    /**
+     * 스캔 전용 카메라(실시간 종이 찾기·자동 찍기·여러 장). '소리 없이 찍기'를 끄면 휴대폰의 기본 카메라를 연다:
+     * 앱 안에서 셔터만 누르면 제조사의 보정(여러 장 합성·선명하게 하기)을 받지 못해 화질이 그대로였다(1065, 사용자)
+     */
     private fun takePhoto() {
+        if (!Settings.silentShot(this)) { takeSystemPhoto(); return }
         try {
-            startActivityForResult(Intent(this, ScanCameraActivity::class.java), REQ_SCAN)
+            startActivityForResult(Intent(this, ScanCameraActivity::class.java).putExtra(ScanCameraActivity.EXTRA_DOC, doc.id), REQ_SCAN)
         } catch (e: Exception) {
             takeSystemPhoto()
         }
     }
 
-    private fun takeSystemPhoto() {
+    private var askedFor = 0
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_ALLOW) return
+        if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) takeSystemPhoto(if (askedFor == 0) REQ_CAMERA else askedFor)
+        else { Ui.toast(this, "휴대폰 설정에서 Scanote의 카메라 권한을 켜면 찍을 수 있어요"); dropIfEmpty() }
+    }
+
+    private fun takeSystemPhoto(request: Int = REQ_CAMERA) {
+        // 카메라 권한을 쓰는 앱은 그 권한이 있어야 기본 카메라도 부를 수 있다
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            askedFor = request
+            requestPermissions(arrayOf(android.Manifest.permission.CAMERA), REQ_ALLOW)
+            return
+        }
         val f = File(File(cacheDir, "camera").apply { mkdirs() }, "shot_${System.currentTimeMillis()}.jpg")
         pendingPhoto = f
         getPreferences(MODE_PRIVATE).edit().putString("pendingPhoto", f.absolutePath).apply()
@@ -1628,7 +1654,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             .putExtra(MediaStore.EXTRA_OUTPUT, Ui.uriFor(this, f))
             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
-            startActivityForResult(i, REQ_CAMERA)
+            startActivityForResult(i, request)
         } catch (e: Exception) {
             Ui.toast(this, "카메라 앱을 열 수 없어요")
             dropIfEmpty()
@@ -1665,8 +1691,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun addPhoto(f: File) {
-        val p = Store.addPage(doc, f)
-        Engine.enqueue(this, doc, p)
+        Shots.add(this, doc, f)
         refreshStrip()
         showPage(doc.pages.size - 1)
     }
@@ -1701,36 +1726,15 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             }
             REQ_SCAN -> {
                 if (resultCode == RESULT_FIRST_USER) { takeSystemPhoto(); return }   // 카메라 권한이 없거나 열 수 없음
-                val files = data?.getStringArrayListExtra(ScanCameraActivity.EXTRA_FILES)
-                if (resultCode != RESULT_OK || files.isNullOrEmpty()) { dropIfEmpty(); return }
-                for (path in files) {
-                    val f = File(path)
-                    if (f.exists() && f.length() > 0) {
-                        val p = Store.addPage(doc, f)
-                        // 무음 찍기의 이어 찍은 장들(대표_b1.jpg …) → 쪽 폴더의 burst_1.jpg …(엔진이 겹쳐 잡음을 줄인다)
-                        // (손실 없는 원본 대표_bK.yuv → burst_K.yuv. 엔진이 합친 뒤 merged.jpg 하나만 남기고 지운다)
-                        for (k in 0..31) for (ext in arrayOf("yuv", "jpg")) {
-                            val b = File(f.parentFile, f.nameWithoutExtension + "_b$k.$ext")
-                            if (!b.exists()) continue
-                            val dst = File(p.dir(doc), "burst_$k.$ext")
-                            if (!b.renameTo(dst)) { b.copyTo(dst, overwrite = true); b.delete() }
-                        }
-                        // 카메라 화면에 보였던 종이 사각형 → quad.txt(엔진이 이 사각형대로 자르는 것을 바탕으로 삼는다)
-                        File(f.parentFile, f.nameWithoutExtension + "_quad.txt").let { qf ->
-                            if (qf.exists()) { qf.copyTo(File(p.dir(doc), "quad.txt"), overwrite = true); qf.delete() }
-                        }
-                        // 초점을 두 군데 맞춰 찍었으면 둘째 초점의 첫 장 번호 → focus.txt
-                        File(f.parentFile, f.nameWithoutExtension + "_focus.txt").let { ff ->
-                            if (ff.exists()) { ff.copyTo(File(p.dir(doc), "focus.txt"), overwrite = true); ff.delete() }
-                        }
-                        Engine.enqueue(this, doc, p)
-                        f.delete()
-                    }
-                }
+                val files = data?.getStringArrayListExtra(ScanCameraActivity.EXTRA_FILES) ?: arrayListOf()      // 아직 쪽으로 넣지 못한 것
+                val count = files.size + (data?.getIntExtra(ScanCameraActivity.EXTRA_ADDED, 0) ?: 0)            // 찍는 동안 이미 넣은 것
+                if (resultCode != RESULT_OK || count == 0) { dropIfEmpty(); return }
+                for (path in files) File(path).let { if (it.exists() && it.length() > 0) Shots.add(this, doc, it) }
                 refreshStrip()
                 showPage(doc.pages.size - 1)
-                Ui.toast(this, "${files.size}쪽을 넣었어요. 변환은 뒤에서 이어져요")
+                Ui.toast(this, "${count}쪽을 넣었어요. 변환은 뒤에서 이어져요")
             }
+            REQ_PART_PHONE -> pendingPhoto?.takeIf { resultCode == RESULT_OK && it.length() > 0 }?.let { Shots.shrink(it); gotPart(it) }
             REQ_PART -> data?.getStringArrayListExtra(ScanCameraActivity.EXTRA_FILES)?.firstOrNull()?.let { File(it) }
                 ?.takeIf { resultCode == RESULT_OK && it.length() > 0 }?.let { gotPart(it) }
             REQ_PDF -> {
@@ -1928,6 +1932,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         const val REQ_IMPORT = 2
         const val REQ_PDF = 3
         const val REQ_SCAN = 4
+        const val REQ_ALLOW = 41
+        const val REQ_PART_PHONE = 42
         const val REQ_INSERT = 5
         const val REQ_PART = 6
         val MODES = listOf(Triple(PageView.Mode.VECTOR, R.drawable.ic_format_shapes, "변환본 보기"),

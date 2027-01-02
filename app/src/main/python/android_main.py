@@ -13,6 +13,8 @@ import cv2
 
 import scan2svg as S
 
+cv2.setNumThreads(2)      # 여러 쪽을 함께 바꿀 때 쪽마다 코어 수만큼 스레드를 만들었다. 늘려도 빨라지지 않는다(1065에 잼)
+
 
 class Stopped(BaseException):
     """사용자가 멈추었거나 너무 오래 걸려 앱이 멈춘 변환. Exception이 아니어야 중간의 except Exception에 걸리지 않는다"""

@@ -4,6 +4,7 @@
 scan2svg가 그려 보고 원본과의 겹침으로 정한다. 모델 실행은 math_ocr의 runner(PC: LocalRunner, 앱: DeviceRunner)에 맡긴다.
 """
 import difflib
+import hashlib
 import os
 
 import cv2
@@ -66,11 +67,25 @@ def blend(v, w):
 class LineReader:
     def __init__(self, runner, model_dir):
         self.r = runner
+        self.seen, self.asked = {}, [0, 0]                 # 읽은 줄, [새로 읽은 수, 기억에서 꺼낸 수]
         self.two = os.path.exists(os.path.join(str(model_dir), BLURRY + ".onnx"))
         with open(os.path.join(str(model_dir), MODEL + "_dict.txt"), encoding="utf-8") as fp:
             self.table = [""] + fp.read().split("\n") + [" "]   # 0번은 CTC의 '빈칸 없음', 끝은 띄어쓰기
 
     def read(self, soft):
+        """같은 그림은 한 번만 읽는다(1065): 여러 단계가 같은 줄을 같은 상자로 거듭 읽는다"""
+        key = (soft.shape, hashlib.blake2b(np.ascontiguousarray(soft), digest_size=12).digest())
+        if key not in self.seen:
+            self.asked[0] += 1
+            if len(self.seen) >= 1500:
+                self.seen.clear()
+            self.seen[key] = self._twice(soft)
+        else:
+            self.asked[1] += 1
+        v = self.seen[key]                                 # 부른 쪽이 고쳐 쓸 수 있어 베껴서 준다
+        return dict(v, words=list(v["words"]), chars=list(v["chars"]), probs=list(v["probs"]), alts=[list(a) for a in v["alts"]])
+
+    def _twice(self, soft):
         v = self._read(soft, MODEL)
         if self.two and sum("가" <= c[0] <= "힣" for c in v["chars"]) >= 2 and sharpness(soft) < SOFT:
             v = blend(v, self._read(soft, BLURRY))

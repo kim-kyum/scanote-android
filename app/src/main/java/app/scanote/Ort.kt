@@ -64,15 +64,30 @@ object Ort {
     private val mapLock = Any()
 
     private fun session(ctx: Context, name: String): OrtSession = synchronized(mapLock) { sessions.getOrPut(name) {
+        val path = File(modelDir(ctx), "$name.onnx").absolutePath
+        if (Chip.use(ctx, name)) try {
+            return@getOrPut env.createSession(path, Chip.options(name)).also { given.add(name) }
+        } catch (e: Throwable) {
+            Chip.giveUp(ctx, name, "준비 못 함: $e")
+        }
+        env.createSession(path, plain(ctx, name))
+    } }
+
+    private val given = java.util.Collections.synchronizedSet(HashSet<String>())      // GPU·NPU로 넘긴 모델
+
+    /** CPU로 돌리는 설정 */
+    fun plain(ctx: Context, name: String): OrtSession.SessionOptions {
         val opts = OrtSession.SessionOptions()
-        opts.setIntraOpNumThreads(if (Pipeline.lane > 0 && Crew.size(ctx) > 1) 3 else 4)
+        // 스레드가 다음 일을 기다리며 헛도는 것을 끈다: 답도 걸리는 시간도 같은데 CPU를 두 배로 썼다(1065에 잼: 47초 → 24초)
+        opts.addConfigEntry("session.intra_op.allow_spinning", "0")
+        opts.setIntraOpNumThreads(if (Pipeline.lane > 0 && Crew.size(ctx) > 1) 2 else 3)
         opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         if (name == "mfd" || name == "hand" || name == "unwarp") {   // 쪽마다 한 번만 도는 큰 모델: 쓴 메모리를 붙잡아 두지 않는다(메모리가 적은 기기에서 변환 중 앱이 꺼졌다)
             opts.setCPUArenaAllocator(false)
             opts.setMemoryPatternOptimization(false)
         }
-        env.createSession(File(modelDir(ctx), "$name.onnx").absolutePath, opts)
-    } }
+        return opts
+    }
 
     private fun readBuf(path: String): ByteBuffer {
         // 파일을 메모리에 옮기지 않고 그대로 비춰 쓴다(앱 메모리 한도가 작은 기기에서 손글씨 찾기가 빠졌다, 1061)
@@ -102,7 +117,17 @@ object Ort {
     fun run(ctx: Context, request: String): String =
         if (request.contains("\"model\": \"unwarp\"")) synchronized(unwarpLock) { exec(ctx, request) } else synchronized(this) { exec(ctx, request) }
 
-    private fun exec(ctx: Context, request: String): String = try {
+    private fun exec(ctx: Context, request: String): String {
+        val name = JSONObject(request).getString("model")
+        val r = if (name in given) Chip.watched(ctx, name) { once(ctx, request) } else once(ctx, request)
+        if (name !in given || !r.startsWith("{\"error\"")) return r
+        // 넘긴 모델이 돌다가 말썽이 났다: CPU로 바꿔 바로 다시
+        Chip.giveUp(ctx, name, r)
+        synchronized(mapLock) { sessions.remove(name)?.let { try { it.close() } catch (_: Exception) {} }; given.remove(name) }
+        return once(ctx, request)
+    }
+
+    private fun once(ctx: Context, request: String): String = try {
         val req = JSONObject(request)
         val sess = session(ctx, req.getString("model"))
         val ins = req.getJSONObject("inputs")
@@ -113,6 +138,7 @@ object Ort {
             if (spec.has("ref")) {
                 feeds[k] = kept[spec.getString("ref")] ?: throw IllegalStateException("없는 참조: " + spec.getString("ref"))
             } else {
+                if (spec.has("file")) Chip.keep(ctx, req.getString("model"), File(spec.getString("file")))
                 val t = tensor(spec)
                 owned.add(t)
                 feeds[k] = t

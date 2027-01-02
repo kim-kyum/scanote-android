@@ -9,6 +9,7 @@ import edit
 
 FIX = [
     (re.compile(r"(?<![\w)\]′'])[/∫ſ](?=[′']{0,2} ?\((?:[a-z]|[−-]?\d{1,2})\))"), "f"),
+    (re.compile(r"(?<![A-Za-z])j(?=f[′']{0,2} ?\()"), ""),      # 기운 f의 긴 꼬리를 한 번 더 읽은 것: 'jf(x)' (1065)
     (re.compile(r"(^|\d\. ?)[A-Za-z0-9] ?음(?=(?:은|과|의|을)? ?(?:그림|글|함수|표|중|물음|빈칸|설명|대화|조건|자료|식|곡선|수|두|어느|실험))"), r"\1다음"),
     (re.compile(r"\(단[.·]\s*(?=$|\S)"), "(단, "),
     (re.compile(r"(?<![A-Za-z])([a-z]) (?=[′']{1,2} ?\((?:[a-z]|[−-]?\d{1,2})\))"), r"\1"),      # 'f ′(x)'는 식으로 안 보여 본문 글꼴로 남았다
@@ -169,7 +170,12 @@ def points(texts, maths, font=None, S=None):
     return said
 
 
-HEAD = re.compile(r"\\(?:lnot|neg)(?![a-z])((?:\s|\\[!,;:]|~)*(?:\\cdot(?![a-z])|\.|,))?(?:\s|\\[!,;:]|~)*")
+_SP = r"(?:\s|\\[!,;:]|~)*"
+_DOT = "(" + _SP + r"(?:\\cdot(?![a-z])|\.|,))"
+_UP = lambda c: r"(?:\\(?:mathrm|text|mathbf|operatorname)\s*\{%s%s%s\}|%s)" % (_SP, c, _SP, c)
+HEADS = [("ㄱ", re.compile(r"\\(?:lnot|neg)(?![a-z])" + _DOT + "?" + _SP), "", "ㄴㄷ"),       # 보기 기호, 그것으로 읽힌 것, 위에 있을 기호, 아래에 있을 기호
+         ("ㄴ", re.compile("(?:" + _UP("L") + r"|\\(?:lfloor|llcorner|sqcup)(?![a-z]))" + _DOT + _SP), "ㄱ", "ㄷㄹ"),
+         ("ㄷ", re.compile("(?:" + _UP("C") + r"|\\(?:subset|sqsubset)(?![a-z]))" + _DOT + _SP), "ㄴㄱ", "ㄹ")]
 
 
 def heads(texts, maths, font=None, S=None):
@@ -180,7 +186,7 @@ def heads(texts, maths, font=None, S=None):
     import formula
     T = [e for e in texts if not e.get("rot")]
     for m in maths:
-        h = HEAD.match(str(m.get("latex", "")).strip())
+        mark, h, above, below = next(((k, r.match(str(m.get("latex", "")).strip()), a, b) for k, r, a, b in HEADS if r.match(str(m.get("latex", "")).strip())), ("", None, "", ""))
         if not h or not m.get("polys"):
             continue
         tex = m["latex"].strip()[h.end():]
@@ -192,21 +198,22 @@ def heads(texts, maths, font=None, S=None):
         # 앞의 두 획과 나머지 사이가 비어 있어야 한다
         if max(float(p[:, 0].max()) for p in P[:k]) > min(float(p[:, 0].min()) for p in P[k:]):
             continue
-        mate = [q for q in T if re.match(r"[ㄴㄷ] ?\.", q["text"].strip()) and 0 < q["y"] - m["ty"] < 9 * q["size"] and abs(q["x"] - left) < 0.7 * q["size"]]
+        mate = [q for q in T if re.match(r"[ㄱ-ㄹ] ?\.", q["text"].strip()) and abs(q["x"] - left) < 0.7 * q["size"]
+                and (q["text"].strip()[0] in below and 0 < q["y"] - m["ty"] < 9 * q["size"] or q["text"].strip()[0] in above and 0 < m["ty"] - q["y"] < 9 * q["size"])]
         if not mate:
             continue
-        b = min(mate, key=lambda q: q["y"])
-        if not b["face"].supports("ㄱ"):
+        b = min(mate, key=lambda q: abs(q["y"] - m["ty"]))
+        if not b["face"].supports(mark):
             continue
         new = {key: v for key, v in b.items() if key not in ("fit", "rest", "bid", "refs", "id")}
-        new.update(text="ㄱ.", x=b["x"], y=float(m["ty"]), wsp=0.0, fit=None)
+        new.update(text=mark + ".", x=b["x"], y=float(m["ty"]), wsp=0.0, fit=None)
         x = m["tx"] + min(float(p[:, 0].min()) for p in P[k:]) * s
         r = formula.make(tex, x, m["ty"], s * 100, font or m.get("font"), m["bgr"], S)
         if not r:
             continue
         m.update(r[0])
         texts.append(new)
-        said.append("¬· → ㄱ.")
+        said.append("식 앞의 " + mark + ".")
     return said
 
 

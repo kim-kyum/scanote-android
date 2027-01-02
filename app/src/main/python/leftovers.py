@@ -279,7 +279,8 @@ def letters(maths, texts, unread, faces, gray, u, W, H, font, S):
         for c in "abcdefghkmnpqrstuvxyz":
             q = variables.tight(it, c)
             hs = (q[3] - q[1]) / 200 * size
-            v.append((variables._match(r[0], it, c) - 0.6 * abs(np.log(hs / r[0].shape[0])), c, q))
+            off = float(np.log(hs / r[0].shape[0]))
+            v.append((variables._match(r[0], it, c) + (0.02 if c in "xy" else 0) - 0.6 * (off if off > 0 else max(0.0, -off - 0.22)), c, q))      # 흐린 글자는 둘레가 번져 조금 커 보인다(축의 x, 1065)
         v.sort(key=lambda k: -k[0])
         if v[0][0] < (0.8 if v[0][1] in "xyt" else 0.86) or v[0][0] - v[1][0] < 0.04:
             continue

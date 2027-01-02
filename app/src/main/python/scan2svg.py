@@ -96,8 +96,11 @@ def progress(frac, label=""):
             pass
 
 
-REREAD_BUDGET = 12.0  # 다시 읽기에 쓸 최대 시간(초)
-SCRIPT_BUDGET = 25  # 첨자 낱말 읽기에 쓰는 시간(초). 폰에서 하나에 0.5초쯤
+# 시간 한도는 안전장치로만 둔다(1065). 12초·10초로는 폰이 여러 쪽을 함께 바꿀 때 신문 여덟 쪽 가운데 여섯 쪽이 도중에 끊겨, 같은 쪽도 바쁠 때 더 나쁘게 나왔다.
+# 하는 일의 양은 줄 수·토막 수로 따로 막는다. 흐른 시간이 아니라 이 쪽(프로세스)이 쓴 CPU 시간으로 잰다: 다른 쪽이 함께 돌아도 결과가 같다
+_spent = time.process_time
+REREAD_BUDGET = 120.0  # 다시 읽기에 쓸 최대 시간(이 쪽이 쓴 CPU 초)
+SCRIPT_BUDGET = 120  # 첨자 낱말 읽기에 쓰는 시간(CPU 초). 폰에서 하나에 0.5초쯤
 MATH_BACKEND = None  # 수식: find(bgr) -> [(x1,y1,x2,y2,점수,종류)], read(bgr 조각) -> LaTeX, font = 수식 글꼴 경로
 LOG_SINK = None     # 진행 메시지를 받을 함수(문자열 하나). 없으면 stderr로 찍는다
 DOC_FONTS = None    # 같은 문서의 앞 쪽에서 찾은 글꼴 {"hangul": [[글꼴 이름…], 평균 점수]}(1064). 먼저 견줘 보고 맞으면 처음부터 찾지 않는다
@@ -105,11 +108,11 @@ FOUND_FONTS = {}    # 이번 쪽에서 찾은 것(같은 꼴): 다음 쪽에 넘
 CACHE_DIR = None    # 글꼴 색인 캐시를 둘 폴더. 없으면 ~/.cache/scan2svg
 FONT_NET = None     # 글꼴 고르기 모델(fontnet.FontNet). 없으면 글꼴을 하나씩 그려 견준다
 LINE_READER = None  # 둘째 읽기(ppocr.LineReader): read(줄 잉크 0..1) -> dict(words, conf, chars, probs). 없으면 첫 읽기만 쓴다
-SECOND_BUDGET = 10.0  # 둘째 읽기에 쓸 최대 시간(초). 60줄까지의 값이고, 줄이 많으면 budget()이 늘린다
+SECOND_BUDGET = 90.0  # 둘째 읽기에 쓸 최대 시간(CPU 초). 60줄까지의 값이고, 줄이 많으면 budget()이 늘린다
 
 
 def budget(sec, n):
-    """줄이 많은 쪽(신문은 250줄)은 시간도 그만큼 준다: 10초로는 신문의 줄 절반이 둘째 읽기를 받지 못했다(1061). 네 배까지"""
+    """줄이 많은 쪽(신문은 250줄)은 시간도 그만큼 준다: 처음의 10초로는 신문의 줄 절반이 둘째 읽기를 받지 못했다(1061). 네 배까지"""
     return sec * min(4.0, max(1.0, n / 60))
 OCR_BACKEND = None  # OCR 엔진. 없으면 Tesseract(pytesseract)를 쓴다.
 #   OCR_BACKEND(회색조 uint8 그림, 한_줄인가, lang) -> (단어들, 글자들)
@@ -3521,6 +3524,7 @@ class LineFit:
 
     def set_words(self, words):
         self.words, self.text, self.nsp, self._ref = list(words), " ".join(words), max(0, len(words) - 1), {}
+        self._topw = -1.0
         self.lang = lang_of(self.text)
 
     @staticmethod
@@ -3683,14 +3687,48 @@ class LineFit:
         sh, best = self.H / arr.shape[0], None
         if size is not None:
             return at(size, places), size
-        for step, rel in ((0.03, range(-4, 3)), (0.01, (-1, 1))):
-            b0 = best[1] if best else sh
-            for kk in rel:
-                s = b0 * (1 + kk * step)
-                v = at(s)
-                if best is None or v > best[0]:
-                    best = (v, s)
+        first = [sh * (1 + kk * 0.03) for kk in range(-4, 3)]
+        if self.H >= 22 and len(ws) > 1:
+            # 크기의 어림은 절반 그림에서 고른다(넓이 1/4). 제 크기 그림은 그 둘레의 둘만(1065: 폰에서 가장 오래 걸리던 곳)
+            if not hasattr(self, "_half"):
+                self._half = cv2.resize(scan, (max(1, scan.shape[1] // 2), max(1, scan.shape[0] // 2)), interpolation=cv2.INTER_AREA)
+            hs, kx, ky = self._half, self._half.shape[1] / scan.shape[1], self._half.shape[0] / scan.shape[0]
+            s2_, small = float((hs * hs).sum()), []
+            for s in first:
+                k = (W - arr.shape[1] * s) / max(1, len(ws) - 1)
+                dot = n1 = shift = 0.0
+                for i, (x, g) in enumerate(ws):
+                    t = _blur(cv2.copyMakeBorder(_resize(g, s * 0.5), 2, 2, 2, 2, cv2.BORDER_CONSTANT), self.sigma * 0.5)
+                    n1 += float((t * t).sum())
+                    x0 = (P + x * s + k * i + shift) * kx - 2
+                    a, b = int(max(0, x0 - R // 2)), int(min(hs.shape[1], x0 + t.shape[1] + R // 2))
+                    c = max(0, int(P * ky) - 5)
+                    d = min(hs.shape[0], c + t.shape[0] + 6)
+                    if b - a < t.shape[1] or d - c < t.shape[0]:
+                        continue
+                    _, v, _, loc = cv2.minMaxLoc(cv2.matchTemplate(hs[c:d, a:b], np.ascontiguousarray(t), cv2.TM_CCORR))
+                    dot += v
+                    shift += 0.5 * (a + loc[0] - x0) / kx
+                small.append((-1.0 if n1 <= 0 else float(dot / math.sqrt(n1 * s2_) if self.amp_free and self.black is None else 2 * dot / (n1 + s2_)), s))
+            small.sort(reverse=True)
+            first = [s for v, s in small[:3] if v > small[0][0] - 0.03][:3 if len(self.text) < 14 else 2]
+            low = small[0]
+            if places is None and low[0] < getattr(self, "_topw", -1.0) - 0.07:
+                # 절반 그림에서 이미 뚜렷이 지는 글꼴은 그 점수로 둔다(제 크기로 재어도 뒤집히지 않는다)
+                self._w[key] = low
+                return low
+        for s in first:
+            v = at(s)
+            if best is None or v > best[0]:
+                best = (v, s)
+        b0 = best[1]
+        for kk in (-1, 1):
+            v = at(b0 * (1 + kk * 0.01))
+            if v > best[0]:
+                best = (v, b0 * (1 + kk * 0.01))
         self._w[key] = best
+        if best is not None:
+            self._topw = max(getattr(self, "_topw", -1.0), best[0])
         if places is not None and best is not None:
             at(best[1], places)
         return best
@@ -5435,7 +5473,7 @@ def second_read(fits, stats, pre=None):
         f.second = None
     if LINE_READER is None:
         return
-    t0 = time.time()
+    t0, c0 = time.time(), _spent()
     try:
         import korean_lm
         L = korean_lm.lexicon()
@@ -5456,7 +5494,7 @@ def second_read(fits, stats, pre=None):
     doc = [fc for fc, _ in sorted(use.items(), key=lambda kv: -kv[1])[:4]]
     n = n_fix = 0
     for f in todo:
-        if time.time() - t0 > budget(SECOND_BUDGET, len(todo)):
+        if _spent() - c0 > budget(SECOND_BUDGET, len(todo)):
             stats["second_cut"] = True
             break
         try:
@@ -5648,7 +5686,7 @@ def rescue(fits, faces, lang, stats, good=0.93):
       1) 줄을 다른 설정으로 다시 읽어, 읽은 결과들을 하나씩 그려 보고 가장 잘 겹치는 것을 고른다(글꼴은 문서에서 확인된 것부터)
       2) 그래도 안 맞는 구간은 다른 OCR 결과의 같은 자리 글자들로 바꿔 끼워 본다
       3) 마지막으로 안 맞는 글자 칸에 폭이 비슷한 다른 글자를 대입해 본다"""
-    t0 = time.time()
+    t0, c0 = time.time(), _spent()
 
     def sc(f):
         return f.result["score"] if getattr(f, "result", None) else -1.0
@@ -5686,7 +5724,7 @@ def rescue(fits, faces, lang, stats, good=0.93):
     for k_, (f, vs) in enumerate(zip(todo, variants)):
         vs = list(vs) + (_second_variants(f, options) if getattr(f, "second", None) else [])
         progress(0.62 + 0.18 * k_ / max(1, len(todo)), "다시 읽기")
-        if time.time() - t0 > REREAD_BUDGET:  # 느린 기기에서 끝없이 붙들지 않게: 남은 줄은 첫 결과대로
+        if _spent() - c0 > REREAD_BUDGET:  # 느린 기기에서 끝없이 붙들지 않게: 남은 줄은 첫 결과대로
             stats["reread_cut"] = True
             break
         cur, text0 = getattr(f, "result", None), f.text
@@ -8439,14 +8477,21 @@ def without_josa(flat, box, u):
                         x2 = a + s - 0.5
                     break
         c, p, col, a, ink = read(x1 - 2, y1 - 2, x2, y2 + 2)
-        if len(c) > 4 and c[0][0] in "ㄱㄴㄷㄹㅁ" and c[1][0] in ".,)·" and p[0] >= 0.25:     # 보기 기호
-            on = np.nonzero(col > 0.5)[0]                  # 점 뒤의 첫 빈틈까지(lim을 건너뛰고 f부터 읽기도 해서 글자 자리는 못 믿는다)
+        seen_ = len(c) > 4 and c[1][0] in ".,)·"
+        if len(c) > 4 and c[0][0] in "ㄱㄴㄷㄹㅁ" and p[0] >= (0.25 if seen_ else 0.9):     # 보기 기호
+            if not seen_:                                  # 상자에 걸친 윗줄·아랫줄의 끝은 빼고 본다
+                rr = max(_runs((ink > 0.4).any(1), max(2, int(3 * u))), key=lambda q: q[1] - q[0], default=(0, len(ink)))
+                ink = ink[rr[0]:rr[1]]
+            on = np.nonzero(col > 0.5 if seen_ else (ink > 0.4).any(0))[0]      # 점 뒤의 첫 빈틈까지(lim을 건너뛰고 f부터 읽기도 해서 글자 자리는 못 믿는다)
             st = [int(on[0])] + [int(q) for i, q in zip(on, on[1:]) if q - i > 2 * u] if len(on) else []
             en = [int(i) for i, q in zip(on, on[1:]) if q - i > 2 * u] + [int(on[-1])] if len(on) else []
-            dot = next((i for i in range(1, min(4, len(st) - 1)) if en[i] - st[i] < 8 * u), None)
+            tall = lambda i: (lambda q: (q[-1] - q[0] if len(q) else 99))(np.nonzero(ink[:, st[i]:en[i] + 1].max(1) > 0.5)[0])
+            # 점이 읽히지 않았으면('ㄴ f(0)…', 그대로 두면 L · f(0)…이 된다) 둘째 잉크가 정말 작은 점인지 본다(1065)
+            dot = next((i for i in range(1, min(4 if seen_ else 2, len(st) - 1)) if en[i] - st[i] < 8 * u and (seen_ or tall(i) < 8 * u)), None)
             if dot is not None:
                 x1 = a + st[dot + 1] - 1.0
-            c, p = c[2:], p[2:]
+            if seen_ or dot is not None:
+                c, p = c[1 + seen_:], p[1 + seen_:]
         k = next((i for i, (q, r) in enumerate(zip(c, p)) if _is_hangul(q[0]) and r >= 0.8), None)
         if k is not None and k >= 3:                       # 'f(x)는 x = 1': 한글 앞까지만 수식
             x2 = a + gap(col, 0.5 * (c[k - 1][1] + c[k - 1][2]) - 8, 0.5 * (c[k][1] + c[k][2]) - 8, c[k][1] - 8) + 0.5
@@ -8552,8 +8597,8 @@ def place_formulas(flat, labels, u, stats, seen=None):
     for k_, (x1, y1, x2, y2, sc, kind) in enumerate(boxes):
         progress(0.14 + 0.16 * k_ / max(1, len(boxes)), "수식")
         if kind == "script":
-            t1 = t1 or time.time()
-            if time.time() - t1 > SCRIPT_BUDGET or (n_scr >= 12 and got_scr == 0):    # 시간의 한도. 열두 개를 읽어 하나도 못 건지면 첨자가 없는 쪽이다
+            t1 = t1 or _spent()
+            if _spent() - t1 > SCRIPT_BUDGET or (n_scr >= 12 and got_scr == 0):    # 시간의 한도. 열두 개를 읽어 하나도 못 건지면 첨자가 없는 쪽이다
                 break
         cut_ = (0.0, float(W))
         if kind != "script" and LINE_READER is not None and (x1, y1) not in again_:
@@ -8658,7 +8703,7 @@ def place_formulas(flat, labels, u, stats, seen=None):
         t2 = re.sub(r"(\s*(\\[,;:!]|[,.;]|\\quad|\\qquad))+\s*$", "", tex).strip()
         if t2 and t2 != tex:
             cands.append(t2)
-        cands = [re.sub(r"((?:^|[=<>,;(\[]|\\(?:leq?|geq?|to|neq?)\b)(?:\s|\\,)*)-\s*(?=[\w\\{(])", r"\1{-}", c_) for c_ in cands]      # 등호 뒤의 음수 부호는 뺄셈이 아니다('= − x²' → '= −x²')
+        cands = [re.sub(r"((?:^|[=<>,;(\[]|\\(?:leq?|geq?|to|neq?)\b)(?:\s|\\,|~)*)-\s*(?=[\w\\{(])", r"\1{-}", c_) for c_ in cands]      # 등호 뒤의 음수 부호는 뺄셈이 아니다('= − x²' → '= −x²')
         t2 = cands[-1]
         if tex.count("\\,") > 1:                          # 등호 둘레마다 \\,를 넣어 'y  =  x²'으로 벌어지던 것(1061)
             cands.append(re.sub(r"\s*\\,\s*", " ", t2 or tex).strip())
@@ -10610,7 +10655,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             embed_reference=True, debug_dir=None, min_text_score=0.78, prepared=None):
     import edit
     T = {}
-    t0 = time.time()
+    t0, cpu0 = time.time(), time.process_time()
     if prepared is None:
         img = cv2.imread(src)
         if img is None:
@@ -11092,14 +11137,14 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         try:
             import korean_lm
             import ranked
-            t1, L_, n_ch, n_rk = time.time(), korean_lm.lexicon(), 0, 0
+            t1, c1_, L_, n_ch, n_rk = time.time(), _spent(), korean_lm.lexicon(), 0, 0
             order_ = sorted(range(len(pre)), key=lambda i: -(pre[i]["box"][2] - pre[i]["box"][0]))
             hs_ = sorted(p_["box"][3] - p_["box"][1] for p_, ws in zip(pre, words) if ws)
             for i in order_:
                 beat()
                 p_, ws = pre[i], words[i]
                 h_, w_ = p_["box"][3] - p_["box"][1], p_["box"][2] - p_["box"][0]
-                if time.time() - t1 > budget(SECOND_BUDGET, len(pre)) or h_ < 9 or w_ < 8 or not ws and (len(p_["ids"]) < 2 or hs_ and h_ > (6 if len(p_["ids"]) <= 40 else 2.5) * hs_[len(hs_) // 2]):
+                if _spent() - c1_ > budget(SECOND_BUDGET, len(pre)) or h_ < 9 or w_ < 8 or not ws and (len(p_["ids"]) < 2 or hs_ and h_ > (6 if len(p_["ids"]) <= 40 else 2.5) * hs_[len(hs_) // 2]):
                     continue
                 g_, X0 = ranked.gray_line(gray_full, p_["box"]) if p_["bg"] == 0 else ranked.shaded_line(gray_full, p_["box"])
                 v = LINE_READER.read(p_["ocr_img"] if g_ is None else g_)
@@ -12678,6 +12723,12 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    옅게 찍힌 본문 {n_}줄을 검정으로")
     except Exception as e:
         log(f"    ! 옅은 글자색 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:
+        import finish
+        for t_ in finish.run(texts, maths, (illus, unread, shapes), flat, gray_full, W, H):
+            log("    " + t_)
+    except Exception as e:
+        log(f"    ! 마지막 손질 실패({type(e).__name__}: {str(e)[:80]})")
     # 6) 출력 + 검증
     grid = [dict(type="group", id="rules", items=rules)] if rules else []
     if back:
@@ -12761,7 +12812,7 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
                  counts=dict(text_lines=len(texts), shapes=len(shapes), illustration_groups=len(illus),
                              illustration_paths=sum(len(g["items"]) for g in illus), images=len(images), formulas=len(maths),
                              unread_lines=len(unread)),
-                 seconds={k: round(v, 2) for k, v in T.items()}, stages=dict(STAGES), total_sec=round(time.time() - t0, 2))
+                 seconds={k: round(v, 2) for k, v in T.items()}, stages=dict(STAGES), total_sec=round(time.time() - t0, 2), cpu_sec=round(time.process_time() - cpu0, 2))
     base = os.path.splitext(out_svg)[0]
     heat = cv2.applyColorMap(np.clip(diff.astype(np.float32) * 2, 0, 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
     cv2.imwrite(base + "_compare.jpg", np.hstack([flat, preview, heat]), [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -12779,7 +12830,10 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
         cv2.imwrite(os.path.join(debug_dir, "2_labels_after_text_removal.png"), vis)
         if ocr_sheet is not None:
             cv2.imwrite(os.path.join(debug_dir, "3_ocr_input.png"), ocr_sheet)
-    log(f"[6] {os.path.basename(out_svg)} 저장 — 평균 차이 {stats['mean_abs_diff']}/255, 크게 다른 픽셀 {stats['pixels_off']}% (총 {stats['total_sec']}s)")
+    if getattr(LINE_READER, "asked", None):
+        log(f"    줄 읽기: 새로 {LINE_READER.asked[0]}번, 기억에서 {LINE_READER.asked[1]}번")
+        LINE_READER.asked[:] = [0, 0]
+    log(f"[6] {os.path.basename(out_svg)} 저장 — 평균 차이 {stats['mean_abs_diff']}/255, 크게 다른 픽셀 {stats['pixels_off']}% (총 {stats['total_sec']}s, CPU {stats['cpu_sec']}s)")
     LineFit._lru.clear(); LineFit._lru_bytes = 0
     LineFit.inkmap = None
     _HAND[:] = [None, None]

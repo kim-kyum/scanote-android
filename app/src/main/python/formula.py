@@ -66,6 +66,7 @@ def latex(t, upright=False):
 
 def _latex(t):
     t = re.sub(r"\s+", "", t).replace("’", "'").replace("′", "'").replace("`", "'").replace("´", "'")
+    t = re.sub(r"^j(?=f'{0,2}\()", "", t)
     t = re.sub(r"(?<![A-Za-z\\])(Sin|Cos|Tan)(?=[^A-Za-z]|[a-z](?![a-z]))", lambda m: m[1].lower(), t)
     t = re.sub("(%s)" % NAMES, r"\\\1 ", t).replace("°", r"^{\circ}").replace("⁻¹", "^{-1}").replace("−¹", "^{-1}").replace("-¹", "^{-1}")
     t = t.replace("²", "^{2}").replace("³", "^{3}")

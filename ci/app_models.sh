@@ -7,7 +7,8 @@ D=app/src/main/assets/models
 mkdir -p "$D"
 rm -f "$D"/*
 cp models-src/mfd.onnx "$D"/ 2>/dev/null
-cp models-src/q/mfr_encoder.onnx models-src/q/mfr_decoder.onnx "$D"/ 2>/dev/null
+cp models-src/q/mfr_encoder.onnx "$D"/ 2>/dev/null
+$(command -v python3 || command -v python) ci/split_decoder.py models-src/q/mfr_decoder.onnx "$D" || cp models-src/q/mfr_decoder.onnx "$D"/   # 그림에만 달린 계산을 떼어 식마다 한 번만(1065)
 cp models-src/*.json "$D"/ 2>/dev/null
 cp ci/rec/ko_rec.onnx ci/rec/ko_rec_blur.onnx ci/rec/ko_rec_dict.txt "$D"/   # 둘째 읽기(한국어 PP-OCRv5를 합성 줄로 더 가르친 것, rec-train 가지)와 초점이 나간 줄용
 cp ci/uw/unwarp.onnx "$D"/   # 휜·구겨진 종이 펴기(UVDoc을 합성 사진으로 더 가르친 것, uw-train 가지)

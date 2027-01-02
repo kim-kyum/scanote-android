@@ -150,16 +150,19 @@ NUDGE = ((0, 0, 0, 0), (-3, -2, 3, 2), (2, 0, 1, 0), (-2, 2, -1, -1), (1, 1, 3, 
 def poll(gray, b, read):
     """초점이 나간 낱말을 조금씩 다르게 오려 일곱 번 읽고 투표한다. 확실하면 그 글, 아니면 None.
     사전에 있는 말이 다섯 번 넘게 나오고 겨룰 만한 다른 말이 없을 때, 또는 여럿 가운데 사전에 있는 말이 하나뿐일 때(때기를·때가를·대기를 → 대기를).
-    실제 흐린 쪽에서 재 보니 이렇게 고른 것은 틀린 것이 없었다(1061)"""
-    L, V, C = korean_lm.lexicon(), {}, {}
+    실제 흐린 쪽에서 재 보니 이렇게 고른 것은 틀린 것이 없었다(1061).
+    사전에 없는 말(사람·행사 이름)도 다섯 번 넘게 같고 글자마다 믿음이 높으면 받는다: 합성해서 흐린 낱말 53개에서 이렇게 고른 것은 틀린 것이 없었다(1065).
+    그림을 또렷하게 되살려 읽는 것(위너 필터)은 오히려 덜 맞았다"""
+    L, V, C, D = korean_lm.lexicon(), {}, {}, {}
     H, W = gray.shape
     for i, d in enumerate(NUDGE):
         q = tuple(min(max(4, int(v + k)), (W, H)[j % 2] - 4) for j, (v, k) in enumerate(zip(b, d)))
-        t, conf, _ = _read(gray, q, read)
+        t, conf, low = _read(gray, q, read)
         t = re.sub(r"\s+", " ", t).strip(" ·‧•~∙'`’|/-−—")
         if t:
             V[t] = V.get(t, 0) + 1
             C.setdefault(t, []).append(conf)
+            D[t] = min(D.get(t, 1.0), low)
         if i == 3 and max(V.values(), default=0) < 2:      # 네 번 다 다르게 읽히면 더 볼 것 없다
             return None
     if not V or not all(re.fullmatch("[가-힣 .,?!]+", t) for t in V if V[t] > 1):
@@ -176,7 +179,9 @@ def poll(gray, b, read):
         rival = max([V[t] for t in ok if t != top and len(t) == len(top)], default=0)
         return top if V[top] >= (5 if not rival else 6) and np.mean(C[top]) >= 75 else None
     same = [t for t in ok if len(t) == len(top) and sum(p != q for p, q in zip(t, top)) == 1]
-    return same[0] if len(same) == 1 and V[top] + V[same[0]] >= 5 and np.mean(C[top]) >= 75 else None
+    if same:
+        return same[0] if len(same) == 1 and V[top] + V[same[0]] >= 5 and np.mean(C[top]) >= 75 else None
+    return top if V[top] >= 5 and np.mean(C[top]) >= 85 and D[top] >= 0.7 and re.fullmatch("[가-힣 ]+[.,?!]?", top) else None
 
 
 def regain(b, texts, gray, soft, s, W, H, read):

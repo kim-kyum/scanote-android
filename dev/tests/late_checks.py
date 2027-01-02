@@ -128,4 +128,22 @@ slips.run(T, M, None, S)
 check("갈라진 t = 0", a["text"].replace(" ", "").endswith("t=0") and b["text"].startswith("에서"), (a["text"], b["text"]))
 check("f ′(x)의 빈칸", c["text"] == "f′(x)", c["text"])
 check("순서쌍은 수식으로", d not in T and len(M) == 5, [m["latex"] for m in M])
+
+# 10) 보기의 'ㄴ.'이 식에 딸려 'L·'로 읽힌 것, 기운 f를 두 번 읽은 'jf(x)'(1065)
+import numpy as np
+def line(t, y):
+    return el(t, 100, y, 30, R)
+m = formula.make("L \\cdot f(0)f(1)", 100.0, 250.0, 32.0, None, np.uint8([0, 0, 0]), S)[0]
+m["latex"] = "L \\cdot f ( 0 ) f ( 1 )"
+T = [line("ㄱ. 첫째 설명이다", 200), line("ㄷ. 셋째 설명이다", 300)]
+slips.heads(T, [m], None, S)
+check("식 앞의 ㄴ.", any(e["text"] == "ㄴ." for e in T) and "L" not in m["latex"], ([e["text"] for e in T], m["latex"]))
+m2 = formula.make("L = 3", 100.0, 250.0, 32.0, None, np.uint8([0, 0, 0]), S)[0]
+m2["latex"] = "L = 3"
+T = [line("ㄱ. 첫째 설명이다", 200), line("ㄷ. 셋째 설명이다", 300)]
+slips.heads(T, [m2], None, S)
+check("길이 L은 그대로", len(T) == 2 and m2["latex"] == "L = 3", m2["latex"])
+T = [line("함수 jf(x)가 열린구간에서", 200)]
+slips.run(T, [], None, S)
+check("jf(x)", T[0]["text"].startswith("함수 f(x)가"), T[0]["text"])
 sys.exit(bad)

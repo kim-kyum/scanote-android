@@ -28,7 +28,8 @@ class LocalRunner:
     def _s(self, name):
         if name not in self.sess:
             so = self.ort.SessionOptions()
-            so.intra_op_num_threads = min(4, os.cpu_count() or 2)
+            so.intra_op_num_threads = min(3, os.cpu_count() or 2)
+            so.add_session_config_entry("session.intra_op.allow_spinning", "0")
             self.sess[name] = self.ort.InferenceSession(os.path.join(self.dir, name + ".onnx"), so,
                                                         providers=["CPUExecutionProvider"])
         return self.sess[name]
@@ -186,6 +187,9 @@ def _nms_merge(boxes, thr=0.4):
 
 
 # ───────────────────────── 읽기(MFR) ─────────────────────────
+CROSS = tuple(f"c{k}{w}" for k in range(6) for w in "kv")      # mfr_cross가 내고 mfr_step이 받는 것
+
+
 class MathReader:
     def __init__(self, runner, model_dir):
         self.r = runner
@@ -215,7 +219,8 @@ class MathReader:
             self.id2tok[a["id"]] = a["content"]
         self.special = {a["content"] for a in tok.get("added_tokens", []) if a.get("special")}
         self.dec_type = json.dumps(tok.get("decoder", {}))
-        self.enc_out = None
+        # 1065: 낱말풀이(decoder)에서 그림에만 달린 계산(cross)을 떼어 식마다 한 번만 한다. 답은 똑같고 2.4배 빠르다(ci/split_decoder.py)
+        self.split = os.path.exists(os.path.join(model_dir, "mfr_step.onnx"))
 
     def _prep(self, gray_or_bgr):
         im = gray_or_bgr
@@ -252,9 +257,12 @@ class MathReader:
         x = self._prep(img)
         self.r.run("mfr_encoder", {"pixel_values": x}, ["last_hidden_state"], keep={"last_hidden_state": "enc"})
         ids = [self.start]
+        model, past = "mfr_decoder", {"encoder_hidden_states": ("ref", "enc")}
+        if self.split:
+            self.r.run("mfr_cross", past, list(CROSS), keep={c: c for c in CROSS})
+            model, past = "mfr_step", {c: ("ref", c) for c in CROSS}
         for _ in range(self.max_len):
-            nxt = self.r.run("mfr_decoder", {"input_ids": np.array([ids], np.int64), "encoder_hidden_states": ("ref", "enc")},
-                             ["logits"], argmax_last=("logits",))["logits"]
+            nxt = self.r.run(model, dict(past, input_ids=np.array([ids], np.int64)), ["logits"], argmax_last=("logits",))["logits"]
             if nxt == self.eos:
                 break
             ids.append(nxt)

@@ -473,12 +473,23 @@ object Engine {
 
     private val first = compareBy<Wait>({ it.page.turn }, { it.doc.created }, { it.doc.id }, { it.doc.pages.indexOf(it.page) })
     private var crew = -1
+    @Volatile private var camera = false
+
+    /** 스캔 카메라가 열려 있는 동안은 일꾼 하나를 쉬게 한다: 종이 찾기와 미리보기가 버벅이지 않게 */
+    fun shooting(ctx: Context, on: Boolean) {
+        camera = on
+        if (!on) pump(ctx.applicationContext)
+    }
 
     /** 빈 일꾼에게 다음 쪽을 맡긴다. 여러 쪽을 함께 변환하는 것은 한 문서 안에서만: 먼저 시작한 문서가 반드시 먼저 끝나야 한다 */
     private fun pump(app: Context): Unit = synchronized(order) {
         if (crew < 0) crew = Crew.size(app)
-        while (runs.size < maxOf(1, crew)) {
-            val w = order.minWithOrNull(first) ?: return
+        while (runs.size < maxOf(1, if (camera) crew - 1 else crew)) {
+            val w = order.minWithOrNull(first)
+            if (w == null) {
+                if (runs.isEmpty()) Chip.rest(app)             // 모두 끝났다
+                return
+            }
             if (runs.isNotEmpty() && runs.values.none { it.doc.id == w.doc.id }) return
             order.remove(w)
             val run = Run(w.doc, if (crew == 0) -1 else (0 until crew).first { n -> runs.values.none { it.lane == n } })
