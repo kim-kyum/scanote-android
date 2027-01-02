@@ -208,7 +208,9 @@ def run(texts, faces, gray, S):
     G = {}
     for t in T:
         e = t["e"]
-        G.setdefault(("번호",) if t["num"] else ("제목", round(math.log(e["size"]) / 0.15)) if t["head"] else (e["role"], round(math.log(e["size"]) / 0.15), S.is_serif(e["face"])) if t["tag"] else (e["face"].family, e["face"].weight >= 600, round(math.log(e["size"]) / 0.09), e.get("blk")), []).append(t)
+        G.setdefault(("번호",) if t["num"] else ("제목", round(math.log(e["size"]) / 0.15)) if t["head"] else (e["role"], round(math.log(e["size"]) / 0.15), S.is_serif(e["face"])) if t["tag"] else
+                     # 한 문단의 줄은 앞에서 글꼴이 갈렸어도 함께 고른다: 따로 견주면 흐린 줄만 고딕으로 남아 줄마다 글꼴이 섞였다(달 43쪽, 1066)
+                     ("문단" if e.get("blk") is not None and t["n"] >= 8 else e["face"].family, e["face"].weight >= 600, round(math.log(e["size"]) / (0.16 if e.get("blk") is not None and t["n"] >= 8 else 0.09)), e.get("blk")), []).append(t)
     # 획이 가는 글꼴(함초롬바탕)은 번지면 보통 굵기도 굵어 보인다: 이 쪽 글들의 가운데값만큼 문턱을 올린다
     usual = {}
     for k in fam:

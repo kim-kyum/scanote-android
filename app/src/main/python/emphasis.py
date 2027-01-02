@@ -245,6 +245,9 @@ def strike(texts, gray, u):
         # 글자 폭보다 긴 가로획이 줄 전체를 지난다
         run = cv2.morphologyEx(z, cv2.MORPH_OPEN, np.ones((1, int(1.25 * s)), np.uint8))
         rows = run.mean(1)
+        # ㅗ·ㅜ·ㅡ로만 된 굵은 낱말은 가로획이 서로 닿아 한 줄로 보인다('충돌들뜸', '쪽은'): 세로 모음이나 받침 없는 글자까지 가로질러야 취소선
+        if not [c for c in e["text"] if not c.isspace() and not ("가" <= c <= "힣" and (ord(c) - 0xAC00) // 28 % 21 in (8, 12, 13, 17, 18)) and c not in "-~—–=+"]:
+            continue
         if rows.max(initial=0) < 0.5:
             cover = float(cv2.dilate(run, np.ones((int(0.12 * s) | 1, 1), np.uint8)).max(0).mean()) if run.any() else 0.0
         else:

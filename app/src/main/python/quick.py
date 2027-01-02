@@ -82,7 +82,7 @@ def scan(src, out, flat=False, a4=True, side=2400, runner=None, sharp=True, info
             wA = (np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)) / 2
             hA = (np.linalg.norm(bl - tl) + np.linalg.norm(br - tr)) / 2
             k = S.true_aspect(np.float32(q), img.shape, S._focal_px(src, img.shape)) or hA / max(wA, 1)
-            if a4 and 1.22 <= max(k, 1 / k) <= 1.62:
+            if a4 and 1.18 <= max(k, 1 / k) <= 1.68:
                 k = math.sqrt(2) if k > 1 else 1 / math.sqrt(2)
             W = min(max(wA, hA / k), side / max(1.0, k))
             W, H = int(round(W)), int(round(W * k))

@@ -41,6 +41,16 @@ class PageView(ctx: Context) : View(ctx) {
     interface Callback {
         fun onInkChanged()
         fun onSelectionChanged(count: Int)
+        /** 순서가 바뀌었다(적기 시작·끝, 넘기기, 되돌리기) */
+        fun onOrder() {}
+        /** 재생하는 중에 쪽을 톡 눌렀다(+1 다음, -1 앞) */
+        fun onShowTap(dir: Int) {}
+        /** 글상자 도구로 눌렀다: 있는 글상자 [old]를 고치거나, (x, y)에 너비 w의 새 글상자 */
+        fun onNoteText(old: Stroke?, x: Float, y: Float, w: Float) {}
+        /** 필기가 보이는 쪽을 손가락으로 톡 눌렀다 */
+        fun onPageTap(x: Float, y: Float) {}
+        /** 손가락 n개로 톡 쳤다(둘 = 되돌리기, 셋 = 다시 하기) */
+        fun onFingers(n: Int) {}
         /** 필기를 감춘 보기(변환이 끝난 쪽의 스캔)에 펜을 댔다 */
         fun onInkBlocked() {}
         /** 옆으로 밀어 넘길 쪽이 있는가(+1 다음, -1 앞). 설정에서 껐으면 언제나 null */
@@ -57,6 +67,8 @@ class PageView(ctx: Context) : View(ctx) {
         fun onSelectMoved(dx: Float, dy: Float) {}
         /** 고르기 도구: 고른 것을 (ax, ay)를 그대로 두고 k배로 키우거나 줄였다 */
         fun onSelectScaled(k: Float, ax: Float, ay: Float) {}
+        /** 고르기 도구: 고른 것을 (cx, cy) 둘레로 deg도 돌렸다(시계 방향) */
+        fun onSelectTurned(deg: Float, cx: Float, cy: Float) {}
         /** 표의 선을 끌었다: row면 i번째 가로선, 아니면 i번째 세로선을 d만큼 */
         fun onGuide(row: Boolean, i: Int, d: Float) {}
         /** 고르기 도구: 쪽 좌표 (x, y)를 두 번 톡(글자면 그 문단을 바로 고치기) */
@@ -183,7 +195,7 @@ class PageView(ctx: Context) : View(ctx) {
     private val prevSrc = RectF()
     private val prevD = FloatArray(2)
 
-    fun isDragging() = selDragging || selScaling
+    fun isDragging() = selDragging || selScaling || selTurning
 
     // 글을 고치고 닫은 자리(1063): 저장이 끝나 새 쪽 그림이 올 때까지 고친 글을 그대로 보여 준다(그동안 옛 글로 돌아가 보였다)
     private class Held(val bmp: Bitmap, val at: RectF, val seq: Int)
@@ -199,10 +211,50 @@ class PageView(ctx: Context) : View(ctx) {
     private var selScaling = false
     private var scaleK = 1f
 
+    // 돌리기: 오른쪽 위 손잡이를 끈다. 0·90·180·270도 가까이면 붙는다(1066 사용자)
+    private var selTurning = false
+    private var turnDeg = 0f                   // 지금까지 돌린 각도(놓은 뒤에는 엔진이 다시 그릴 때까지 떠 둔 그림에 그대로)
+    private val turnC = FloatArray(2)
+    /** 돌릴 수 있는 것을 골랐는가, 이미 몇 도 돌아가 있는가 */
+    var marksTurnable = false
+    var marksDeg = 0f
+
+    private fun turnCenter(): FloatArray? {
+        if (!marksMovable || !marksTurnable || marks.isEmpty() || tool != TOOL_SELECT || selDragging || selScaling) return null
+        val u = marksBox(); m.mapRect(u)
+        val off = Ui.dp(context, 20f)
+        return floatArrayOf((u.right + off).coerceIn(off, width - off), (if (u.top - off > off) u.top - off else (u.top + u.bottom) / 2).coerceIn(off, height - off))
+    }
+
+    /** 떠 둔 그림으로 끌기·돌리기를 시작한다 */
+    private fun lift() {
+        // 앞 옮기기가 아직 저장 중이면 고른 표시는 markOffset만큼 옮겨진 채다 → 거기서 이어서 끈다
+        dragBase[0] = markOffset[0]; dragBase[1] = markOffset[1]
+        val mk = try { maskProvider?.invoke() } catch (_: Throwable) { null }
+        val r = mk?.second?.let { RectF(it) } ?: RectF(marks[0]).also { u -> for (q in marks) u.union(q); u.inset(-3f, -3f) }
+        r.offset(markOffset[0], markOffset[1])
+        prevCovers = covers.size; prevBmp = ghostBmp; prevSrc.set(ghostSrc); prevD[0] = ghostD[0]; prevD[1] = ghostD[1]
+        val src = RectF()
+        val snap = snapshot(r, src, mk?.first)   // 앞 옮기기의 떠 둔 그림까지 포함해 지금 보이는 그대로
+        if (snap != null) {
+            covers.add(if (mk != null) Cover(RectF(r), mk.first) else Cover(RectF(src), null))
+            ghostBmp = snap; ghostSrc.set(src)
+        }
+        ghostD[0] = 0f; ghostD[1] = 0f; turnDeg = 0f
+        ghostHold = false; ghostWaitRender = false; reloadedDuringDrag = false
+    }
+
+    /** 놓았다: 엔진이 쪽을 다시 그릴 때까지 떠 둔 그림을 그대로 보여 준다 */
+    private fun holdGhost() {
+        prevBmp = null; ghostHold = true
+        val gen = ++ghostGen   // 저장이 아주 늦거나 실패해도 언젠가는 걷는다
+        postDelayed({ if (gen == ghostGen && ghostHold && !selDragging && !selTurning) clearGhost() }, 30000)
+    }
+
     private fun marksBox(): RectF { val u = RectF(marks[0]); for (r in marks) u.union(r); u.offset(markOffset[0], markOffset[1]); return u }
 
     private fun sizeCenter(): FloatArray? {
-        if (!marksMovable || marks.isEmpty() || tool != TOOL_SELECT || selDragging) return null
+        if (!marksMovable || marks.isEmpty() || tool != TOOL_SELECT || selDragging || selTurning) return null
         val u = marksBox()
         if (selScaling) { u.right = u.left + u.width() * scaleK; u.bottom = u.top + u.height() * scaleK }
         m.mapRect(u)
@@ -214,7 +266,7 @@ class PageView(ctx: Context) : View(ctx) {
 
     /** 손잡이 가운데(화면 좌표). 고른 것이 없거나 옮길 수 없으면 null */
     private fun handleCenter(): FloatArray? {
-        if (!marksMovable || marks.isEmpty() || tool != TOOL_SELECT) return null
+        if (!marksMovable || marks.isEmpty() || tool != TOOL_SELECT || selTurning) return null
         val u = RectF(marks[0]); for (r in marks) u.union(r)
         u.offset(markOffset[0], markOffset[1])
         m.mapRect(u)
@@ -225,7 +277,7 @@ class PageView(ctx: Context) : View(ctx) {
     }
 
     private fun clearGhost() {
-        covers.clear(); ghostBmp = null; prevBmp = null
+        covers.clear(); ghostBmp = null; prevBmp = null; turnDeg = 0f
         ghostHold = false; ghostWaitRender = false; invalidate()
     }
 
@@ -252,7 +304,7 @@ class PageView(ctx: Context) : View(ctx) {
 
     /** 끌다 말았다(조금만 움직임·두 손가락): 끌기 전 모습으로 */
     private fun cancelDrag() {
-        selDragging = false
+        selDragging = false; selTurning = false; turnDeg = 0f
         markOffset[0] = dragBase[0]; markOffset[1] = dragBase[1]
         while (covers.size > prevCovers) covers.removeAt(covers.size - 1)
         ghostBmp = prevBmp; ghostSrc.set(prevSrc); ghostD[0] = prevD[0]; ghostD[1] = prevD[1]
@@ -292,7 +344,8 @@ class PageView(ctx: Context) : View(ctx) {
     private var photoFile: File? = null
     var mode = Mode.VECTOR
         private set
-    private var pageW = 1000f
+    var pageW = 1000f
+        private set
     private var pageH = 1414f
     private var base: Bitmap? = null
     private var baseRect = RectF()
@@ -314,8 +367,40 @@ class PageView(ctx: Context) : View(ctx) {
     // 필기
     var strokes: MutableList<Stroke> = mutableListOf()
         private set
-    private val undoStack = ArrayDeque<List<Stroke>>()
-    private val redoStack = ArrayDeque<List<Stroke>>()
+    private class Past(val strokes: List<Stroke>, val tracks: List<Track>, val ord: Ordering?)
+    private val undoStack = ArrayDeque<Past>()
+    private val redoStack = ArrayDeque<Past>()
+    /** 순서가 있는 요소들(Order.kt). 마지막 모습의 획은 strokes에도 있다 */
+    var tracks: List<Track> = emptyList()
+        private set
+    private var ord: Ordering? = null
+    /** 순서를 적는 중인가 */
+    val ordering get() = ord != null
+    val hasInk get() = strokes.isNotEmpty() || tracks.isNotEmpty()
+    /** 재생하는 중: 필기하지 않고 누르면 다음으로 넘어간다 */
+    var showing = false
+        private set(v) { field = v; cancelDrawing(); clearSelection() }
+    private var runIds: List<Long> = emptyList()       // 재생할 요소들
+    private val runAt = HashMap<Long, Int>()           // 요소마다 지금 몇째 모습
+    private var veil: Set<Stroke> = emptySet()         // 재생하는 요소의 마지막 모습(따로 그린다)
+    /** 지금까지 몇 번 넘겼나 */
+    var step = 0
+        private set
+    val steps get() = tracks.sumOf { if (it.id in runIds) it.looks.size - 1 else 0 }
+    /** 보기에서 누른 요소(0이면 없음) */
+    var chosen = 0L
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** 보기에서 순서가 있는 요소에 작은 표시를 붙일까 */
+    var showMarks = true
+        set(v) { field = v; invalidate() }
+    private var badges: List<Triple<Long, Float, Float>> = emptyList()
+    private var show: SceneShow? = null
+    private var showId = 0L
+    private var showAt = 0L
+    private val layer = InkLayer()
+    private var rub: Set<Int> = emptySet()      // 지금 문지르고 있는 획들(떼면 지워진다)
+    private var rubN = 0
+    private var rubOn = true
     var tool = TOOL_PEN
         set(v) { field = v; clearSelection(); invalidate() }
     var penColor = Color.BLACK
@@ -328,12 +413,54 @@ class PageView(ctx: Context) : View(ctx) {
     var hideInk = false
         set(v) { if (field != v) { field = v; clearSelection(); invalidate() } }
     /** 지금 획을 긋거나 지우거나 옮기는 중 */
-    val busyDrawing get() = cur != null || erasing || lasso != null || moving
+    val busyDrawing get() = cur != null || erasing || lasso != null || moving || from != null || twist != 0
     /** 펜 종류(Stroke.TOOL_PEN·BALL·PENCIL·BRUSH·CALLI·DASH) */
     var penType = Stroke.TOOL_PEN
+    var dashKind = "dot"
     /** 화면 고정: 확대·축소·이동을 막는다(필기·고르기는 된다) */
     var locked = false
         set(v) { field = v; panOn = false; zoomOn = false }
+
+    // ───── 도형·테이프·글상자·레이저·자·곧게 긋기(1066) ─────
+    var shapeKind = "rect"
+    var shapeColor = Color.BLACK
+    var shapeWidth = 4f
+    var shapeFill = 0            // 0 = 안 칠함
+    var shapeDash = ""
+    var shapeEven = false
+    /** 곧은 선을 0·45·90도에 붙인다 */
+    var angleSnap = true
+    /** 펜·형광펜을 곧게 긋는다 */
+    var straightPen = false
+    var straightHl = false
+    var tapeColor = 0xFF8FD3C4.toInt()
+    var tapeWidth = 44f
+    var textColor = Color.BLACK
+    var textSize = 30f
+    val ruler = Ruler(this)
+    private var rulerSide = 0
+    private var from: FloatArray? = null       // 끌기 시작한 자리
+    private var made: Stroke? = null           // 만드는 중인 도형·테이프
+    /** 녹음을 듣는 중: 이때까지 쓴 것만 진하게(0 = 듣지 않는다). heardFrom~heardEnd = 그 녹음의 처음과 끝 */
+    var heardTo = 0L
+        set(v) { if (field != v) { val moved = strokes.any { it.at in (minOf(field, v) + 1)..maxOf(field, v) }; val edge = field == 0L || v == 0L; field = v; if (moved || edge) invalidate() } }
+    var heardFrom = 0L
+    var heardEnd = 0L
+    /** 쪽 좌표에 있는 필기 */
+    fun strokeAt(x: Float, y: Float): Stroke? = (Ui.dp(context, 10f) / scale()).let { r -> strokes.lastOrNull { Ink.hits(it, x, y, r) } }
+
+    /** 적는 중인 글상자(저장 전). 고치는 중이면 draftOf가 원래 것 */
+    var draft: Stroke? = null
+        set(v) { field = v; invalidate() }
+    var draftOf: Stroke? = null
+    private val beam = ArrayList<FloatArray>()     // 레이저: x, y, 때, 새 획인가
+    private val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private var grab = false                   // 고른 것을 손가락으로 잡았다
+    // 고른 필기를 돌리기(1)·키우기(2)·글상자 너비(3)
+    private var twist = 0
+    private var twC = FloatArray(2); private var twFrom = 0f; private var twBase = 0f; private var twDeg = 0f
+    private var live: Map<Int, Stroke>? = null
+    private val dragTool get() = tool == TOOL_SHAPE || tool == TOOL_TAPE || tool == TOOL_TEXT
 
     private var cur: FloatArray? = null
     private var curN = 0
@@ -386,12 +513,13 @@ class PageView(ctx: Context) : View(ctx) {
     var paper = ""
         set(v) { field = v; invalidate() }
 
-    fun setPage(pdf: File?, scan: File?, photo: File?, w: Int, h: Int, mode: Mode, ink: MutableList<Stroke>,
+    fun setPage(pdf: File?, scan: File?, photo: File?, w: Int, h: Int, mode: Mode, ink: Inked,
                 source: File? = null, sourceIndex: Int = 0, paperKind: String = "") {
         pdfFile = pdf; scanFile = scan; photoFile = photo
         srcPdf = source?.takeIf { it.exists() }; srcIndex = sourceIndex; paper = paperKind
         if (w > 0 && h > 0) { pageW = w.toFloat(); pageH = h.toFloat() }
-        strokes = ink
+        strokes = ink.strokes.toMutableList(); tracks = ink.tracks; ord = null
+        show = null; runIds = emptyList(); runAt.clear(); veil = emptySet(); step = 0; chosen = 0
         undoStack.clear(); redoStack.clear()
         clearSelection()
         selDragging = false; clearGhost(); dropHeld()
@@ -569,6 +697,12 @@ class PageView(ctx: Context) : View(ctx) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
+        if (w != ow) parked = null
+        else if (parked == null && h < oh * 0.8f && typing()) park(oh)
+        parked?.let { k ->            // 자판이 떠 있는 동안은 쪽을 줄이지 않는다(1066: 적는 글이 깨알만 해졌다)
+            if (h >= k.h * 0.97f && typeAt == null) unpark() else if (typeAt != null) settle() else { clampPan(); afterMove() }
+            return
+        }
         // 고르기 막대 같은 것이 위에 나타나 화면 높이만 조금 바뀐 때는 확대 상태를 그대로 둔다
         // (전에는 늘 '맞춤'으로 돌아가서, 글자를 누를 때마다 쪽 전체 보기로 튀었다)
         val wasFit = ow == 0 || oh == 0 || !fitted ||
@@ -708,12 +842,19 @@ class PageView(ctx: Context) : View(ctx) {
             else if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) ignoreSeq = false
             if (ignoreSeq) { panPointers = 0; panOn = false; zoomOn = false; return true }
         }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { tapAt = System.currentTimeMillis(); fingers = 1; grab = false } else fingers = max(fingers, e.pointerCount)
+        if (ruler.on && !stylus && inkEnabled && (ruler.held || e.actionMasked == MotionEvent.ACTION_DOWN && ruler.inside(e.x, e.y))) return ruler.touch(e)
+        if (showing) return showTouch(e)
         if (tool == TOOL_SELECT && mode != Mode.PHOTO) return selectTouch(e, stylus)
-        if (hideInk && (stylus || fingerDraws) && tool != TOOL_SELECT && mode != Mode.PHOTO) {
+        if (hideInk && stylus && tool != TOOL_SELECT && mode != Mode.PHOTO) {
             if (e.actionMasked == MotionEvent.ACTION_DOWN) callback?.onInkBlocked()
             return gesture(e)
         }
-        if (draws && (cur != null || erasing || lasso != null || moving || e.actionMasked == MotionEvent.ACTION_DOWN)) {
+        if (!stylus && inkEnabled && tool == TOOL_LASSO && e.actionMasked == MotionEvent.ACTION_DOWN && mode != Mode.PHOTO) {
+            val p = toPage(e.x, e.y); grab = knobAt(e.x, e.y) != 0 || selectionBounds()?.contains(p[0], p[1]) == true
+        }
+        if (grab) { if (e.pointerCount > 1) { grab = false; cancelDrawing(); return gesture(e) }; draw(e, false); return true }
+        if (draws && (from != null || twist != 0 || beam.isNotEmpty() && tool == TOOL_LASER || cur != null || erasing || lasso != null || moving || e.actionMasked == MotionEvent.ACTION_DOWN)) {
             if (e.pointerCount > 1 && !stylus) { cancelDrawing(); return gesture(e) }
             draw(e, stylus)
             return true
@@ -729,7 +870,7 @@ class PageView(ctx: Context) : View(ctx) {
     private fun selectTouch(e: MotionEvent, stylus: Boolean): Boolean {
         if (e.pointerCount > 1) {
             selPending = false; selExtending = false; guide = null
-            if (selDragging) cancelDrag()
+            if (selDragging || selTurning) cancelDrag()
             return gesture(e)
         }
         val p = toPage(e.x, e.y)
@@ -750,26 +891,18 @@ class PageView(ctx: Context) : View(ctx) {
                 if (guide != null) { invalidate(); return true }
                 val hc = handleCenter()
                 val sc = sizeCenter()
-                if (sc != null && hypot(e.x - sc[0], e.y - sc[1]) < Ui.dp(context, 26f) &&
+                val tc = turnCenter()
+                if (tc != null && hypot(e.x - tc[0], e.y - tc[1]) < Ui.dp(context, 24f)) {
+                    val u = marksBox(); turnC[0] = u.centerX(); turnC[1] = u.centerY()
+                    lift(); selTurning = true
+                    invalidate()
+                } else if (sc != null && hypot(e.x - sc[0], e.y - sc[1]) < Ui.dp(context, 26f) &&
                     (hc == null || hypot(e.x - sc[0], e.y - sc[1]) < hypot(e.x - hc[0], e.y - hc[1]))) {
                     selScaling = true; scaleK = 1f
                     invalidate()
                 } else if (hc != null && hypot(e.x - hc[0], e.y - hc[1]) < Ui.dp(context, 30f)) {
                     // 손잡이를 눌렀을 때만 끌기(고른 것 안을 눌러도 옮겨지지 않는다)
-                    // 앞 옮기기가 아직 저장 중이면 고른 표시는 markOffset만큼 옮겨진 채다 → 거기서 이어서 끈다
-                    dragBase[0] = markOffset[0]; dragBase[1] = markOffset[1]
-                    val mk = try { maskProvider?.invoke() } catch (_: Throwable) { null }
-                    val r = mk?.second?.let { RectF(it) } ?: RectF(marks[0]).also { u -> for (q in marks) u.union(q); u.inset(-3f, -3f) }
-                    r.offset(markOffset[0], markOffset[1])
-                    prevCovers = covers.size; prevBmp = ghostBmp; prevSrc.set(ghostSrc); prevD[0] = ghostD[0]; prevD[1] = ghostD[1]
-                    val src = RectF()
-                    val snap = snapshot(r, src, mk?.first)   // 앞 옮기기의 떠 둔 그림까지 포함해 지금 보이는 그대로
-                    if (snap != null) {
-                        covers.add(if (mk != null) Cover(RectF(r), mk.first) else Cover(RectF(src), null))
-                        ghostBmp = snap; ghostSrc.set(src)
-                    }
-                    ghostD[0] = 0f; ghostD[1] = 0f
-                    ghostHold = false; ghostWaitRender = false; reloadedDuringDrag = false
+                    lift()
                     selDragging = true
                     invalidate()
                 } else {
@@ -786,6 +919,13 @@ class PageView(ctx: Context) : View(ctx) {
                     val w = u.width(); val h = u.height()
                     val t = ((p[0] - selDown[0]) * w + (p[1] - selDown[1]) * h) / max(1f, w * w + h * h)
                     scaleK = (1f + t).coerceIn(0.2f, 6f)
+                    invalidate()
+                }
+                selTurning -> {
+                    fun at(x: Float, y: Float) = Math.toDegrees(kotlin.math.atan2(y - turnC[1], x - turnC[0]).toDouble()).toFloat()
+                    val to = Notes.magnet(marksDeg + at(p[0], p[1]) - at(selDown[0], selDown[1]))
+                    if (to % 90f == 0f && (marksDeg + turnDeg) % 90f != 0f) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    turnDeg = to - marksDeg
                     invalidate()
                 }
                 selDragging -> {
@@ -824,14 +964,16 @@ class PageView(ctx: Context) : View(ctx) {
                         invalidate()
                         if (up && kotlin.math.abs(k - 1f) > 0.02f) callback?.onSelectScaled(k, u.left, u.top) else callback?.onSelectMoved(0f, 0f)
                     }
+                    selTurning -> {
+                        val t = ((turnDeg % 360) + 360) % 360
+                        if (up && t > 0.4f && t < 359.6f) { selTurning = false; holdGhost(); callback?.onSelectTurned(t, turnC[0], turnC[1]) } else { cancelDrag(); callback?.onSelectMoved(0f, 0f) }
+                        invalidate()
+                    }
                     selDragging -> {
                         val dx = ghostD[0]; val dy = ghostD[1]
                         if (up && hypot(dx, dy) * scale() > Ui.dp(context, 4f)) {
                             selDragging = false
-                            prevBmp = null
-                            ghostHold = true   // 엔진이 옮긴 쪽을 다시 그릴 때까지 옮긴 그림을 그대로 보여 준다
-                            val gen = ++ghostGen   // 저장이 아주 늦거나 실패해도 언젠가는 걷는다
-                            postDelayed({ if (gen == ghostGen && ghostHold && !selDragging) clearGhost() }, 30000)
+                            holdGhost()
                             callback?.onSelectMoved(dx, dy)
                         } else cancelDrag()
                     }
@@ -858,6 +1000,10 @@ class PageView(ctx: Context) : View(ctx) {
         val act = e.actionMasked
         if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
             panPointers = 0
+            if (act == MotionEvent.ACTION_UP && !turning && !panOn && !zoomOn && System.currentTimeMillis() - tapAt < 280) {
+                if (fingers > 1) callback?.onFingers(fingers)
+                else if (!showing && !hideInk && System.currentTimeMillis() - lastStylus > 600) { val p = toPage(e.x, e.y); if (!tapTape(p[0], p[1])) callback?.onPageTap(p[0], p[1]) }
+            }
             if (turning) { endTurn(act == MotionEvent.ACTION_UP); panOn = false; zoomOn = false; return true }
             // 맞춤 크기에 거의 맞게 놓았으면 딱 맞춘다
             if (zoomOn || wasMulti && panOn) { val r = scale() / fitScale(); if (r in 0.9f..1.06f) fit() }
@@ -976,6 +1122,48 @@ class PageView(ctx: Context) : View(ctx) {
         room = px; clampPan(); afterMove()
     }
 
+    // ───── 자판이 떠 있는 동안: 쪽을 줄이지 않고, 적는 자리를 읽을 만한 크기로 보여 준다(1066) ─────
+    private class Parked(val m: Matrix, val fitted: Boolean, val h: Int)
+    private var parked: Parked? = null
+    private var typeAt: FloatArray? = null       // 적는 자리 x, y, 글자 크기(쪽 좌표)
+    private var myScale = 0f                       // 내가 맞춘 배율(손으로 바꿨으면 되돌리지 않는다)
+
+    private fun typing(): Boolean = typeAt != null || android.os.Build.VERSION.SDK_INT < 30 ||
+        (rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) ?: false)
+
+    private fun park(h: Int) { parked = Parked(Matrix(m), fitted, h); myScale = scale() }
+
+    /** 자판이 내려갔다: 적기 전의 자리로 */
+    private fun unpark() {
+        val k = parked ?: return
+        parked = null; room = 0f
+        if (abs(scale() - myScale) < 0.02f * myScale) { if (k.fitted) { fit(); return }; m.set(k.m) }
+        clampPan(); afterMove()
+    }
+
+    private fun settle() {
+        val f = typeAt ?: return
+        room = height * 0.8f
+        val k = (Ui.dp(context, 15f) / max(1f, f[2]) / scale()).coerceIn(1f, 5f)
+        val p = floatArrayOf(f[0], f[1]); m.mapPoints(p)
+        if (k > 1.01f) m.postScale(k, k, p[0], p[1])
+        m.postTranslate(if (k > 1.01f || p[0] !in 0f..width * 0.6f) width * 0.1f - p[0] else 0f, height * 0.2f - p[1])
+        myScale = scale()
+        clampPan(); afterMove()
+    }
+
+    /** 아래에서 글을 적는 창이 떴다: 쪽의 (x, y)가 화면 위쪽에, [size] 크기의 글자가 읽히게 */
+    fun lookAt(x: Float, y: Float, size: Float) {
+        if (parked == null) park(height)
+        typeAt = floatArrayOf(x, y, size); settle()
+    }
+
+    fun lookAway() {
+        typeAt = null
+        val k = parked ?: return
+        if (height >= k.h * 0.97f) unpark()
+    }
+
     /** 쪽을 위아래로 옮긴다(고치는 줄이 가려지지 않게) */
     fun nudge(dy: Float) { if (abs(dy) >= 1f) { m.postTranslate(0f, dy); clampPan(); afterMove() } }
 
@@ -985,15 +1173,221 @@ class PageView(ctx: Context) : View(ctx) {
         return p
     }
 
+    private var tapAt = 0L
+    private var fingers = 1
+
+    /** 가림 테이프를 톡: 떼었다 붙였다 한다. 테이프가 있었으면 true */
+    /** 되돌리기에 남기지 않고 획 하나를 바꾼다. 순서에 들어 있으면 거기서도 같은 획이 되게 */
+    private fun trade(i: Int, new: Stroke) {
+        val old = strokes[i]; strokes[i] = new
+        fun m(l: List<Stroke>) = l.map { if (it === old) new else it }
+        if (tracks.isNotEmpty()) tracks = tracks.map { t -> t.with(looks = t.looks.map(::m)) }
+        ord = ord?.let { Ordering(m(it.before), it.edit, it.id, it.recent) }
+    }
+
+    fun tapTape(x: Float, y: Float): Boolean {
+        val i = strokes.indices.reversed().firstOrNull { strokes[it].tool == Stroke.TOOL_TAPE && Ink.hits(strokes[it], x, y, 1f) } ?: return false
+        trade(i, strokes[i].let { it.with(x = if (Notes.isOpen(it)) "" else "open") })
+        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        callback?.onInkChanged(); invalidate()
+        return true
+    }
+
+    /** 이 쪽의 테이프를 모두 떼거나 붙인다 */
+    fun allTapes(open: Boolean) { for ((i, s) in strokes.withIndex()) if (s.tool == Stroke.TOOL_TAPE) trade(i, s.with(x = if (open) "open" else "")); callback?.onInkChanged(); invalidate() }
+    /** 글상자 하나만 골랐으면 그것 */
+    val oneText get() = selection.singleOrNull()?.let { strokes.getOrNull(it) }?.takeIf { it.tool == Stroke.TOOL_TEXT }
+    val hasTape get() = strokes.any { it.tool == Stroke.TOOL_TAPE }
+
+    /** 필기 하나를 더하거나(old = null) 바꾸거나(둘 다) 뺀다(new = null) */
+    fun putNote(old: Stroke?, new: Stroke?, select: Boolean = false) {
+        val before = strokes.toList()
+        val i = if (old == null) -1 else strokes.indexOfFirst { it === old }
+        if (old != null && i < 0) return
+        clearSelection()
+        if (i >= 0) { if (new != null) strokes[i] = new else strokes.removeAt(i) } else if (new != null) strokes.add(new) else return
+        pushUndo(before)
+        if (select && new != null) { selection = setOf(if (i >= 0) i else strokes.size - 1); callback?.onSelectionChanged(1) }
+        invalidate()
+    }
+
+    /** 사진을 지금 보이는 곳 가운데에 넣고 골라 둔다 */
+    fun putPicture(name: String) {
+        val b = Notes.picture(name) ?: return
+        val c = toPage(width / 2f, height / 2f)
+        var w = min(viewW * 0.5f, width / scale() * 0.6f); var h = w * b.height / b.width
+        val top = viewH * 0.6f; if (h > top) { w *= top / h; h = top }
+        val x = (c[0] - w / 2).coerceIn(0f, max(0f, viewW - w)); val y = (c[1] - h / 2).coerceIn(0f, max(0f, viewH - h))
+        putNote(null, Stroke(Stroke.TOOL_PIC, Color.BLACK, 1f, Notes.ring(x, y, w, h), x = name, at = System.currentTimeMillis()), select = true)
+    }
+
+    /** 도형·테이프·글상자를 끌어 만든다 */
+    private fun dragNote(e: MotionEvent) {
+        val p = toPage(e.x, e.y)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { clearSelection(); from = p; made = null; rulerSide = 0 }
+            MotionEvent.ACTION_MOVE -> {
+                val a = from ?: return
+                val far = hypot(p[0] - a[0], p[1] - a[1]) * scale() > Ui.dp(context, 8f)
+                made = if (!far && made == null) null else when (tool) {
+                    TOOL_SHAPE -> Notes.shape(shapeKind, a[0], a[1], p[0], p[1], shapeColor, shapeWidth, shapeFill, shapeDash, shapeEven, angleSnap)
+                    TOOL_TAPE -> { val q = Notes.straight(a[0], a[1], p[0], p[1]); Stroke(Stroke.TOOL_TAPE, tapeColor, tapeWidth, floatArrayOf(a[0], a[1], 1f, q[0], q[1], 1f), at = System.currentTimeMillis()) }
+                    else -> Stroke(Stroke.TOOL_SHAPE, Ui.KEY, 1.5f / scale(), Notes.ring(min(a[0], p[0]), min(a[1], p[1]), abs(p[0] - a[0]), abs(p[1] - a[1])), x = "{\"d\":\"dash\"}")
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
+                val a = from ?: return; val s = made
+                from = null; made = null
+                when {
+                    tool == TOOL_TEXT -> {
+                        val hit = if (s == null) strokes.lastOrNull { it.tool == Stroke.TOOL_TEXT && Ink.hits(it, p[0], p[1], 4f) } else null
+                        if (hit != null) callback?.onNoteText(hit, 0f, 0f, 0f)
+                        else if (s != null) callback?.onNoteText(null, min(a[0], p[0]), min(a[1], p[1]), max(textSize * 3, abs(p[0] - a[0])))
+                        else callback?.onNoteText(null, a[0], a[1], max(textSize * 6, min(viewW * 0.5f, viewW * 0.96f - a[0])))
+                    }
+                    s != null -> putNote(null, s)
+                    else -> tapTape(p[0], p[1])
+                }
+                invalidate()
+            }
+            else -> { from = null; made = null; invalidate() }
+        }
+    }
+
+    private fun laser(e: MotionEvent) {
+        val now = android.os.SystemClock.uptimeMillis().toFloat() % 1e6f
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                val first = e.actionMasked == MotionEvent.ACTION_DOWN
+                for (h in 0 until e.historySize) toPage(e.getHistoricalX(h), e.getHistoricalY(h)).let { beam += floatArrayOf(it[0], it[1], now, 0f) }
+                toPage(e.x, e.y).let { beam += floatArrayOf(it[0], it[1], now, if (first) 1f else 0f) }
+            }
+        }
+        postInvalidateOnAnimation()
+    }
+
+    /** 레이저 자국: 1.1초에 걸쳐 사라진다 */
+    private fun drawBeam(c: Canvas) {
+        if (beam.isEmpty()) return
+        val now = android.os.SystemClock.uptimeMillis().toFloat() % 1e6f
+        val gone = beam.count { abs(now - it[2]) > 1100f }
+        if (gone > 0) beam.subList(0, gone).clear()
+        val w = Ui.dp(context, 4f) / scale()
+        for ((color, k) in listOf(0xFFE03131.toInt() to 2.6f, Color.WHITE to 0.8f)) {
+            beamPaint.color = color; beamPaint.strokeWidth = w * k
+            for (i in 1 until beam.size) { val a = beam[i - 1]; val b = beam[i]; if (b[3] == 1f) continue
+                beamPaint.alpha = ((1 - (now - b[2]) / 1100f).coerceIn(0f, 1f) * (if (k > 1) 150 else 255)).toInt(); c.drawLine(a[0], a[1], b[0], b[1], beamPaint) }
+        }
+        postInvalidateOnAnimation()
+    }
+
+    // ───── 고른 필기의 손잡이: 위 = 돌리기, 오른쪽 아래 = 키우기, 오른쪽(글상자 하나) = 너비 ─────
+
+    private fun knobs(): Array<FloatArray?>? {
+        if (tool != TOOL_LASSO || !inkEnabled || moving) return null
+        val b = selectionBounds() ?: return null
+        m.mapRect(b)
+        val gap = Ui.dp(context, 34f)
+        val up = if (b.top - gap > Ui.dp(context, 70f)) b.top - gap else b.bottom + gap
+        val one = selection.singleOrNull()?.let { strokes.getOrNull(it) }
+        return arrayOf(floatArrayOf(b.centerX(), up), floatArrayOf(b.right, b.bottom), if (one?.tool == Stroke.TOOL_TEXT) { val q = one.pts; floatArrayOf((q[3] + q[6]) / 2, (q[4] + q[7]) / 2).also { m.mapPoints(it) } } else null)
+    }
+    private fun knobAt(x: Float, y: Float): Int {
+        val k = knobs() ?: return 0
+        return k.withIndex().filter { it.value != null }.map { it.index + 1 to hypot(x - it.value!![0], y - it.value!![1]) }.filter { it.second < Ui.dp(context, 24f) }.minByOrNull { it.second }?.first ?: 0
+    }
+
+    private fun startTwist(k: Int, p: FloatArray) {
+        twist = k
+        val b = selectionBounds()!!
+        twC = if (k == 1) floatArrayOf(b.centerX(), b.centerY()) else floatArrayOf(b.left + 8f, b.top + 8f)
+        twFrom = if (k == 1) Math.toDegrees(kotlin.math.atan2(p[1] - twC[1], p[0] - twC[0]).toDouble()).toFloat() else hypot(p[0] - twC[0], p[1] - twC[1])
+        // 하나만 골랐고 기울기를 아는 것이면 그 기울기가 0·90·180·270도에 붙는다
+        twBase = selection.singleOrNull()?.let { strokes[it] }?.let { s -> if ((s.isBox || s.tool == Stroke.TOOL_TAPE || s.tool == Stroke.TOOL_SHAPE && Regex("\"k\":\"(rect|line|arrow|both|axes)\"").containsMatchIn(s.x)) && s.n > 1)
+            Math.toDegrees(kotlin.math.atan2(s.pts[4] - s.pts[1], s.pts[3] - s.pts[0]).toDouble()).toFloat() else null } ?: 0f
+        twDeg = twBase
+    }
+    private fun moveTwist(p: FloatArray) {
+        live = when (twist) {
+            1 -> {
+                val a = Math.toDegrees(kotlin.math.atan2(p[1] - twC[1], p[0] - twC[0]).toDouble()).toFloat()
+                val to = Notes.magnet(twBase + a - twFrom)
+                if (to % 90f == 0f && twDeg % 90f != 0f) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                twDeg = to
+                selection.associateWith { strokes[it].turned(twC[0], twC[1], to - twBase) }
+            }
+            2 -> { val k = (hypot(p[0] - twC[0], p[1] - twC[1]) / max(1f, twFrom)).coerceIn(0.1f, 10f); selection.associateWith { strokes[it].scaled(twC[0], twC[1], k) } }
+            else -> selection.associateWith { i -> strokes[i].let { s ->
+                val d = max(1e-3f, Notes.textWidth(s)); val ux = (s.pts[3] - s.pts[0]) / d; val uy = (s.pts[4] - s.pts[1]) / d
+                Notes.text(s, Notes.words(s), w = max(s.width * 1.5f, (p[0] - s.pts[0]) * ux + (p[1] - s.pts[1]) * uy)) } }
+        }
+        invalidate()
+    }
+    private fun endTwist(ok: Boolean) {
+        val l = live; twist = 0; live = null
+        if (ok && l != null) { val before = strokes.toList(); for ((i, s) in l) strokes[i] = s; pushUndo(before) }
+        invalidate()
+    }
+
+    /** 돌리는 중: 가운데에 지금 각도 */
+    private fun angleBadge(c: Canvas, at: FloatArray, deg: Float) {
+        val p = floatArrayOf(at[0], at[1]); m.mapPoints(p)
+        val d = Ui.dp(context, 1f); val a = ((Math.round(deg) % 360) + 360) % 360
+        handlePaint.color = if (a % 90 == 0) Ui.SELECT else 0xFF4A4742.toInt(); c.drawRoundRect(p[0] - 26 * d, p[1] - 15 * d, p[0] + 26 * d, p[1] + 15 * d, 15 * d, 15 * d, handlePaint)
+        handlePaint.color = Color.WHITE; handlePaint.textSize = 14 * d; handlePaint.textAlign = Paint.Align.CENTER; c.drawText("$a°", p[0], p[1] + 5 * d, handlePaint)
+    }
+
+    private fun drawKnobs(c: Canvas) {
+        if (twist == 1) {          // 돌리는 중: 지금 각도
+            angleBadge(c, twC, twDeg)
+        }
+        if (twist != 0) return
+        val k = knobs() ?: return
+        val d = Ui.dp(context, 1f)
+        for ((i, q) in k.withIndex()) { q ?: continue
+            handlePaint.color = Ui.SELECT; c.drawCircle(q[0], q[1], 12 * d, handlePaint)
+            handleLine.color = Color.WHITE; handleLine.strokeWidth = 2 * d
+            val x = q[0]; val y = q[1]; val r = 5.5f * d
+            when (i) {
+                0 -> { c.drawArc(x - r, y - r, x + r, y + r, -40f, 290f, false, handleLine); val ax = x + r * 0.77f; val ay = y - r * 0.64f; c.drawLine(ax, ay, ax + d, ay - 4.5f * d, handleLine); c.drawLine(ax, ay, ax - 4.5f * d, ay - 0.5f * d, handleLine) }
+                1 -> { c.drawLine(x - r * .8f, y - r * .8f, x + r * .8f, y + r * .8f, handleLine); c.drawLine(x + r * .8f, y + r * .8f, x, y + r * .8f, handleLine); c.drawLine(x + r * .8f, y + r * .8f, x + r * .8f, y, handleLine) }
+                else -> { c.drawLine(x - r, y, x + r, y, handleLine); for (g in listOf(-1, 1)) { c.drawLine(x + g * r, y, x + g * r * .4f, y - r * .6f, handleLine); c.drawLine(x + g * r, y, x + g * r * .4f, y + r * .6f, handleLine) } }
+            }
+        }
+    }
+
     private val snapRunnable = Runnable { trySnap() }
     private var holdX = 0f
     private var holdY = 0f
 
+    private val tapDown = FloatArray(2)
+    private var tapTime = 0L
+
+    /** 재생하는 중: 확대·옮기기·쪽 넘기기는 그대로 되고, 톡 누르면 다음 모습으로 넘어간다 */
+    private fun showTouch(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { tapDown[0] = e.x; tapDown[1] = e.y; tapTime = System.currentTimeMillis() }
+            MotionEvent.ACTION_POINTER_DOWN -> tapTime = 0
+            MotionEvent.ACTION_UP -> if (System.currentTimeMillis() - tapTime < 400 && hypot(e.x - tapDown[0], e.y - tapDown[1]) < Ui.dp(context, 12f)) {
+                gesture(e)
+                val p = toPage(e.x, e.y)
+                if (tapTape(p[0], p[1])) return true
+                callback?.onShowTap(if (e.x < width * 0.3f) -1 else 1)
+                return true
+            }
+        }
+        return gesture(e)
+    }
+
     private fun draw(e: MotionEvent, stylus: Boolean) {
+        if (show != null) { show = null; invalidate() }      // 움직이는 중에 펜을 대면 바로 다음 모습에서 쓴다
         val effTool = when {
             stylus && isEraserEvent(e) -> TOOL_ERASER
             else -> tool
         }
+        if (effTool == TOOL_LASER) { laser(e); return }
+        if (from != null || effTool == TOOL_SHAPE || effTool == TOOL_TAPE || effTool == TOOL_TEXT) { dragNote(e); return }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 when (effTool) {
@@ -1009,7 +1403,9 @@ class PageView(ctx: Context) : View(ctx) {
                     TOOL_LASSO -> {
                         val p = toPage(e.x, e.y)
                         val b = selectionBounds()
-                        if (b != null && b.contains(p[0], p[1])) {
+                        val k = knobAt(e.x, e.y)
+                        if (k != 0) startTwist(k, p)
+                        else if (b != null && b.contains(p[0], p[1])) {
                             moving = true; moveFrom = p; moveD = floatArrayOf(0f, 0f)
                         } else {
                             clearSelection()
@@ -1022,9 +1418,13 @@ class PageView(ctx: Context) : View(ctx) {
                         clearSelection()
                         curTool = effTool
                         cur = FloatArray(768); curN = 0; snapped = null
+                        rub = emptySet(); rubN = 0
+                        rulerSide = ruler.side(e.x, e.y)
+                        val plain = rulerSide == 0 && !(if (effTool == TOOL_HL) straightHl else straightPen)
+                        rubOn = plain && effTool != TOOL_HL && strokes.isNotEmpty() && Settings.rubErase(context)
                         addPoint(e.x, e.y, pressure(e, stylus))
                         holdX = e.x; holdY = e.y
-                        main.postDelayed(snapRunnable, SNAP_MS)
+                        if (plain) main.postDelayed(snapRunnable, SNAP_MS)
                     }
                 }
             }
@@ -1032,7 +1432,8 @@ class PageView(ctx: Context) : View(ctx) {
                 if (erasing) {
                     for (h in 0 until e.historySize) eraseAt(e.getHistoricalX(h), e.getHistoricalY(h))
                     eraseAt(e.x, e.y)
-                } else if (moving) {
+                } else if (twist != 0) moveTwist(toPage(e.x, e.y))
+                else if (moving) {
                     val p = toPage(e.x, e.y)
                     moveD = floatArrayOf(p[0] - moveFrom[0], p[1] - moveFrom[1])
                     invalidate()
@@ -1049,14 +1450,16 @@ class PageView(ctx: Context) : View(ctx) {
                     if (hypot(e.x - holdX, e.y - holdY) > HOLD_SLOP) {
                         holdX = e.x; holdY = e.y
                         main.removeCallbacks(snapRunnable)
-                        main.postDelayed(snapRunnable, SNAP_MS)
+                        if (rulerSide == 0 && !(if (curTool == TOOL_HL) straightHl else straightPen)) main.postDelayed(snapRunnable, SNAP_MS)
                     }
+                    if (rubOn && curN >= rubN + 6) lookRub()
                     invalidate()
                 }
             }
             MotionEvent.ACTION_UP -> {
                 main.removeCallbacks(snapRunnable)
                 when {
+                    twist != 0 -> endTwist(true)
                     erasing -> {
                         erasing = false
                         val before = eraseBefore
@@ -1093,7 +1496,14 @@ class PageView(ctx: Context) : View(ctx) {
 
     private fun addPoint(x: Float, y: Float, p: Float) {
         var a = cur ?: return
-        val q = toPage(x, y)
+        val w = (if (curTool == TOOL_HL) hlWidth else penWidth) * scale() / 2
+        val q = if (rulerSide != 0) ruler.stick(x, y, rulerSide, w).let { toPage(it[0], it[1]) } else toPage(x, y)
+        if (if (curTool == TOOL_HL) straightHl else straightPen) {       // 곧게: 시작점과 지금 점만
+            if (curN == 0) { a[0] = q[0]; a[1] = q[1]; a[2] = 0.7f; curN = 1; return }
+            val t = if (angleSnap && rulerSide == 0) Notes.straight(a[0], a[1], q[0], q[1]) else q
+            a[3] = t[0]; a[4] = t[1]; a[5] = 0.7f; curN = 2
+            return
+        }
         if (curN > 0) {
             val dx = q[0] - a[3 * curN - 3]
             val dy = q[1] - a[3 * curN - 2]
@@ -1113,11 +1523,20 @@ class PageView(ctx: Context) : View(ctx) {
     private fun currentStroke(): Stroke? {
         val a = cur ?: return null
         if (curN == 0) return null
-        return if (curTool == TOOL_HL) Stroke(Stroke.TOOL_HL, hlColor, hlWidth, a.copyOf(curN * 3), 0.4f)
-        else Stroke(penType, penColor, penWidth, a.copyOf(curN * 3))
+        return if (curTool == TOOL_HL) Stroke(Stroke.TOOL_HL, hlColor, hlWidth, a.copyOf(curN * 3), 0.4f, at = System.currentTimeMillis())
+        else Stroke(penType, penColor, penWidth, a.copyOf(curN * 3), x = if (penType == Stroke.TOOL_DASH) dashKind else "", at = System.currentTimeMillis())
+    }
+
+    /** 문질러 지우는 중인가: 지워질 획은 미리 흐리게 보여 준다 */
+    private fun lookRub() {
+        rubN = curN
+        val was = rub.isEmpty()
+        rub = Rub.find(cur ?: return, curN, strokes, Ui.dp(context, 1f) / fitScale())
+        if (was && rub.isNotEmpty()) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
 
     private fun trySnap() {
+        if (rub.isNotEmpty()) return
         val s = currentStroke() ?: return
         val r = Ink.recognize(s) ?: return
         snapped = r
@@ -1126,22 +1545,32 @@ class PageView(ctx: Context) : View(ctx) {
     }
 
     private fun commitStroke() {
+        if (rubOn && snapped == null && cur != null) lookRub()
         val s = snapped ?: currentStroke()
-        cur = null; curN = 0; snapped = null
+        val out = rub
+        cur = null; curN = 0; snapped = null; rub = emptySet()
         if (s == null) return
+        // 테이프를 펜으로 톡: 점을 찍지 않고 떼었다 붙인다
+        if (out.isEmpty() && s.n > 0 && max(s.bounds.width(), s.bounds.height()) - 2 * s.width < Ui.dp(context, 3f) / scale() && tapTape(s.pts[0], s.pts[1])) return
         val before = strokes.toList()
+        if (out.isNotEmpty()) {
+            strokes = strokes.filterIndexedTo(ArrayList()) { i, _ -> i !in out }
+            pushUndo(before)
+            return
+        }
         strokes.add(s)
         pushUndo(before)
     }
 
     private fun cancelDrawing() {
         main.removeCallbacks(snapRunnable)
-        cur = null; curN = 0; snapped = null
+        cur = null; curN = 0; snapped = null; rub = emptySet()
         if (erasing) {
             eraseBefore?.let { strokes = it.toMutableList() }
             erasing = false; eraseBefore = null
         }
-        lasso = null; moving = false
+        lasso = null; moving = false; from = null; made = null
+        if (twist != 0) endTwist(false)
         invalidate()
     }
 
@@ -1169,7 +1598,9 @@ class PageView(ctx: Context) : View(ctx) {
         for (s in strokes) {
             if (!RectF.intersects(b, s.bounds)) { next += s; continue }
             if (Ink.insideShare(s, poly) >= 0.9f) { changed = true; continue }
-            val parts = Ink.cut(s, max(1.5f, s.width / 2)) { x, y -> Ink.inside(poly, x, y) }
+            if (s.isThing) { next += s; continue }
+            val parts = if (s.tool == Stroke.TOOL_SHAPE) Notes.loosen(s).map { q -> Ink.cut(q, max(1.5f, q.width / 2)) { x, y -> Ink.inside(poly, x, y) } to q }.let { l -> if (l.all { it.first == null }) null else l.flatMap { it.first ?: listOf(it.second) } }
+                else Ink.cut(s, max(1.5f, s.width / 2)) { x, y -> Ink.inside(poly, x, y) }
             if (parts == null) next += s else { next += parts; changed = true }
         }
         if (!changed) return
@@ -1187,12 +1618,12 @@ class PageView(ctx: Context) : View(ctx) {
         if (partialErase) {
             val next = mutableListOf<Stroke>()
             for (s in strokes) {
-                if (Ink.hits(s, p[0], p[1], r)) { next += splitStroke(s, p[0], p[1], r); changed = true } else next += s
+                if (!s.isThing && Ink.hits(s, p[0], p[1], r)) { next += splitStroke(s, p[0], p[1], r); changed = true } else next += s
             }
             if (changed) { strokes.clear(); strokes.addAll(next) }
         } else {
             val it = strokes.iterator()
-            while (it.hasNext()) if (Ink.hits(it.next(), p[0], p[1], r)) { it.remove(); changed = true }
+            while (it.hasNext()) if (it.next().let { s -> !s.isThing && Ink.hits(s, p[0], p[1], r) }) { it.remove(); changed = true }
         }
         if (changed) callback?.onInkChanged()
         invalidate()
@@ -1201,7 +1632,12 @@ class PageView(ctx: Context) : View(ctx) {
     // ───────────── 되돌리기·선택 ─────────────
 
     private fun pushUndo(before: List<Stroke>) {
-        undoStack.addLast(before)
+        undoStack.addLast(Past(before, tracks, ord))
+        if (ord == null) tracks = Tracks.sync(tracks, before, strokes)
+        trim()
+    }
+
+    private fun trim() {
         if (undoStack.size > 200) undoStack.removeFirst()
         redoStack.clear()
         callback?.onInkChanged()
@@ -1212,31 +1648,174 @@ class PageView(ctx: Context) : View(ctx) {
 
     fun undo() {
         val prev = undoStack.removeLastOrNull() ?: return
-        redoStack.addLast(strokes.toList())
-        strokes = prev.toMutableList()
-        clearSelection()
+        redoStack.addLast(now())
+        back(prev)
         callback?.onInkChanged()
         invalidate()
     }
 
     fun redo() {
         val next = redoStack.removeLastOrNull() ?: return
-        undoStack.addLast(strokes.toList())
-        strokes = next.toMutableList()
-        clearSelection()
+        undoStack.addLast(now())
+        back(next)
         callback?.onInkChanged()
         invalidate()
     }
 
-    /** 필기 전체를 바꾼다(되돌리기 가능). */
-    fun replaceAll(list: List<Stroke>) {
-        val before = strokes.toList()
-        strokes = list.toMutableList()
-        selection = emptySet()
-        callback?.onSelectionChanged(0)
-        pushUndo(before)
-        invalidate()
+    private fun now() = Past(strokes.toList(), tracks, ord)
+
+    private fun back(p: Past) {
+        show = null
+        strokes = p.strokes.toMutableList(); tracks = p.tracks; ord = p.ord
+        clearSelection()
+        callback?.onOrder()
     }
+
+    // ───────────── 순서 ─────────────
+
+    /** 저장할 필기. 순서를 적는 중이면 여기서 끝냈을 때의 것 */
+    fun state(): Inked = Inked(strokes.toList(), tracks).let { p -> ord?.let { Tracks.finish(it, p, viewW * 0.04f) } ?: p }
+
+    private fun setInk(p: Inked, o: Ordering? = null) {
+        undoStack.addLast(now())
+        strokes = p.strokes.toMutableList(); tracks = p.tracks; ord = o
+        clearSelection(); trim(); callback?.onOrder(); invalidate()
+    }
+
+    /** 순서 적기: 이제부터 지우고 쓰는 것이 다음 모습이 된다 */
+    fun startOrder() {
+        if (ord != null) return
+        ord = Ordering(strokes.toList())
+        callback?.onOrder(); invalidate()
+    }
+
+    /** 지금까지 적은 것을 한 모습으로 마친다. more면 이어서 다음 모습을 적는다. 바뀐 것이 있었으면 true */
+    fun endOrder(more: Boolean = false): Boolean {
+        val o = ord ?: return false
+        cancelDrawing()
+        val was = Tracks.same(o.before)
+        val changed = o.before.size != strokes.size || strokes.any { it !in was }
+        if (changed || o.edit >= 0) {
+            val p = state()
+            val made = p.tracks.filter { t -> tracks.none { it === t } }.map { it.id }
+            setInk(p, if (more) Ordering(p.strokes, recent = o.recent + made) else null)
+        } else { ord = if (more) o else null; callback?.onOrder(); invalidate() }
+        return changed
+    }
+
+    /** 고른 필기가 들어 있는 순서 요소 */
+    fun trackOfSelection(): Track? = Tracks.same(picked()).let { s -> tracks.firstOrNull { t -> t.last.any { it in s } } }
+
+    /** 이미 쓴 것에 순서 붙이기: 나중에 나타나거나(appear) 나중에 사라진다 */
+    fun wrapSelection(appear: Boolean) {
+        val s = picked(); if (s.isEmpty()) return
+        if (ord != null) endOrder()
+        val t = Track(Stroke.newId(), if (appear) listOf(emptyList(), s) else listOf(s, emptyList()))
+        setInk(Inked(if (appear) strokes.toList() else Tracks.swapped(strokes, s, emptyList()), tracks + t))
+    }
+
+    /** k째 모습을 쪽에 꺼내 고친다 */
+    fun editLook(id: Long, k: Int) {
+        if (ord != null) endOrder()
+        val t = tracks.firstOrNull { it.id == id } ?: return
+        val l = Tracks.swapped(strokes, t.last, t.looks[k])
+        setInk(Inked(l, tracks), Ordering(l, k, id))
+    }
+
+    /** 모습을 빼거나 차례를 바꾼다. 모습이 하나만 남으면 순서가 없는 보통 필기가 된다 */
+    fun setTrack(id: Long, looks: List<List<Stroke>>, fx: Int) {
+        if (ord != null) endOrder()
+        val t = tracks.firstOrNull { it.id == id } ?: return
+        setInk(Inked(Tracks.swapped(strokes, t.last, looks.last()), Tracks.tidy(tracks.map { if (it === t) t.with(looks, fx) else it })))
+    }
+
+    /** 전체 재생에서 몇째로 나올지 */
+    fun moveTrack(from: Int, to: Int) {
+        if (ord != null) endOrder()
+        setInk(Inked(strokes.toList(), tracks.toMutableList().apply { add(to, removeAt(from)) }))
+    }
+
+    /** 재생을 시작한다. id가 0이면 이 쪽의 모든 순서를 차례로, 아니면 그 요소만 */
+    fun startRun(id: Long) {
+        if (ord != null) endOrder()
+        val l = tracks.filter { id == 0L || it.id == id }
+        runIds = l.map { it.id }; runAt.clear(); for (t in l) runAt[t.id] = 0
+        veil = Tracks.same(l.flatMap { it.last }); step = 0; show = null
+        showing = true
+        callback?.onOrder(); invalidate()
+    }
+
+    fun endRun() {
+        if (!showing) return
+        show = null; runIds = emptyList(); runAt.clear(); veil = emptySet(); step = 0; showSpeed = 1f
+        showing = false
+        callback?.onOrder(); invalidate()
+    }
+
+    /** k번 넘긴 모습으로 간다. 한 걸음이면 움직이며 */
+    fun goStep(k: Int) {
+        if (!showing || k !in 0..steps) return
+        var left = k; val from = HashMap(runAt); val moved = ArrayList<Track>()
+        for (t in tracks) if (t.id in runIds) {
+            val q = min(left, t.looks.size - 1); left -= q
+            if (runAt[t.id] != q) moved += t
+            runAt[t.id] = q
+        }
+        show = null
+        moved.singleOrNull()?.let { t ->
+            val a = from[t.id]!!; val b = runAt[t.id]!!
+            show = SceneShow(t.looks[a], t.looks[b], if (t.fx == Tracks.FX_NONE || b > a) t.fx else Tracks.FX_FADE, pageW).takeIf { it.length > 0f }
+            showId = t.id; showAt = android.os.SystemClock.uptimeMillis()
+        }
+        step = k
+        callback?.onOrder(); invalidate()
+    }
+
+    /** 움직이는 중인가, 얼마나 남았나(ms) */
+    fun moving() = showLeft() > 0
+    fun showLeft(): Long = show?.let { (it.length / showSpeed - (android.os.SystemClock.uptimeMillis() - showAt)).toLong().coerceAtLeast(0) } ?: 0L
+    var showSpeed = 1f
+
+    /** 움직이는 중이면 끝까지 보여 준다. 움직이고 있었으면 true */
+    fun endShow(): Boolean { val on = show != null; show = null; invalidate(); return on }
+
+    /** 보기에서 누른 자리의 순서 요소를 고른다. 2 = 표시를 눌렀다, 1 = 요소를 눌렀다, 0 = 없다 */
+    fun tapTrack(x: Float, y: Float): Int {
+        val q = floatArrayOf(x, y); m.mapPoints(q)
+        badges.minByOrNull { hypot(it.second - q[0], it.third - q[1]) }?.let { if (hypot(it.second - q[0], it.third - q[1]) < Ui.dp(context, 22f)) { chosen = it.first; return 2 } }
+        val r = Ui.dp(context, 14f) / scale()
+        val t = tracks.lastOrNull { t -> t.last.any { Ink.hits(it, x, y, r) } }
+            ?: tracks.filter { it.box.contains(x, y) && it.box.width() * it.box.height() < 0.15f * viewW * viewH }.minByOrNull { it.box.width() * it.box.height() }
+        chosen = t?.id ?: 0
+        return if (t != null) 1 else 0
+    }
+
+    /** 순서가 있는 요소의 오른쪽 위에 작은 재생 표시. 누른 요소에는 테두리 */
+    private fun drawMarks(c: Canvas) {
+        badges = emptyList()
+        val look = !inkEnabled && !hideInk && mode != Mode.PHOTO
+        if (tracks.isEmpty() || showing || !look && ord == null) return
+        val d = Ui.dp(context, 1f); val page = RectF(0f, 0f, viewW, viewH).also { m.mapRect(it) }
+        val out = ArrayList<Triple<Long, Float, Float>>()
+        for (t in tracks) {
+            val b = RectF(t.box); m.mapRect(b)
+            if (look && t.id == chosen) {
+                val g = RectF(b).apply { inset(-6 * d, -6 * d) }
+                handleLine.color = Ui.KEY; handleLine.strokeWidth = 2 * d; c.drawRoundRect(g, 8 * d, 8 * d, handleLine)
+            }
+            if (look && !showMarks && t.id != chosen) continue
+            var x = (b.right + 7 * d).coerceIn(page.left + 11 * d, max(page.left + 11 * d, page.right - 11 * d)); val y = (b.top - 7 * d).coerceAtLeast(page.top + 11 * d)
+            while (out.any { hypot(it.second - x, it.third - y) < 23 * d } && x > page.left + 30 * d) x -= 24 * d
+            handlePaint.color = Ui.KEY; c.drawCircle(x, y, 10 * d, handlePaint)
+            handlePaint.color = Ui.ON_ACCENT
+            c.drawPath(android.graphics.Path().apply { moveTo(x - 3 * d, y - 4.6f * d); lineTo(x + 5 * d, y); lineTo(x - 3 * d, y + 4.6f * d); close() }, handlePaint)
+            out += Triple(t.id, x, y)
+        }
+        badges = out
+    }
+
+    /** 이 쪽의 필기를 모두 지운다(되돌리기 가능) */
+    fun clearInk() = setInk(Inked(emptyList()))
 
     fun clearSelection() {
         if (selection.isNotEmpty()) {
@@ -1260,7 +1839,7 @@ class PageView(ctx: Context) : View(ctx) {
         if (selection.isEmpty()) return
         val before = strokes.toList()
         val start = strokes.size
-        for (i in selection.sorted()) strokes.add(strokes[i].moved(24f, 24f))
+        for (i in selection.sorted()) strokes.add(strokes[i].moved(24f, 24f).fresh())
         selection = (start until strokes.size).toSet()
         pushUndo(before)
         callback?.onSelectionChanged(selection.size)
@@ -1280,7 +1859,7 @@ class PageView(ctx: Context) : View(ctx) {
         val before = strokes.toList()
         for (i in selection) {
             val s = strokes[i]
-            strokes[i] = Stroke(s.tool, color, s.width, s.pts, s.alpha)
+            strokes[i] = s.with(color = color)
         }
         pushUndo(before)
         invalidate()
@@ -1323,6 +1902,7 @@ class PageView(ctx: Context) : View(ctx) {
         ghostBmp?.let { g ->
             if (!g.isRecycled) {
                 val d = RectF(ghostSrc); d.offset(ghostD[0], ghostD[1]); m.mapRect(d)   // 떠 둔 그림을 옮긴 곳에
+                if (turnDeg != 0f) { val q = floatArrayOf(turnC[0], turnC[1]); m.mapPoints(q); c.rotate(turnDeg, q[0], q[1]) }
                 c.drawBitmap(g, null, d, bmpPaint)
             }
         }
@@ -1342,11 +1922,12 @@ class PageView(ctx: Context) : View(ctx) {
         c.save()
         c.concat(m)
         c.clipRect(page)
-        if (paper.isNotEmpty() && paper != "plain") drawPaper(c)
+        if (paper.isNotEmpty() && paper != "plain") Papers.draw(c, paper, viewW, viewH)
         if (marks.isNotEmpty()) {
             c.save()
             var k = 1 / scale()
             if (selScaling) { val u = marksBox(); c.scale(scaleK, scaleK, u.left, u.top); k /= scaleK }
+            if (turnDeg != 0f) c.rotate(turnDeg, turnC[0], turnC[1])
             c.translate(markOffset[0], markOffset[1])
             val o = outline; val cs = markCells
             if (o != null) ring(c, o, k)
@@ -1355,13 +1936,40 @@ class PageView(ctx: Context) : View(ctx) {
             c.restore()
         }
         val sel = selection
+        // 가만히 있는 획은 한 장으로 묶어 둔 것을 쓴다(쓰는 중·재생 중·고른 것을 옮기는 중)
+        var done = 0
+        val calm = !hideInk && rub.isEmpty() && heardTo <= 0 && (sel.isEmpty() || moving)
+        val quiet = if (!calm) emptyList() else if (veil.isEmpty() && sel.isEmpty() && draftOf == null && live == null) strokes
+            else strokes.filterIndexed { i, s -> s !== draftOf && s !in veil && i !in sel && live?.get(i) == null }
+        if (calm) layer.take(quiet, m, width, height, page, 0)?.let { (b, n) ->
+            c.restore(); c.drawBitmap(b, 0f, 0f, null)
+            c.save(); c.concat(m); c.clipRect(page)
+            for (k in n until quiet.size) Ink.draw(c, quiet[k])
+            done = 1
+        }
         if (!hideInk) for ((i, s) in strokes.withIndex()) {
-            if (i in sel) {
+            if (s === draftOf || s in veil) continue
+            if (done == 1 && i !in sel && live?.get(i) == null) continue
+            val now = live?.get(i)
+            if (now != null) Ink.draw(c, now)
+            else if (heardTo > 0 && s.at > heardTo && s.at in heardFrom..heardEnd) SceneShow.faint(c, s, 0.18f)
+            else if (i in rub) SceneShow.faint(c, s, 0.25f)
+            else if (i in sel) {
                 c.save(); if (moving) c.translate(moveD[0], moveD[1])
                 Ink.glow(c, s, Ui.dp(context, 4f) / scale()); Ink.draw(c, s); c.restore()
             } else Ink.draw(c, s)
         }
-        (snapped ?: currentStroke())?.let { Ink.draw(c, it) }
+        if (showing && !hideInk) for (t in tracks) if (t.id in runIds) {
+            val sh = show
+            if (sh != null && t.id == showId) {
+                val u = (android.os.SystemClock.uptimeMillis() - showAt) * showSpeed
+                sh.draw(c, u)
+                if (u >= sh.length) show = null
+                postInvalidateOnAnimation()
+            } else for (s in t.looks[runAt[t.id] ?: 0]) Ink.draw(c, s)
+        }
+        (snapped ?: currentStroke())?.let { if (rub.isEmpty()) Ink.draw(c, it) else SceneShow.faint(c, it, 0.3f) }
+        if (!hideInk) { made?.let { Ink.draw(c, it) }; draft?.let { Ink.draw(c, it); if (it.isBox) drawFrame(c, it) }; drawBeam(c) }
         lasso?.let {
             if (lassoN > 1) {
                 val p = Path()
@@ -1384,6 +1992,9 @@ class PageView(ctx: Context) : View(ctx) {
             }
         }
         c.restore()
+        if (inkEnabled) ruler.draw(c, viewW * scale() / 210f)
+        drawMarks(c)
+        drawKnobs(c)
         sizeCenter()?.let { (hx, hy) ->
             val r = Ui.dp(context, 11f)
             handlePaint.color = Ui.SELECT
@@ -1394,6 +2005,15 @@ class PageView(ctx: Context) : View(ctx) {
             c.drawLine(hx + a, hy + a, hx + a - h, hy + a, handleLine); c.drawLine(hx + a, hy + a, hx + a, hy + a - h, handleLine)
             c.drawLine(hx - a, hy - a, hx - a + h, hy - a, handleLine); c.drawLine(hx - a, hy - a, hx - a, hy - a + h, handleLine)
         }
+        turnCenter()?.let { (hx, hy) ->
+            val r = Ui.dp(context, 5.5f); val u1 = Ui.dp(context, 1f)
+            handlePaint.color = Ui.SELECT; c.drawCircle(hx, hy, 2 * r, handlePaint)
+            handleLine.color = Color.WHITE; handleLine.strokeWidth = 2 * u1
+            c.drawArc(hx - r, hy - r, hx + r, hy + r, -40f, 290f, false, handleLine)
+            val ax = hx + r * 0.77f; val ay = hy - r * 0.64f
+            c.drawLine(ax, ay, ax + u1, ay - 4.5f * u1, handleLine); c.drawLine(ax, ay, ax - 4.5f * u1, ay - 0.5f * u1, handleLine)
+        }
+        if (selTurning) angleBadge(c, turnC, marksDeg + turnDeg)
         drawGuides(c)
         // 옮기기 손잡이(✥): 이것을 눌러 끌어야 옮겨진다
         handleCenter()?.let { (hx, hy) ->
@@ -1411,27 +2031,11 @@ class PageView(ctx: Context) : View(ctx) {
         }
     }
 
+    /** 적는 중인 글상자의 둘레 */
+    private fun drawFrame(c: Canvas, s: Stroke) { handleLine.color = Ui.SELECT; handleLine.strokeWidth = Ui.dp(context, 1.5f) / scale(); c.drawPath(s.path, handleLine) }
+
     private val paperLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val paperDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFA9B6C6.toInt() }
-
-    /** 노트 속지(Store.paperSvg와 같은 무늬) */
-    private fun drawPaper(c: Canvas) {
-        val s = Store.PAPER_STEP
-        when (paper) {
-            "lined" -> {
-                paperLine.color = 0xFFB9C7D8.toInt(); paperLine.strokeWidth = 2f
-                var y = s * 3; while (y < viewH - s) { c.drawLine(s * 1.5f, y, viewW - s * 1.5f, y, paperLine); y += s }
-            }
-            "grid" -> {
-                paperLine.color = 0xFFD5DEE9.toInt(); paperLine.strokeWidth = 1.5f
-                var y = s; while (y < viewH) { c.drawLine(0f, y, viewW, y, paperLine); y += s }
-                var x = s; while (x < viewW) { c.drawLine(x, 0f, x, viewH, paperLine); x += s }
-            }
-            "dot" -> {
-                var y = s; while (y < viewH) { var x = s; while (x < viewW) { c.drawCircle(x, y, 2.6f, paperDot); x += s }; y += s }
-            }
-        }
-    }
 
     // ───────────── 부분 지우개·복사·붙여넣기 ─────────────
 
@@ -1443,6 +2047,7 @@ class PageView(ctx: Context) : View(ctx) {
 
     /** 획에서 (x, y) 반지름 r 안의 점을 빼고 남은 조각들 */
     private fun splitStroke(s: Stroke, x: Float, y: Float, r: Float): List<Stroke> {
+        if (s.tool == Stroke.TOOL_SHAPE) return Notes.loosen(s).flatMap { splitStroke(it, x, y, r) }
         val rr = r + s.width / 2
         return Ink.cut(s, max(1f, rr / 3)) { px, py -> hypot(px - x, py - y) <= rr } ?: listOf(s)
     }
@@ -1455,13 +2060,31 @@ class PageView(ctx: Context) : View(ctx) {
 
     fun canPaste() = clipboard.isNotEmpty()
 
+    fun picked(): List<Stroke> = selection.sorted().mapNotNull { strokes.getOrNull(it) }
+
+    /** 모아 둔 필기를 보이는 자리의 가운데에 붙이고 골라 둔다. 쪽보다 크면 줄인다 */
+    fun place(l: List<Stroke>) {
+        if (l.isEmpty()) return
+        val b = Stamps.bounds(l); val at = toPage(width / 2f, height / 2f)
+        val before = strokes.toList(); val start = strokes.size
+        val dx = at[0].coerceIn(min(b.width() / 2, viewW / 2), max(viewW - b.width() / 2, viewW / 2)) - b.centerX()
+        val dy = at[1].coerceIn(min(b.height() / 2, viewH / 2), max(viewH - b.height() / 2, viewH / 2)) - b.centerY()
+        for (s in l) strokes.add(s.moved(dx, dy).fresh())
+        selection = (start until strokes.size).toSet()
+        pushUndo(before)
+        val k = min(viewW * 0.9f / max(1f, b.width()), viewH * 0.9f / max(1f, b.height()))
+        if (k < 1f) scaleSelection(k)
+        callback?.onSelectionChanged(selection.size)
+        invalidate()
+    }
+
     /** 복사한 필기를 이 쪽에 붙인다(같은 쪽이면 조금 비켜서). 붙인 것을 골라 둔다. */
     fun paste() {
         if (clipboard.isEmpty()) return
         val before = strokes.toList()
         val start = strokes.size
         val same = clipboard.any { c -> strokes.any { it.pts.contentEquals(c.pts) } }
-        for (s in clipboard) strokes.add(if (same) s.moved(30f, 30f) else s)
+        for (s in clipboard) strokes.add(if (same) s.moved(30f, 30f).fresh() else s.fresh())
         selection = (start until strokes.size).toSet()
         pushUndo(before)
         callback?.onSelectionChanged(selection.size)
@@ -1493,6 +2116,10 @@ class PageView(ctx: Context) : View(ctx) {
         const val TOOL_ERASER = 2
         const val TOOL_LASSO = 3
         const val TOOL_SELECT = 4
+        const val TOOL_SHAPE = 5
+        const val TOOL_TAPE = 6
+        const val TOOL_TEXT = 7
+        const val TOOL_LASER = 8
         const val FINGER_PRESSURE = 0.6f
         const val SNAP_MS = 650L
         const val HOLD_SLOP = 6f

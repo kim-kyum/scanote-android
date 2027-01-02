@@ -60,6 +60,13 @@ class PeEdit(ctx: android.content.Context) : EditText(ctx) {
     /** 첫 줄의 기준선이 놓일 자리(부모 좌표). 키 큰 수식이 끼어 줄이 높아져도 쪽의 글과 어긋나지 않게 맞춘다 */
     var baseAt = Float.NaN
 
+    /** 자판에 가려 남은 높이가 적어도 칸은 글 전체의 높이를 갖는다 */
+    override fun onMeasure(w: Int, h: Int) =
+        super.onMeasure(w, if (MeasureSpec.getMode(h) == MeasureSpec.AT_MOST) MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED) else h)
+
+    /** 칸 안에서는 스크롤하지 않는다: 글은 쪽에 놓인 그대로인데 칸만 밀려 커서가 글자보다 위에 떴다(1066, 사용자). 보이게 옮기는 것은 쪽이 한다 */
+    override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, 0)
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         val q = layout ?: return

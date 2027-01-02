@@ -196,7 +196,7 @@ def badges(texts, pools, gray, u, W, H, read, S):
             continue
         im = np.full((b3 - b1 + 16, b2 - b0 + 16), 255.0, np.float32)
         im[8:-8, 8:-8] = 255 - np.clip((z[b1:b3, b0:b2] - lo) / (hi - lo), 0, 1) * 235
-        t, conf, _ = sweep._read(im.astype(np.uint8), (3, 3, im.shape[1] - 3, im.shape[0] - 3), read)
+        t, conf, _ = sweep._read3(im.astype(np.uint8), (3, 3, im.shape[1] - 3, im.shape[0] - 3), read)
         t = t.strip()
         t = {"0": "O"}.get(t, t) if any(re.fullmatch("[A-Z]", q[0]["text"]) for q in done) else t
         if not re.fullmatch(r"[A-Z가-힣]|\d{1,2}|[A-Z가-힣]{2}", t) or conf < 70 or not head["face"].supports(t[0]):

@@ -255,9 +255,13 @@ def write_index(page_dir, page):
             elif el["type"] == "math":
                 it.update(latex=el["latex"], color=_hex(el["bgr"]))
             elif el["type"] == "group":
+                if el.get("deg"):
+                    it["deg"] = round(el["deg"], 2)
                 it.update(group=True, color=_hex(el["items"][0].get("bgr")) if el["items"] else None)
                 if el.get("ocr") is not None:
                     it["ocr"] = el["ocr"]
+                if any(e["type"] == "text" and not e.get("deleted") for e in el["items"]):       # 돌린 글(1066): 앱이 줄마다 고친다
+                    it["turned"] = [dict(id=e["id"], text=e["text"]) for e in el["items"] if e["type"] == "text" and not e.get("deleted")]
                 items.append(it)
                 for e in el["items"]:
                     if e.get("deleted"):
@@ -271,6 +275,8 @@ def write_index(page_dir, page):
                 continue
             elif el["type"] != "image":
                 it.update(color=_hex(el.get("bgr")), shape=el["type"])
+            if el.get("deg") and el["type"] != "group":
+                it["deg"] = round(el["deg"], 2)
             items.append(it)
     try:
         held = {r["id"]: o["blk"] for o in inline(page) if o["blk"] for r in o["refs"]}     # 글 속의 수식도 글상자와 함께 다닌다
@@ -325,17 +331,25 @@ def _el_alpha(el, W, H, M=None):
         b = bbox(el, W, H)
         x0, y0 = max(0, int(b[0]) - 2), max(0, int(b[1]) - 2)
         x1, y1 = min(W, int(math.ceil(b[2])) + 2), min(H, int(math.ceil(b[3])) + 2)
+        if M is not None:          # 돌린 묶음 속의 글: 자르지 않고 그려 아래에서 돌린다
+            x0, y0, x1, y1 = int(b[0]) - 2, int(b[1]) - 2, int(math.ceil(b[2])) + 2, int(math.ceil(b[3])) + 2
         if x1 <= x0 or y1 <= y0:
             return None
-        return x0, y0, S.text_alpha(dict(el, y=el["y"] - el["rise"]) if el.get("rise") else el, x0, y0, x1, y1)
+        a = S.text_alpha(dict(el, y=el["y"] - el["rise"]) if el.get("rise") else el, x0, y0, x1, y1)
+        if M is None:
+            return x0, y0, a
     if t == "math":
         P = np.vstack(el["polys"]) * el["s"] + (el["tx"], el["ty"])
         x0, y0 = max(0, int(P[:, 0].min()) - 1), max(0, int(P[:, 1].min()) - 1)
         x1, y1 = min(W, int(P[:, 0].max()) + 2), min(H, int(P[:, 1].max()) + 2)
         if x1 <= x0 or y1 <= y0:
             return None
-        return x0, y0, S._math_raster(el["polys"], el["s"], el["tx"] - x0, el["ty"] - y0, x1 - x0, y1 - y0)
-    if t == "image":
+        a = S._math_raster(el["polys"], el["s"], el["tx"] - x0, el["ty"] - y0, x1 - x0, y1 - y0)
+        if M is None:
+            return x0, y0, a
+    if t in ("text", "math"):
+        a = np.asarray(a, np.float32)
+    elif t == "image":
         x0, y0 = int(el["x"]), int(el["y"])
         a = el["alpha"].astype(np.float32) / 255.0
     elif t == "path":
@@ -368,8 +382,8 @@ def _el_alpha(el, W, H, M=None):
         if X1 <= X0 or Y1 <= Y0:
             return None
         a0, b0, c0, d0, e0, f0 = m
-        # 조각 좌표(u,v) → 쪽: x = a(u+x0) + c(v+y0) + e - X0
-        A = np.float32([[a0, c0, a0 * x0 + c0 * y0 + e0 - X0], [b0, d0, b0 * x0 + d0 * y0 + f0 - Y0]])
+        # 조각 좌표(u,v) → 쪽: x = a(u+x0) + c(v+y0) + e - X0. 화소의 가운데는 0.5씩 안쪽이라 돌릴 때 한 화소가 밀린다(1066)
+        A = np.float32([[a0, c0, a0 * x0 + c0 * y0 + e0 - X0 + (a0 + c0 - 1) / 2], [b0, d0, b0 * x0 + d0 * y0 + f0 - Y0 + (b0 + d0 - 1) / 2]])
         a = cv2.warpAffine(a, A, (X1 - X0, Y1 - Y0), flags=cv2.INTER_LINEAR)
         return X0, Y0, a
     return x0, y0, a
@@ -2172,6 +2186,51 @@ class _Page:
             if any(q[0] - 4 <= x <= q[2] + 4 and q[1] - 4 <= y and q[2] - q[0] > b[2] - b[0] for q in boxes):
                 go(e)
 
+    def rotate(self, op):
+        """요소를 (cx, cy) 둘레로 deg도(시계 방향) 돌린다(1066). 도형·그림·묶음 하나면 그 요소의 xf를,
+        글·수식이거나 여럿이면 새 묶음 하나(첫 요소의 id + "@r")로 싸서 그 묶음을 돌린다. 글은 묶음 속에서도 그대로 글이라 줄마다 고칠 수 있다"""
+        ids = [i for i in (op.get("ids") or [op.get("id")]) if i in self.index and not self.get(i).get("deleted")]
+        if not ids:
+            return False
+        W, H = self.p["W"], self.p["H"]
+        els = [self.get(i) for i in ids]
+        bs = [bbox(e, W, H) for e in els]
+        cx = float(op.get("cx", 0.5 * (min(b[0] for b in bs) + max(b[2] for b in bs))))
+        cy = float(op.get("cy", 0.5 * (min(b[1] for b in bs) + max(b[3] for b in bs))))
+        deg = float(op["deg"])
+        a = math.radians(deg)
+        c, s = (round(v) if abs(v - round(v)) < 1e-9 else v for v in (math.cos(a), math.sin(a)))
+        R = (c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy)
+        e = els[0]
+        if len(els) == 1 and e["type"] not in ("text", "math") and self.parent(ids[0]) is None:
+            e["xf"] = _mul(R, e.get("xf") or (1, 0, 0, 1, 0, 0))
+            e["deg"] = (e.get("deg", 0.0) + deg) % 360
+            return True
+        items = []
+        for e in els:
+            par = self.parent(e["id"])
+            up = par.get("xf") if par is not None else None
+            for q in (e["items"] if e["type"] == "group" else [e]):
+                if q.get("deleted"):
+                    continue
+                m = q.get("xf")
+                for M in ([e.get("xf")] if e["type"] == "group" else []) + [up]:
+                    m = _mul(M, m) if M and m else M or m
+                n = dict(q, id=q["id"] + "~")
+                n.pop("_bb", None)
+                n.pop("inl", None)
+                if m:
+                    n["xf"] = m
+                items.append(n)
+            e["deleted"] = True
+        if not items:
+            return False
+        layers = self.p["layers"]
+        L = next((L for L in layers if L[0] == "shapes"), None) or next(L for L in reversed(layers) if L[0] != "text")
+        L[2].append(dict(type="group", id=ids[0] + "@r", items=items, xf=R, deg=deg % 360, float=True))
+        self._reindex()
+        return True
+
     def apply(self, op):
         if op.get("op") == "multi":
             # 글상자·테두리째 고치기: 여러 작업을 한 번에(되돌리기도 한 번에). 하나라도 되면 성공으로 친다
@@ -2188,6 +2247,8 @@ class _Page:
             return self.line(op)
         if op.get("op") == "cell":
             return self.cell(op)
+        if op.get("op") == "rotate":
+            return self.rotate(op)
         if op.get("op") in ("dup", "insert"):
             return getattr(self, op["op"])(op)
         if op.get("op") in ("table", "new", "inline", "float", "align", "replace"):

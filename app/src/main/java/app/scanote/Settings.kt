@@ -38,6 +38,12 @@ object Settings {
     fun bigHome(ctx: Context) = pr(ctx).getBoolean("big_home", true)
     fun setBigHome(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("big_home", v).apply()
 
+    /** 펜으로 쓴 것 위를 여러 번 문지르면 지운다(1066) */
+    fun rubErase(ctx: Context) = pr(ctx).getBoolean("rub_erase", true)
+    fun setRubErase(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("rub_erase", v).apply()
+
+    /** 필기 장면 막대를 늘 보인다(끄면 장면을 나눈 쪽에서만) */
+
     /** 쪽을 손가락으로 옆으로 밀어 넘긴다(1064) */
     fun swipeTurn(ctx: Context) = pr(ctx).getBoolean("swipe_turn", true)
     fun setSwipeTurn(ctx: Context, v: Boolean) = pr(ctx).edit().putBoolean("swipe_turn", v).apply()

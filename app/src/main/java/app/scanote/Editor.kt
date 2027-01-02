@@ -50,6 +50,20 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     private var pageW = 1654f
     var pickImage: (() -> Unit)? = null          // 그림 고르기 화면 열기(DocActivity)
 
+    /** 보기만: 고르고 복사하고 다시 찍을 수만 있다(1066) */
+    var readOnly = false
+    var canRetake: () -> Boolean = { false }
+    var retake: ((RectF) -> Unit)? = null        // 고른 사진 요소를 가까이서 다시 찍기(쪽 좌표)
+
+    /** 변환하지 못해 사진이나 윤곽으로 넣은 것인가. 내가 넣은 그림(n…)은 아니다 */
+    private fun shootable(s: JSONObject) = canRetake() && members(s).any { it.optString("kind") in setOf("image", "unread", "hand") && !it.optString("id").matches(Regex("n\\d+\\..*")) }
+    private fun shoot(s: JSONObject) {
+        val u = RectF()
+        for (m in members(s)) arr4(m, "bbox")?.let { u.union(RectF(it[0], it[1], it[2], it[3])) }
+        if (u.isEmpty) arr4(s, "bbox")?.let { u.set(it[0], it[1], it[2], it[3]) }
+        clear(); retake?.invoke(u)
+    }
+
     private fun editsFile() = page?.let { p -> doc?.let { File(p.dir(it), "edits.json") } }
     private fun indexFile() = page?.let { p -> doc?.let { File(p.dir(it), "elements.json") } }
 
@@ -279,6 +293,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
     /** 톡: 글자나 표의 칸이면 그 자리에 커서를 놓고 고치기 시작, 다른 것이면 고르기 */
     fun touch(x: Float, y: Float) {
         if (!active) return
+        if (readOnly) { tap(x, y); return }
         if (placing) { placing = false; insertSheet(x, y, null); return }
         if (pe == null && sel?.optString("kind") == "cells") cellAt(x, y)?.takeIf { it.optString("table") == sel!!.optString("id") }?.let { toggleCell(it); return }
         if (!hasLines) { if (textAt(x, y) != null || pixelHit(x, y) != null || shapeAt(x, y) != null) refreshThen { if (hasLines) touch(x, y) else tap(x, y) } else tap(x, y); return }
@@ -322,6 +337,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     /** 길게 누르기: 고치지 않고 고른다(옮기기·글꼴·색·지우기) */
     fun hold(x: Float, y: Float) {
+        if (readOnly) { tap(x, y); return }
         val f = {
             val c = cellAt(x, y)
             if (c != null && c.optString("kind") == "cell") selectCells(c.optString("table"), listOf(c.optInt("k"))) else tap(x, y)
@@ -709,6 +725,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
 
     /** 쪽 좌표 (x, y)를 두 번 톡: 글자 줄이면 그 문단을 그 자리 커서로 연다 */
     fun editAt(x: Float, y: Float) {
+        if (readOnly) return
         if (!active) return
         if (pe != null) return   // 첫 번째 톡에 이미 커서가 놓였다
         val t = textAt(x, y) ?: run {
@@ -1865,8 +1882,10 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val text = it.optString("kind") == "text" || prose(it)
         if (!text) pageView.outline = (try { outlineOf(it) } catch (_: Throwable) { null })
             ?: android.graphics.Path().apply { for (r in rects) addRoundRect(r, 6f, 6f, android.graphics.Path.Direction.CW) }
-        pageView.marksMovable = true
-        pageView.guides = if (isTable(it)) tableGuides(tableId(it)) else emptyList()
+        pageView.marksMovable = !readOnly
+        pageView.marksTurnable = !isTable(it)
+        pageView.marksDeg = members(it).singleOrNull()?.optDouble("deg", 0.0)?.toFloat() ?: 0f
+        pageView.guides = if (!readOnly && isTable(it)) tableGuides(tableId(it)) else emptyList()
         buildBar()
     }
 
@@ -1958,6 +1977,31 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         act("scale") { it.put("factor", k.toDouble()).put("cx", ax.toDouble()).put("cy", ay.toDouble()) }
     }
 
+    /** 돌리기(1066). 글이나 여럿이면 엔진이 묶음 하나(첫 id + "@r")로 싸서 돌린다 */
+    fun turned(deg: Float, cx: Float, cy: Float) {
+        val s = sel ?: return
+        reselectAfterDrag = null
+        val ids = topIds(s)
+        if (ids.length() == 0) return
+        val one = if (ids.length() == 1) item(ids.getString(0)) else null
+        val keep = if (one != null && one.optString("kind") !in setOf("text", "math")) ids.getString(0) else ids.getString(0) + "@r"
+        commit(JSONObject().put("op", "rotate").put("ids", ids).put("deg", deg.toDouble()).put("cx", cx.toDouble()).put("cy", cy.toDouble()).put("sel", keep))
+    }
+    private fun turnBy(deg: Float) { val b = arr4(sel ?: return, "bbox") ?: return; turned(((deg % 360) + 360) % 360, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2) }
+
+    /** 돌린 글 고치기: 줄마다 한 줄씩 */
+    private fun editTurned(t: org.json.JSONArray) {
+        val old = (0 until t.length()).map { t.getJSONObject(it) }
+        val e = EditText(a).apply { setText(old.joinToString("\n") { it.optString("text") }); setSelection(text.length) }
+        android.app.AlertDialog.Builder(a).setTitle("글 고치기").setView(android.widget.FrameLayout(a).apply { val q = Ui.dpi(a, 20); setPadding(q, Ui.dpi(a, 8), q, 0); addView(e) })
+            .setPositiveButton("바꾸기") { _, _ ->
+                val l = e.text.toString().split("\n").let { l -> if (l.size > old.size) l.take(old.size - 1) + l.drop(old.size - 1).joinToString(" ") else l }
+                val ops = JSONArray()
+                for ((k, q) in old.withIndex()) { val n = l.getOrElse(k) { "" }; if (n != q.optString("text")) ops.put(JSONObject().put("op", "text").put("id", q.getString("id")).put("text", n)) }
+                if (ops.length() > 0) commit(JSONObject().put("op", "multi").put("ops", ops).put("sel", sel?.optString("id") ?: ""))
+            }.setNegativeButton("취소", null).show()
+    }
+
     // ───────────── 작업 ─────────────
 
     fun moved(dx: Float, dy: Float) {
@@ -1994,6 +2038,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             op.optString("op") == "table" -> if (op.optString("do") == "delete") null else "cells:" + op.optString("id")
             op.optString("op") == "inline" || op.optString("op") == "float" -> "obj:" + op.getJSONArray("ids").optString(0)
             op.optString("op") == "multi" -> op.optString("sel").takeIf { it.isNotEmpty() && op.optJSONArray("ops")?.optJSONObject(0)?.optString("op") != "delete" }
+            op.optString("op") == "rotate" -> op.optString("sel")
             op.optString("op") == "delete" || op.optString("op") == "totext" -> null
             op.optString("op") == "text" -> op.optString("id")
             op.has("range") -> op.getString("id") + ":" + op.getJSONArray("range").getInt(0)
@@ -2004,7 +2049,7 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
         val my = ++seq
         busy = true
         // 옮기기는 놓은 자리에 그림이 이미 보이므로(PageView가 새 그림이 올 때까지 붙잡아 둔다) '고치는 중'을 띄우지 않고 조용히 저장한다
-        val quiet = op != null && (op.optString("op") == "move" ||
+        val quiet = op != null && (op.optString("op") == "move" || op.optString("op") == "rotate" ||
             (op.optString("op") == "multi" && op.optJSONArray("ops")?.optJSONObject(0)?.optString("op") == "move"))
         // 고친 모습은 이미 보이므로 오래 걸릴 때만 알린다. 다음 줄로 커서를 옮긴 채 저장할 때는 조용히
         pageView.removeCallbacks(busyNote)
@@ -2128,6 +2173,16 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             return
         }
         bar.visibility = View.VISIBLE
+        fun lens() = bar.addView(Ui.labeled(a, R.drawable.ic_photo_camera, "다시 찍기", "이 부분만 가까이서 다시 찍기") { shoot(s) }, Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
+        if (readOnly) {
+            val t = (if (s.optString("kind") == "text") s.optString("text").let { it.substring(ra.coerceIn(0, it.length), rb.coerceIn(0, it.length)) } else members(s).filter { it.optString("kind") == "text" }.joinToString("\n") { it.optString("text") })
+            if (shootable(s)) lens()
+            if (t.isNotBlank()) bar.addView(Ui.labeled(a, R.drawable.ic_content_copy, "글 복사") {
+                (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Scanote", t)); Ui.toast(a, "복사했어요")
+            })
+            if (bar.childCount == 0) bar.visibility = View.GONE
+            return
+        }
         val kind = s.optString("kind")
         val key = kind + s.optString("id") + s.optString("block")
         if (key != barKey) { barKey = key; barStart() }        // 새로 고르면 도구 줄은 처음부터(밀어 둔 자리에 남아 '상위 그룹'이 가려졌다)
@@ -2172,7 +2227,11 @@ class Editor(private val a: Activity, private val pageView: PageView, private va
             bar.addView(if (nar || res == R.drawable.ic_close) Ui.icon(a, res, d, 40, f)
                 else Ui.labeled(a, res, short, d, danger = res == R.drawable.ic_delete, onClick = f))
         }
+        if (shootable(s)) lens()
+        members(s).singleOrNull()?.optJSONArray("turned")?.let { t -> chip("글 고치기", false) { editTurned(t) } }
         if (upper(s) != null) chip("상위 그룹", false) { goUp() }
+        if (!isTable(s)) bar.addView(plain(Ui.chip(a, "돌리기", false) { v -> menu(v, listOf(null to listOf("오른쪽으로 90도" to { turnBy(90f) }, "왼쪽으로 90도" to { turnBy(270f) }, "180도" to { turnBy(180f) }) +
+            (if (pageView.marksDeg != 0f) listOf("반듯하게" to { turnBy(-pageView.marksDeg) }) else emptyList()))) }), Ui.lp().apply { marginEnd = Ui.dpi(a, 4) })
         val inBlock = kind == "block" || kind == "frame" || s.optString("block", "").isNotEmpty()
         if (kind == "text" || kind == "block" || kind == "frame") {
             chip("글자", unit == Unit_.CHAR) { unit = Unit_.CHAR; reselect() }

@@ -25,6 +25,7 @@ class App : PyApplication() {
     override fun onCreate() {
         super.onCreate()
         Press.everywhere(this)
+        Notes.init(this)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {

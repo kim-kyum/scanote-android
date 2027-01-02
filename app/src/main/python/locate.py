@@ -113,7 +113,7 @@ def better(img, r, q, edges=None):
     if r.get("top"):
         return True, "겹친 종이에서 맨 위 장"
     if q is None:
-        return True, f"테두리 {v:.2f}"
+        return True, f"테두리 {v:.2f}" + (f", 흐린 변({r['why']})" if r.get("ratio") else "")
     lab, k = _lab(img)
     e = sides_of(np.asarray(q, np.float64), edges)
     s0 = _total(edge_score(lab, k, None, sides=e)) * _strip(lab, k, e)
@@ -125,6 +125,8 @@ def better(img, r, q, edges=None):
     msg = f"테두리 {v:.2f}, 앞의 것 {s0:.2f}, 빠뜨린 곳 {miss:.1%}, 더 넣은 곳 {extra:.1%}"
     if max(miss, extra) < 0.03:                                  # 같은 종이다
         return False, msg
+    if r.get("ratio"):                                           # 비율과 글줄로 믿는 것: 앞의 것도 흐릴 때만
+        return s0 < 0.72, msg + f", 흐린 변({r['why']})"
     if miss >= extra:                                            # 앞의 것은 종이의 토막(진한 제목 띠에서 잘린 것 등)
         return v >= max(0.85, s0 - 0.05), msg
     return v >= 0.85 and s0 < v - (0.03 if v >= 0.97 else 0.08), msg
@@ -401,7 +403,7 @@ def page_of(img, r, focal, aspect, max_side, a4=False, f=None):
         q = f[0]
         G = ((1 - u) * (1 - v))[..., None] * q[0] + (u * (1 - v))[..., None] * q[1] + (u * v)[..., None] * q[2] + ((1 - u) * v)[..., None] * q[3]
     W, H = size(img, G, focal, aspect, max_side)
-    if a4 and 1.22 <= max(H / W, W / H) <= 1.62:
+    if a4 and PAPER[0] <= max(H / W, W / H) <= PAPER[1]:
         W, H = (int(round(H / math.sqrt(2))), H) if H > W else (W, int(round(W / math.sqrt(2))))
     if f is not None:
         return flat_warp(img, f[0], f[1], (W, H)), True, len(f[1])
@@ -491,7 +493,57 @@ def _inner(lab, k, G):
     return v[1] > v[0] + 1.5
 
 
-def find(runner, img, hint=None):
+SQRT2 = (1.24, 1.6)     # 백은비(1:√2) 규격의 종이를 사진에서 쟀을 때의 비율(재는 오차까지)
+PAPER = (1.18, 1.68)        # 종이 테두리로 편 쪽을 백은비(1:√2)로 맞추는 범위. 종이의 99%는 백은비다(1066, 사용자). 정사각 메모지·영수증만 잰 비율 그대로
+
+
+def _trust(runner, img, r, aspect, focal, lines=None):
+    """흰 책상 위의 흰 종이·스프링 책(1066, 천천서): 모델은 맞게 짚는데 변의 안팎 색이 같아 점수만 낮다. 종이는 거의 다 백은비라
+    (사용자: "예외가 솔직히 1% 이하야") 비율이 맞고, 둘레를 다시 잘라 짚어도 같은 자리이고, 글줄을 가로지르지 않으면 믿는다.
+    돌려주는 값: (격자, 까닭) 또는 (None, 까닭)"""
+    h, w = img.shape[:2]
+
+    def look(G):
+        p = np.concatenate(border(G))
+        q = np.float32([G[0, 0], G[0, -1], G[-1, -1], G[-1, 0]])
+        a = aspect(q, img.shape, focal)
+        a = a or 0.0
+        return max(a, 1 / a) if a else 0.0, cv2.contourArea(np.float32(p)) / (h * w), cv2.isContourConvex(q), p
+    G = np.asarray(r["grid"], np.float64)
+    a, s, ok, p = look(G)
+    if not ok or not SQRT2[0] <= a <= SQRT2[1] or s < 0.2:
+        return None, f"비율 {a:.2f}, 넓이 {s:.0%}"
+    rim = [p[:, 0].min() / w, p[:, 1].min() / h, 1 - p[:, 0].max() / w, 1 - p[:, 1].max() / h]
+    if sum(v < 0.012 for v in rim) >= 3:                        # 사진 전체를 짚었다: 이미 잘라 낸 그림일 때가 많다
+        return None, "사진 끝까지"
+    if sum(v >= 0.75 for v in r["sides"]) < 1:
+        return None, "뚜렷한 변이 없음"
+    (x0, y0), (x1, y1) = p.min(0), p.max(0)
+    mx, my = 0.07 * (x1 - x0), 0.07 * (y1 - y0)
+    b = (max(0, int(x0 - mx)), max(0, int(y0 - my)), min(w, int(x1 + mx)), min(h, int(y1 + my)))
+    g = crumple.grid(runner, img[b[1]:b[3], b[0]:b[2]])
+    G2 = np.stack([(g[0] + 1) / 2 * (b[2] - b[0] - 1) + b[0], (g[1] + 1) / 2 * (b[3] - b[1] - 1) + b[1]], -1).astype(np.float64)
+    a2, _, ok2, p2 = look(G2)
+    k = 500.0 / max(h, w)
+    A, B = np.zeros((int(h * k) + 1, int(w * k) + 1), np.uint8), np.zeros((int(h * k) + 1, int(w * k) + 1), np.uint8)
+    cv2.fillPoly(A, [np.int32(p * k)], 1)
+    cv2.fillPoly(B, [np.int32(p2 * k)], 1)
+    iou = float((A & B).sum()) / max(1, int((A | B).sum()))
+    if iou < 0.93 or not ok2:
+        return None, f"다시 짚으면 다른 자리(겹침 {iou:.0%})"
+    G = G2 if abs(a2 - math.sqrt(2)) <= abs(a - math.sqrt(2)) + 0.03 else G
+    L = lines(img) if lines else None
+    if L is not None and len(L) >= 8:                           # 글줄: 안에 거의 다 있고, 테두리를 가로지르는 것이 드물다
+        c = np.float32(np.concatenate(border(G))).reshape(-1, 1, 2)
+        D = math.hypot(x1 - x0, y1 - y0)
+        d = [[cv2.pointPolygonTest(c, (float(q[i]), float(q[i + 1])), True) for i in (0, 2)] for q in L]
+        cut = sum(min(v) < -0.01 * D and max(v) > 0.01 * D for v in d)
+        if cut > max(1, 0.06 * len(L)):
+            return None, f"글줄 {cut}개를 가로지름"
+    return G, f"비율 {a2:.2f}, 다시 짚어도 같은 자리({iou:.0%})"
+
+
+def find(runner, img, hint=None, aspect=None, focal=None, lines=None):
     """종이를 짚고, 다른 종이 위에 놓였으면 맨 위 장만 다시 짚는다(onepaper). top: 겹친 종이에서 골라냈나"""
     r = _find(runner, img, hint)
     try:
@@ -512,6 +564,11 @@ def find(runner, img, hint=None):
                 r = dict(r, grid=c + (g - c) * 0.984, score=0.8, faint=True)
         except Exception:
             pass
+    if aspect is not None and r["score"] < GOOD:
+        G, why = _trust(runner, img, r, aspect, focal, lines)
+        if G is not None:
+            r = dict(grid=G, sides=r["sides"], score=0.8, ratio=True, bent=r.get("bent"))
+        r["why"] = why
     return r
 
 

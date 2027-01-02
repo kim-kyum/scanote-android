@@ -13,11 +13,14 @@ import java.io.File
  */
 object Thumbs {
     /** 그림을 다시 만들어야 하는지 가리는 표: 상태·변환본·필기가 바뀌면 달라진다 */
-    fun key(doc: Doc, p: Page) = "${p.id} ${p.stage} ${p.pdf(doc).lastModified()} ${p.ink(doc).lastModified()}"
+    fun key(doc: Doc, p: Page) = "${p.id} ${p.stage} ${p.pdf(doc).lastModified()} ${p.ink(doc).lastModified()} ${p.paper}"
 
     fun make(doc: Doc, p: Page, width: Int): Bitmap? {
-        val paper = paper(doc, p, width)
-        if (paper == null && p.kind != Page.KIND_NOTE) return null      // 빈 노트는 흰 종이에 필기만
+        val paper = if (p.kind == Page.KIND_NOTE && p.widthPx > 0) Bitmap.createBitmap(width, width * p.heightPx / p.widthPx, Bitmap.Config.ARGB_8888).also {
+            it.eraseColor(Color.WHITE); val k = width.toFloat() / p.widthPx
+            android.graphics.Canvas(it).apply { scale(k, k); Papers.draw(this, p.paper, p.widthPx.toFloat(), p.heightPx.toFloat(), 0.5f / k) }
+        } else paper(doc, p, width)
+        if (paper == null && p.kind != Page.KIND_NOTE) return null
         return if (p.done || p.scannable) Ink.onto(paper, p.ink(doc), p.inkW, p.inkH) else paper
     }
 

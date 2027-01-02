@@ -44,6 +44,7 @@ class Page(
     var turn: Long = 0,                   // 이 쪽이 든 문서의 변환을 시작한 때(대기 차례). 다 변환하면 0
     var flat: Boolean = false,            // 이미 편 그림(두 쪽 나누기로 생긴 반쪽): 다시 종이를 찾아 펴지 않는다(안쪽 상자를 종이로 잡아 바깥이 잘리던 것)
     var kept: Boolean = false,            // 다시 변환하려고 줄을 선 쪽: 전에 변환한 결과가 아직 그대로 있다. 시작하기 전에 멈추면 그 모습으로 돌아간다(1065)
+    var mark: Boolean = false,            // 책갈피(1066)
 ) {
     /** 변환하지 않고 그대로 쓰는 쪽(불러온 PDF, 빈 노트) */
     val isSheet get() = kind != KIND_PHOTO
@@ -73,7 +74,7 @@ class Page(
         .put("w", widthPx).put("h", heightPx).put("sec", seconds).put("lines", textLines).put("tries", tries).put("scan", scanReady)
         .put("kind", kind).put("paper", paper).put("pdf", pdfName).put("pi", pdfIndex)
         .put("spread", spread).put("spreadAsked", spreadAsked).put("flat", flat).put("turn", turn).put("kept", kept)
-        .put("qw", quickW).put("qh", quickH).put("onQuick", onQuick).put("inkOnScan", inkOnScan).put("qt", quickTried)
+        .put("qw", quickW).put("qh", quickH).put("onQuick", onQuick).put("inkOnScan", inkOnScan).put("qt", quickTried).put("mark", mark)
 
     companion object {
         const val STATUS_QUEUED = "queued"
@@ -93,7 +94,7 @@ class Page(
             o.optString("message"), o.optInt("w"), o.optInt("h"), o.optDouble("sec", 0.0), o.optInt("lines"), o.optInt("tries"), o.optBoolean("scan"),
             o.optString("kind", KIND_PHOTO), o.optString("paper"), o.optString("pdf"), o.optInt("pi"),
             o.optDouble("spread", 0.0), o.optBoolean("spreadAsked"),
-            o.optInt("qw"), o.optInt("qh"), o.optBoolean("onQuick"), o.optBoolean("inkOnScan"), o.optBoolean("qt"), o.optLong("turn"), o.optBoolean("flat"), o.optBoolean("kept"),
+            o.optInt("qw"), o.optInt("qh"), o.optBoolean("onQuick"), o.optBoolean("inkOnScan"), o.optBoolean("qt"), o.optLong("turn"), o.optBoolean("flat"), o.optBoolean("kept"), o.optBoolean("mark"),
         )
     }
 }
@@ -101,6 +102,10 @@ class Page(
 class Doc(val id: String, val dir: File, var title: String, val created: Long, val pages: MutableList<Page>) {
     /** 펼친 책 쪽을 이 문서에서는 늘 어떻게 할지: ""(물어본다), split(나눈다), keep(한 쪽으로 둔다) */
     var splitAll: String = ""
+    /** 든 폴더의 이름. 없으면 "" (1066) */
+    var folder: String = ""
+    /** 휴지통에 넣은 때. 0이면 휴지통에 없다 */
+    var trashed: Long = 0
 
     fun page(id: String) = pages.firstOrNull { it.id == id }
 
@@ -110,7 +115,7 @@ class Doc(val id: String, val dir: File, var title: String, val created: Long, v
     fun save() {
         if (gone) return
         dir.mkdirs()
-        val o = JSONObject().put("id", id).put("title", title).put("created", created).put("splitAll", splitAll)
+        val o = JSONObject().put("id", id).put("title", title).put("created", created).put("splitAll", splitAll).put("folder", folder).put("trashed", trashed)
             .put("pages", JSONArray().apply { pages.forEach { put(it.toJson()) } })
         val tmp = File(dir, "doc.json.tmp")
         tmp.writeText(o.toString(1))
@@ -127,7 +132,38 @@ object Store {
 
     fun all(ctx: Context): List<Doc> = synchronized(lock) {
         load(ctx)
-        docs.values.sortedByDescending { it.created }
+        docs.values.filter { it.trashed == 0L }.sortedByDescending { it.created }
+    }
+
+    // ───── 폴더와 휴지통(1066) ─────
+    const val KEEP_DAYS = 30
+    private const val DAY = 86_400_000L
+
+    fun trash(ctx: Context): List<Doc> = synchronized(lock) { load(ctx); docs.values.filter { it.trashed > 0 }.sortedByDescending { it.trashed } }
+
+    fun toTrash(doc: Doc) = synchronized(lock) { doc.trashed = System.currentTimeMillis(); doc.save() }
+
+    fun restore(ctx: Context, doc: Doc) = synchronized(lock) { doc.trashed = 0; if (doc.folder !in folders(ctx)) doc.folder = ""; doc.save() }
+
+    fun daysLeft(doc: Doc) = (KEEP_DAYS - (System.currentTimeMillis() - doc.trashed) / DAY).toInt().coerceIn(1, KEEP_DAYS)
+
+    /** 휴지통에 넣은 지 30일이 지난 문서를 지운다 */
+    fun purge(ctx: Context) { for (d in trash(ctx)) if (System.currentTimeMillis() - d.trashed > KEEP_DAYS * DAY) delete(ctx, d) }
+
+    private fun box(ctx: Context) = ctx.getSharedPreferences("library", Context.MODE_PRIVATE)
+    /** 폴더들. 폴더 안의 폴더는 "수학/미분"처럼 적는다 */
+    fun folders(ctx: Context): List<String> = (box(ctx).getString("folders", "") ?: "").split("\n").filter { it.isNotEmpty() }
+    private fun setFolders(ctx: Context, l: List<String>) = box(ctx).edit().putString("folders", l.distinct().joinToString("\n")).apply()
+    fun addFolder(ctx: Context, name: String) = setFolders(ctx, folders(ctx) + name)
+
+    /** 이름을 바꾸거나([to]), 폴더만 없앤다(to = null: 안의 문서는 남는다) */
+    fun editFolder(ctx: Context, name: String, to: String?) = synchronized(lock) {
+        load(ctx)
+        // 안의 폴더도 따라간다. 없애면 안에 있던 것은 바깥 폴더로 나온다
+        val out = to ?: name.substringBeforeLast('/', "")
+        fun go(f: String) = if (f == name) out else if (f.startsWith("$name/")) (if (out.isEmpty()) "" else "$out/") + f.substring(name.length + 1) else f
+        setFolders(ctx, folders(ctx).map(::go).filter { it.isNotEmpty() })
+        for (d in docs.values) go(d.folder).let { if (it != d.folder) { d.folder = it; d.save() } }
     }
 
     fun get(ctx: Context, id: String): Doc? = synchronized(lock) {
@@ -146,7 +182,7 @@ object Store {
                 val arr = o.getJSONArray("pages")
                 val pages = MutableList(arr.length()) { Page.fromJson(arr.getJSONObject(it)) }
                 docs[o.getString("id")] = Doc(o.getString("id"), d, o.optString("title", "문서"), o.optLong("created"), pages)
-                    .apply { splitAll = o.optString("splitAll") }
+                    .apply { splitAll = o.optString("splitAll"); folder = o.optString("folder"); trashed = o.optLong("trashed") }
             } catch (e: Exception) {
                 android.util.Log.w(Pipeline.TAG, "문서 읽기 실패 $d", e)
             }
@@ -215,19 +251,14 @@ object Store {
         p
     }
 
-    /** 속지(줄·모눈·점)를 그린 SVG — PDF 내보내기 때 바탕이 된다. 화면에는 PageView가 같은 무늬를 그린다. */
+    /** 노트 쪽의 속지를 바꾼다(필기는 그대로) */
+    fun setPaper(doc: Doc, p: Page, paper: String) = synchronized(lock) { p.paper = paper; p.svg(doc).writeText(paperSvg(p.widthPx, p.heightPx, paper)); doc.save() }
+
+    /** 속지를 그린 SVG — PDF 내보내기 때 바탕이 된다. 무늬는 Papers에 있다. */
     fun paperSvg(w: Int, h: Int, paper: String, physW: String = "210mm", physH: String = "297mm"): String {
         val sb = StringBuilder("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$physW\" height=\"$physH\" viewBox=\"0 0 $w $h\">")
         sb.append("<rect x=\"0\" y=\"0\" width=\"$w\" height=\"$h\" fill=\"#ffffff\"/>")
-        val step = PAPER_STEP
-        when (paper) {
-            "lined" -> { var y = step * 3f; while (y < h - step) { sb.append("<line x1=\"${step * 1.5f}\" y1=\"$y\" x2=\"${w - step * 1.5f}\" y2=\"$y\" stroke=\"#b9c7d8\" stroke-width=\"2\"/>"); y += step } }
-            "grid" -> {
-                var y = step; while (y < h) { sb.append("<line x1=\"0\" y1=\"$y\" x2=\"$w\" y2=\"$y\" stroke=\"#d5dee9\" stroke-width=\"1.5\"/>"); y += step }
-                var x = step; while (x < w) { sb.append("<line x1=\"$x\" y1=\"0\" x2=\"$x\" y2=\"$h\" stroke=\"#d5dee9\" stroke-width=\"1.5\"/>"); x += step }
-            }
-            "dot" -> { var y = step; while (y < h) { var x = step; while (x < w) { sb.append("<circle cx=\"$x\" cy=\"$y\" r=\"2.6\" fill=\"#a9b6c6\"/>"); x += step }; y += step } }
-        }
+        sb.append(Papers.svg(paper, w, h))
         return sb.append("</svg>").toString()
     }
 

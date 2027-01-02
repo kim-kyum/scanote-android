@@ -20,8 +20,21 @@ import kotlin.math.sqrt
  * 필기 한 획. 좌표는 쪽의 좌표(재구성 SVG의 viewBox, 픽셀 단위)이고 pts는 [x, y, 필압, x, y, 필압, …].
  * 한 번 만든 획은 바꾸지 않는다(옮기면 새 획을 만든다) — 되돌리기를 목록 복사만으로 하기 위해서.
  */
-class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatArray, val alpha: Float = 1f) {
+class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatArray, val alpha: Float = 1f,
+             /** 옮기거나 색을 바꿔도 이어지는 번호: 순서를 넘길 때 같은 획이 미끄러져 가게 한다 */
+             val id: Long = newId(),
+             /** 펜 획이 아닌 것의 속(Notes.kt): 글상자의 글, 사진 파일 이름, 도형의 채움, 떼어 놓은 테이프 */
+             val x: String = "",
+             /** 쓴 때(1970년부터 ms). 녹음과 맞춰 볼 때 쓴다. 모르면 0 */
+             val at: Long = 0L) {
     val n get() = pts.size / 3
+    /** 네 모서리가 있는 상자(글상자·사진) */
+    val isBox get() = tool == TOOL_TEXT || tool == TOOL_PIC
+    /** 지우개로 문질러 지우지 않는 것: 올가미로 골라 지운다 */
+    val isThing get() = isBox || tool == TOOL_TAPE
+
+    fun with(tool: String = this.tool, color: Int = this.color, width: Float = this.width, pts: FloatArray = this.pts, alpha: Float = this.alpha,
+             id: Long = this.id, x: String = this.x) = Stroke(tool, color, width, pts, alpha, id, x, at)
     val bounds: RectF by lazy {
         // 첫 점에서 시작한다. 뒤집힌 네모에서 시작하면 RectF.union(x, y)이 한쪽으로만 그은 획(아래→위, 오른쪽→왼쪽)의
         // 반대쪽 끝을 못 채워서, 그런 획은 지우개·올가미에 안 걸렸다
@@ -32,7 +45,7 @@ class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatA
     }
 
     /** 화면에 그릴 모양(쪽 좌표). 형광펜·볼펜·점선은 같은 굵기의 선, 나머지는 굵기가 변하는 윤곽. */
-    val path: Path by lazy { if (Ink.uniform(tool)) Ink.polyline(pts) else Ink.outline(pts, Ink.widths(tool, pts, width)) }
+    val path: Path by lazy { if (Ink.uniform(tool) || isBox || tool == TOOL_SHAPE) Ink.polyline(pts) else Ink.outline(pts, Ink.widths(tool, pts, width)) }
 
     fun moved(dx: Float, dy: Float): Stroke {
         val q = pts.copyOf()
@@ -40,7 +53,19 @@ class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatA
             q[3 * i] += dx
             q[3 * i + 1] += dy
         }
-        return Stroke(tool, color, width, q, alpha)
+        return with(pts = q)
+    }
+
+    /** (cx, cy)를 중심으로 deg도 돌린 것(시계 방향) */
+    fun turned(cx: Float, cy: Float, deg: Float): Stroke {
+        val a = Math.toRadians(deg.toDouble()); val c = kotlin.math.cos(a).toFloat(); val s = kotlin.math.sin(a).toFloat()
+        val q = pts.copyOf()
+        for (i in 0 until n) {
+            val dx = pts[3 * i] - cx; val dy = pts[3 * i + 1] - cy
+            q[3 * i] = cx + dx * c - dy * s
+            q[3 * i + 1] = cy + dx * s + dy * c
+        }
+        return with(pts = q)
     }
 
     fun scaled(cx: Float, cy: Float, s: Float): Stroke {
@@ -49,13 +74,17 @@ class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatA
             q[3 * i] = cx + (q[3 * i] - cx) * s
             q[3 * i + 1] = cy + (q[3 * i + 1] - cy) * s
         }
-        return Stroke(tool, color, width * s, q, alpha)
+        return with(width = width * s, pts = q)
     }
 
-    fun toJson(): JSONObject = JSONObject()
+    /** 똑같이 생긴 다른 획(복제·붙여넣기) */
+    fun fresh() = with(id = newId())
+
+    fun toJson(withId: Boolean = false): JSONObject = JSONObject()
         .put("t", tool).put("c", String.format("#%06x", color and 0xffffff)).put("w", width.toDouble())
         .put("a", alpha.toDouble())
         .put("pts", JSONArray().apply { pts.forEach { put(Math.round(it * 100) / 100.0) } })
+        .also { if (withId) it.put("i", id); if (x.isNotEmpty()) it.put("x", x); if (at > 0) it.put("at", at) }
 
     companion object {
         const val TOOL_PEN = "pen"        // 만년필: 필압에 따라 굵기가 변한다(처음부터 있던 펜)
@@ -65,12 +94,19 @@ class Stroke(val tool: String, val color: Int, val width: Float, val pts: FloatA
         const val TOOL_BRUSH = "brush"    // 붓: 필압에 크게 변하고 끝이 뾰족하다
         const val TOOL_CALLI = "calli"    // 납작펜: 긋는 방향에 따라 굵기가 변한다
         const val TOOL_DASH = "dash"      // 점선
+        const val TOOL_SHAPE = "shape"    // 도형
+        const val TOOL_TAPE = "tape"      // 가림 테이프
+        const val TOOL_TEXT = "text"      // 글상자
+        const val TOOL_PIC = "pic"        // 사진
+
+        private val ids = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis() * 1000)
+        fun newId() = ids.incrementAndGet()
 
         fun fromJson(o: JSONObject): Stroke {
             val a = o.getJSONArray("pts")
             val pts = FloatArray(a.length()) { a.getDouble(it).toFloat() }
             val c = android.graphics.Color.parseColor(o.optString("c", "#000000"))
-            return Stroke(o.optString("t", TOOL_PEN), c, o.optDouble("w", 3.0).toFloat(), pts, o.optDouble("a", 1.0).toFloat())
+            return Stroke(o.optString("t", TOOL_PEN), c, o.optDouble("w", 3.0).toFloat(), pts, o.optDouble("a", 1.0).toFloat(), o.optLong("i", 0L).let { if (it > 0) it else newId() }, o.optString("x"), o.optLong("at"))
         }
     }
 }
@@ -79,30 +115,23 @@ object Ink {
     /** 펜 굵기: 필압 p(0~1)에 따라 기본 굵기의 30~100%. 파이썬 svg2pdf.pen_width와 같은 식. */
     fun penWidth(w: Float, p: Float) = w * (0.3f + 0.7f * p.coerceIn(0f, 1f))
 
-    fun load(f: File): MutableList<Stroke> {
-        if (!f.exists()) return mutableListOf()
-        return try {
-            val a = JSONObject(f.readText()).getJSONArray("strokes")
-            MutableList(a.length()) { Stroke.fromJson(a.getJSONObject(it)) }
-        } catch (e: Exception) {
-            mutableListOf()
-        }
-    }
+    /** 쪽에 보이는 필기(순서가 있는 것은 마지막 모습) */
+    fun load(f: File): MutableList<Stroke> = Tracks.load(f).strokes.toMutableList()
 
     /** 빠른 스캔에 쓴 필기를 다듬은 스캔(= 변환한 쪽)의 같은 글자 자리로 옮겨 저장한다. 자리표(ink_map.json)는 엔진이 만든다 */
     fun settle(doc: Doc, p: Page) {
         if (!p.onQuick || !p.scanReady) return
-        val s = load(p.ink(doc))
-        if (s.isNotEmpty() && p.quickW > 0 && p.widthPx > 0) {
+        val s = Tracks.load(p.ink(doc))
+        if (!s.blank && p.quickW > 0 && p.widthPx > 0) {
             val g = try { Warp(JSONObject(p.inkMap(doc).readText())) } catch (e: Exception) { null }
             val kx = p.widthPx / p.quickW.toFloat(); val ky = p.heightPx / p.quickH.toFloat()
-            save(p.ink(doc), s.map { q ->
+            Tracks.save(p.ink(doc), Tracks.map(s) { q ->
                 val o = q.pts.copyOf()
                 for (i in 0 until q.n) {
                     if (g != null) { val (x, y) = g.at(o[3 * i], o[3 * i + 1]); o[3 * i] = x; o[3 * i + 1] = y }
                     else { o[3 * i] *= kx; o[3 * i + 1] *= ky }
                 }
-                Stroke(q.tool, q.color, q.width * (kx + ky) / 2, o, q.alpha)
+                q.with(width = q.width * (kx + ky) / 2, pts = o)
             })
         }
         p.onQuick = false
@@ -124,12 +153,7 @@ object Ink {
         }
     }
 
-    fun save(f: File, strokes: List<Stroke>) {
-        val o = JSONObject().put("version", 1).put("strokes", JSONArray().apply { strokes.forEach { put(it.toJson()) } })
-        val tmp = File(f.parentFile, f.name + ".tmp")
-        tmp.writeText(o.toString())
-        tmp.renameTo(f)
-    }
+    fun save(f: File, strokes: List<Stroke>) = Tracks.save(f, Inked(strokes))
 
     /** 작은 미리보기 그림에 필기를 얹는다. pw×ph = 쪽 크기(필기 좌표) */
     fun onto(b: android.graphics.Bitmap?, f: File, pw: Int, ph: Int): android.graphics.Bitmap? {
@@ -145,18 +169,36 @@ object Ink {
         return out
     }
 
+    /** 필기만 바탕이 비치는 그림으로(워드 문서에 얹는다). 쓴 것이 없으면 false */
+    fun toPng(f: File, pw: Int, ph: Int, out: File): Boolean {
+        val s = load(f)
+        if (s.isEmpty()) return false
+        val k = minOf(1f, 2600f / maxOf(pw, ph))
+        val b = android.graphics.Bitmap.createBitmap((pw * k).toInt(), (ph * k).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+        val c = Canvas(b); c.scale(b.width / pw.toFloat(), b.height / ph.toFloat())
+        for (q in s) if (!Notes.isOpen(q)) draw(c, q)
+        out.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        b.recycle()
+        return true
+    }
+
     fun polyline(pts: FloatArray): Path {
         val p = Path()
         val n = pts.size / 3
         if (n == 0) return p
         p.moveTo(pts[0], pts[1])
         if (n == 1) p.lineTo(pts[0] + 0.01f, pts[1])
-        for (i in 1 until n) p.lineTo(pts[3 * i], pts[3 * i + 1])
+        for (i in 1 until n) if (pts[3 * i + 2] < 0) p.moveTo(pts[3 * i], pts[3 * i + 1]) else p.lineTo(pts[3 * i], pts[3 * i + 1])
         return p
     }
 
     /** 굵기가 변하지 않는 펜(선으로 그린다) */
-    fun uniform(tool: String) = tool == Stroke.TOOL_HL || tool == Stroke.TOOL_BALL || tool == Stroke.TOOL_DASH
+    /** 점선 펜·도형의 끊는 길이(굵기의 배). 선 끝이 둥글어서 길이 0은 동그란 점이 된다. ""은 1065까지의 점선. 파이썬 svg2pdf.DASHES와 같다 */
+    fun dashes(kind: String, w: Float): FloatArray = when (kind) {
+        "dot" -> floatArrayOf(0.02f, 2.3f); "dash" -> floatArrayOf(4.2f, 3f); "dashdot" -> floatArrayOf(4.6f, 2.8f, 0.02f, 2.8f); else -> floatArrayOf(2.2f, 2.4f)
+    }.let { a -> FloatArray(a.size) { a[it] * w } }
+
+    fun uniform(tool: String) = tool == Stroke.TOOL_TAPE || tool == Stroke.TOOL_HL || tool == Stroke.TOOL_BALL || tool == Stroke.TOOL_DASH
 
     /** 점마다의 굵기. 파이썬 svg2pdf.stroke_widths와 같은 식(PDF에서도 같은 모양). */
     fun widths(tool: String, pts: FloatArray, w: Float): FloatArray {
@@ -273,12 +315,13 @@ object Ink {
     /** 캔버스는 이미 쪽 좌표로 맞춰져 있어야 한다. */
     @Synchronized   // 붓(Paint)을 화면과 미리보기 일꾼이 같이 쓴다
     fun draw(c: Canvas, s: Stroke) {
+        if (s.isThing || s.tool == Stroke.TOOL_SHAPE) { Notes.draw(c, s); return }
         if (uniform(s.tool)) {
             line.color = s.color
             line.alpha = (s.alpha * 255).toInt().coerceIn(0, 255)
             line.strokeWidth = s.width
             // 점선: 굵기의 2.2배를 긋고 2.4배를 비운다(둥근 끝이 앞뒤로 반씩 나온다)
-            line.pathEffect = if (s.tool == Stroke.TOOL_DASH) android.graphics.DashPathEffect(floatArrayOf(s.width * 2.2f, s.width * 2.4f), 0f) else null
+            line.pathEffect = if (s.tool == Stroke.TOOL_DASH) android.graphics.DashPathEffect(dashes(s.x, s.width), 0f) else null
             c.drawPath(s.path, line)  // (곱하기 혼합은 하드웨어 가속 화면에서 어둡게 나와 쓰지 않는다)
             line.alpha = 255
             line.pathEffect = null
@@ -299,8 +342,10 @@ object Ink {
     fun glow(c: Canvas, s: Stroke, grow: Float) {
         line.pathEffect = null
         line.color = Ui.SELECT_PALE
-        line.strokeWidth = (if (uniform(s.tool)) s.width else 0f) + 2 * grow
+        line.strokeWidth = (if (uniform(s.tool) || s.tool == Stroke.TOOL_SHAPE) s.width else 0f) + 2 * grow
+        line.strokeCap = if (s.tool == Stroke.TOOL_TAPE) Paint.Cap.BUTT else Paint.Cap.ROUND
         c.drawPath(s.path, line)
+        line.strokeCap = Paint.Cap.ROUND
         line.alpha = 255
     }
 
@@ -310,9 +355,11 @@ object Ink {
     fun hits(s: Stroke, x: Float, y: Float, r: Float): Boolean {
         if (!s.bounds.let { x >= it.left - r && x <= it.right + r && y >= it.top - r && y <= it.bottom + r }) return false
         val n = s.n
+        if (s.isBox) { val q = FloatArray(8) { s.pts[it / 2 * 3 + it % 2] }; return inside(q, x, y) }
         val half = s.width / 2
         if (n == 1) return hypot(s.pts[0] - x, s.pts[1] - y) <= r + half
         for (i in 1 until n) {
+            if (s.pts[3 * i + 2] < 0) continue      // 펜을 뗀 사이(도형)
             if (segDist(x, y, s.pts[3 * i - 3], s.pts[3 * i - 2], s.pts[3 * i], s.pts[3 * i + 1]) <= r + half) return true
         }
         return false
@@ -394,7 +441,7 @@ object Ink {
         var start = -1
         var any = false
         fun flush(end: Int) {
-            if (start >= 0 && end - start >= 2) out += Stroke(s.tool, s.color, s.width, q.copyOfRange(3 * start, 3 * end), s.alpha)
+            if (start >= 0 && end - start >= 2) out += s.with(pts = q.copyOfRange(3 * start, 3 * end))
             start = -1
         }
         for (i in 0 until n) if (gone(q[3 * i], q[3 * i + 1])) { any = true; flush(i) } else if (start < 0) start = i

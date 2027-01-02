@@ -10,6 +10,7 @@ scan2svg가 쓰는 SVG 기능(rect·circle·ellipse·line·path·polygon·polyli
 사용:  python svg2pdf.py result.svg result.pdf [--fonts DIR ...]
 코드:  svg_to_pdf("result.svg", "result.pdf", faces)   # faces = scan2svg.load_fonts(...)의 결과
 """
+import fontgroups
 import base64
 import io
 import math
@@ -233,6 +234,9 @@ class FontResolver:
         key = (family, weight, italic)
         if key not in self.cache:
             fam = [f for f in self.faces if f.family.lower() == (family or "").lower()]
+            if not fam:
+                near = fontgroups.instead(family, {f.family.lower() for f in self.faces})      # 지금은 뺀 글꼴 → 가장 닮은 대표
+                fam = [f for f in self.faces if near and f.family == near]
             self.cache[key] = sorted(fam, key=lambda f: (abs(f.weight - weight) + (400 if f.italic != italic else 0)))
         for f in self.cache[key]:
             if all(f.supports(ch) for ch in set(text) if not ch.isspace()):
@@ -780,12 +784,16 @@ class _Converter:
             o.append("q 1 J 1 j")
             o.append("%s %s %s RG %s %s %s rg" % (tuple(_f(v) for v in col) * 2))
             tool = st.get("t") or "pen"
+            if tool in ("shape", "tape", "text", "pic"):
+                o.append("Q")
+                self.draw_note(st, tool, pts, w)
+                continue
             if tool in ("hl", "ball", "dash"):  # 늘 같은 굵기
                 if tool == "hl":
                     g = self.gs(1.0, float(st.get("a", 0.35)), "Multiply")
                     o.append(f"/{g} gs")
                 elif tool == "dash":
-                    o.append(f"[{_f(2.2 * w)} {_f(2.4 * w)}] 0 d")
+                    o.append("[" + " ".join(_f(v * w) for v in DASHES.get(st.get("x") or "", DASHES[""])) + "] 0 d")
                 o.append(f"{_f(w)} w")
                 o.append(f"{_f(pts[0])} {_f(pts[1])} m")
                 if n == 1:
@@ -816,6 +824,70 @@ class _Converter:
                 o.append(f"{_f(x0)} {_f(y0)} m {_f(x1)} {_f(y1)} l S")
             o.append("Q")
 
+    def draw_note(self, st, tool, pts, w):
+        """펜 획이 아닌 필기: 도형 · 테이프 · 글상자 · 사진. 앱의 Notes.kt와 같은 모양으로"""
+        import json
+        import math
+        E = lambda tag, **k: ET.Element(SVG_NS + tag, {a.replace("_", "-"): str(v) for a, v in k.items()})
+        col, x = st.get("c", "#000000"), st.get("x") or ""
+        n = len(pts) // 3
+        if n < 2:
+            return
+        ang = math.degrees(math.atan2(pts[4] - pts[1], pts[3] - pts[0]))
+        turn = f"translate({pts[0]} {pts[1]}) rotate({ang})"
+        side = lambda i: math.hypot(pts[3 * i] - pts[0], pts[3 * i + 1] - pts[1])
+        if tool == "shape":
+            try:
+                q = json.loads(x)
+            except ValueError:
+                q = {}
+            path = lambda a, b: " ".join(f"{'M' if i == a or pts[3 * i + 2] < 0 else 'L'}{pts[3 * i]} {pts[3 * i + 1]}" for i in range(a, b))
+            line = dict(fill="none", stroke=col, stroke_width=w, stroke_linecap="round", stroke_linejoin="miter", stroke_miterlimit=6)
+            if q.get("f"):
+                self.walk(E("path", d=path(0, n), fill=q["f"], fill_opacity=q.get("fa", 1)), {})
+            if q.get("d"):
+                head = int(q.get("h") or 0)          # 점선이어도 화살촉은 이어 그린다
+                self.walk(E("path", d=path(0, head or n), stroke_dasharray=" ".join(str(v * w) for v in DASHES.get(q["d"], DASHES[""])), **line), {})
+                if head:
+                    self.walk(E("path", d=path(head, n), **line), {})
+            else:
+                self.walk(E("path", d=path(0, n), **line), {})
+        elif tool == "tape":
+            if x == "open":          # 떼어 놓은 테이프
+                return
+            ln, h = side(1), w / 2
+            g = E("g", transform=turn)
+            g.append(E("rect", x=0, y=-h, width=ln, height=w, fill=col))
+            u = -w
+            while u < ln + w:        # 빗금. 테이프 밖으로 나가지 않게 잘라 긋는다
+                a, b = max(0.0, u), min(ln, u + w)
+                if b > a:
+                    g.append(E("line", x1=a, y1=h - (a - u), x2=b, y2=h - (b - u), stroke="#ffffff", stroke_opacity=0.15, stroke_width=w * 0.14))
+                u += w * 0.42
+            self.walk(g, {})
+        elif tool == "text":
+            try:
+                lines = json.loads(x).get("ln") or []
+            except ValueError:
+                return
+            g = E("g", transform=turn)
+            for k, s in enumerate(lines):
+                if s.strip():
+                    t = E("text", x=0, y=(1.05 + 1.4 * k) * w, font_family="Pretendard", font_size=w, fill=col)
+                    t.text = s
+                    g.append(t)
+            self.walk(g, {})
+        elif n >= 4 and self.pics:
+            f = os.path.join(self.pics, os.path.basename(x))
+            if os.path.isfile(f):
+                with open(f, "rb") as fh:
+                    b64 = base64.b64encode(fh.read()).decode()
+                g = E("g", transform=turn)
+                g.append(E("image", x=0, y=0, width=side(1), height=side(3), href=f"data:image/{'png' if f.endswith('.png') else 'jpeg'};base64,{b64}"))
+                self.walk(g, {})
+
+    pics = None        # 필기에 넣은 사진이 있는 폴더
+
     def save(self, pdf_path, title=None):
         pdf = self.pdf
         fonts = " ".join(f"/{ef.name} {ef.embed(pdf)} 0 R" for ef in self.fonts.values())
@@ -845,6 +917,10 @@ def pen_width(w, p):
     """펜 굵기: 필압 p(0~1)에 따라 기본 굵기 w의 30%~100%. 앱(Kotlin)의 InkView와 같은 식."""
     p = min(1.0, max(0.0, float(p)))
     return w * (0.3 + 0.7 * p)
+
+
+# 점선의 끊는 길이(굵기의 배). 앱의 Ink.dashes와 같다
+DASHES = {"": (2.2, 2.4), "dot": (0.02, 2.3), "dash": (4.2, 3.0), "dashdot": (4.6, 2.8, 0.02, 2.8)}
 
 
 def stroke_widths(tool, pts, w):
@@ -903,10 +979,11 @@ def svg_to_pdf(svg_path, pdf_path, faces, title=None, ink=None):
     return _Converter(FontResolver(faces)).convert(svg_path, pdf_path, title, ink)
 
 
-def pages_to_pdf(pages, pdf_path, faces, title=None, tell=None):
+def pages_to_pdf(pages, pdf_path, faces, title=None, tell=None, pics=None):
     """여러 쪽을 PDF 하나로. pages = [{"svg": 경로, "ink": 경로|dict|None, "scan": 경로|None}, ...]
     scan을 주면 그 쪽은 재구성 대신 보정한 원본 사진을 바탕으로 쓴다. tell.page(몇째, 모두): 만드는 중인 쪽을 알린다"""
     c = _Converter(FontResolver(faces))
+    c.pics = pics
     for i, p in enumerate(pages):
         if tell is not None:
             tell.page(i + 1, len(pages))

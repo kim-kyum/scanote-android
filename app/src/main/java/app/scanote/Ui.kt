@@ -366,7 +366,7 @@ object Ui {
      * 아이콘이 없으면 글자만. pick(i)는 사용자가 누를 때만 부른다(set(i)는 조용히 표시만).
      */
     class Seg(ctx: Context, private val items: List<Pair<Int?, String>>, size: Float = 14f, h: Int = 40,
-              private val pick: (Int) -> Unit) : LinearLayout(ctx) {
+              private val fill: Boolean = false, private val pick: (Int) -> Unit) : LinearLayout(ctx) {
         private val cells = ArrayList<LinearLayout>()
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         private val path = android.graphics.Path()
@@ -377,22 +377,25 @@ object Ui {
             private set
         init {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = Snip(Ui.SURFACE2, Ui.dp(ctx, 12f), Ui.dp(ctx, 11f))
+            if (!fill) background = Snip(Ui.SURFACE2, Ui.dp(ctx, 12f), Ui.dp(ctx, 11f))
             val q = Ui.dpi(ctx, 3); setPadding(q, q, q, q)
             for ((k, it) in items.withIndex()) {
                 val (res, label) = it
                 val c = Ui.row(ctx, Gravity.CENTER).apply {
-                    setPadding(Ui.dpi(ctx, 12), 0, Ui.dpi(ctx, if (res != null) 14 else 12), 0)
+                    if (fill) setPadding(0, 0, 0, 0) else setPadding(Ui.dpi(ctx, 12), 0, Ui.dpi(ctx, if (res != null) 14 else 12), 0)
                     if (res != null) addView(ImageView(ctx).apply { setImageResource(res) },
-                        LinearLayout.LayoutParams(Ui.dpi(ctx, 20), Ui.dpi(ctx, 20)).apply { marginEnd = Ui.dpi(ctx, 6) })
-                    addView(Ui.text(ctx, label, size, Ui.ON, bold = true))
+                        LinearLayout.LayoutParams(Ui.dpi(ctx, 20), Ui.dpi(ctx, 20)).apply { if (label.isNotEmpty()) marginEnd = Ui.dpi(ctx, 6) })
+                    if (label.isNotEmpty()) addView(Ui.text(ctx, label, size, Ui.ON, bold = true).apply { isSingleLine = true })
                     contentDescription = label
                     setOnClickListener { set(k); pick(k) }
                 }
                 cells += c
-                addView(c, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, h - 6)))
+                addView(c, if (!fill) LinearLayout.LayoutParams(-2, Ui.dpi(ctx, h - 6)) else if (label.isEmpty()) LinearLayout.LayoutParams(Ui.dpi(ctx, 54), Ui.dpi(ctx, h - 6)) else LinearLayout.LayoutParams(0, Ui.dpi(ctx, h - 6), 1f))
             }
         }
+        /** 칸의 아이콘을 바꾼다(모드 바의 대표 칸) */
+        fun icon(k: Int, res: Int, desc: String) { (cells[k].getChildAt(0) as? ImageView)?.setImageResource(res); cells[k].contentDescription = desc }
+
         fun set(i: Int) {
             if (i != index) {
                 run?.cancel()
@@ -459,7 +462,7 @@ object Ui {
         val col = if (danger) DANGER else ON
         addView(ImageView(ctx).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(col) },
             LinearLayout.LayoutParams(dpi(ctx, 24), dpi(ctx, 24)))
-        addView(text(ctx, label, 11f, if (danger) DANGER else DIM).apply { isSingleLine = true; gravity = Gravity.CENTER; setPadding(0, dpi(ctx, 2), 0, 0) })
+        addView(text(ctx, label, 11f, if (danger) DANGER else DIM).apply { isSingleLine = true; gravity = Gravity.CENTER; setPadding(0, dpi(ctx, 2), 0, 0) }, LinearLayout.LayoutParams(-2, -2))   // 글자 너비만큼(꽉 채우기로 두면 아이콘 너비에 맞춰 잘린다)
         setPadding(dpi(ctx, 8), dpi(ctx, 6), dpi(ctx, 8), dpi(ctx, 4))
         minimumWidth = dpi(ctx, 52)
         press(this)
@@ -523,6 +526,16 @@ object Ui {
             }
         }
         override fun getAccessibilityClassName(): CharSequence = android.widget.Switch::class.java.name
+    }
+
+    /** 이름 묻기: 어디서나 같은 창. 키보드의 확인을 눌러도 된다 */
+    fun askName(a: android.app.Activity, title: String, start: String, hint: String, ok: String, done: (String) -> Unit) {
+        val e = android.widget.EditText(a).apply { setText(start); this.hint = hint; isSingleLine = true; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE; setSelectAllOnFocus(true); selectAll() }
+        val d = android.app.AlertDialog.Builder(a).setTitle(title).setView(android.widget.FrameLayout(a).apply { val q = dpi(a, 20); setPadding(q, q / 4, q, 0); addView(e) })
+            .setPositiveButton(ok) { _, _ -> done(e.text.toString().replace("\n", " ").trim()) }.setNegativeButton("취소", null).create()
+        e.setOnEditorActionListener { _, _, _ -> d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick(); true }
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        d.show(); e.requestFocus()
     }
 
     fun mix(a: Int, b: Int, t: Float): Int = androidx.core.graphics.ColorUtils.blendARGB(a, b, t.coerceIn(0f, 1f))

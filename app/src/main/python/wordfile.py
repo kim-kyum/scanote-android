@@ -123,11 +123,43 @@ class _Docx:
 
 
 # ───────────── 한 쪽
+def _turned(items, M):
+    """돌린 것(글·네모·사진)은 워드의 글 흐름에 넣을 수 없어 그림 한 장으로"""
+    far = 1 << 15
+    got = []
+    for q in items:
+        r = None if q.get("deleted") else edit._el_alpha(q, far, far, M)
+        if r is None:
+            continue
+        x, y, al = r
+        h, w = al.shape[:2]
+        if q["type"] == "image":
+            m = edit._mul(M, q["xf"]) if q.get("xf") else M
+            A = np.float32([[m[0], m[2], m[0] * q["x"] + m[2] * q["y"] + m[4] - x + (m[0] + m[2] - 1) / 2], [m[1], m[3], m[1] * q["x"] + m[3] * q["y"] + m[5] - y + (m[1] + m[3] - 1) / 2]])
+            col = cv2.warpAffine(q["bgr"], A, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        else:
+            col = np.full((h, w, 3), np.asarray(q.get("bgr", (0, 0, 0)), np.uint8), np.uint8)
+        got.append((x, y, w, h, col, al))
+    if not got:
+        return []
+    x0, y0 = min(g[0] for g in got), min(g[1] for g in got)
+    w, h = max(g[0] + g[2] for g in got) - x0, max(g[1] + g[3] for g in got) - y0
+    rgb, a = np.full((h, w, 3), 255, np.float32), np.zeros((h, w), np.float32)
+    for x, y, w1, h1, col, al in got:
+        at = np.s_[y - y0:y - y0 + h1, x - x0:x - x0 + w1]
+        k = np.clip(al, 0, 1)[..., None]
+        rgb[at] = rgb[at] * (1 - k) + col * k
+        a[at] = np.maximum(a[at], k[..., 0])
+    return [dict(type="image", id=items[0]["id"], x=x0, y=y0, bgr=rgb.round().astype(np.uint8), alpha=(a * 255).round().astype(np.uint8))]
+
+
 def _placed(el, M=None):
     """편집에서 옮기고 키운 값(xf)을 좌표에 넣은 요소들. 그림으로 그릴 때(S.render) xf는 보지 않으므로 먼저 넣어 둔다"""
     m = el.get("xf")
     m = (edit._mul(M, m) if m else M) if M is not None else m
     if el["type"] == "group":
+        if m and abs(m[1]) > 1e-3 * abs(m[0]) + 1e-9 and any(q["type"] in ("text", "math", "rect", "image") for q in el["items"]):
+            return _turned(el["items"], m)
         out = []
         for q in el["items"]:
             if not q.get("deleted"):
@@ -136,6 +168,8 @@ def _placed(el, M=None):
     if not m or not any(abs(v - w) > 1e-6 for v, w in zip(m, (1, 0, 0, 1, 0, 0))):
         return [el]
     a, b, c, d, e, f = m
+    if abs(b) > 1e-3 * abs(a) + 1e-9 and el["type"] in ("rect", "image"):
+        return _turned([dict(el, xf=None)], m)
     sx, sy = math.hypot(a, b), math.hypot(c, d)
     p = lambda x, y: edit._xf_apply(m, [(x, y)])[0]
     el = {k: v for k, v in el.items() if k not in ("xf", "_bb")}
@@ -1339,8 +1373,11 @@ class _Page:
 
 
 def ink_image(path, W, H):
-    """필기(ink.json)를 바탕이 비치는 그림으로. 없으면 None"""
+    """필기를 바탕이 비치는 그림으로. 앱은 화면과 같은 그림(png)을 만들어 준다. ink.json이면 펜 획만 여기서 그린다. 없으면 None"""
     import svg2pdf
+    if path.endswith(".png"):
+        im = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED) if os.path.exists(path) else None
+        return cv2.resize(im, (W, H), interpolation=cv2.INTER_AREA) if im is not None and im.ndim == 3 and im.shape[2] == 4 and im[..., 3].any() else None
     try:
         with open(path, encoding="utf-8") as f:
             strokes = json.load(f).get("strokes") or []
@@ -1351,16 +1388,16 @@ def ink_image(path, W, H):
     im = np.zeros((H, W, 4), np.uint8)
     for hl in (True, False):
         for s in strokes:
-            if (s.get("tool") == "hl") != hl:
+            if s.get("t") in ("shape", "tape", "text", "pic") or (s.get("t") == "hl") != hl:
                 continue
-            c = str(s.get("color", "#000000")).lstrip("#")[-6:]
+            c = str(s.get("c", "#000000")).lstrip("#")[-6:]
             bgr = (int(c[4:6], 16), int(c[2:4], 16), int(c[0:2], 16))
             p, m = s["pts"], np.zeros((H, W), np.uint8)
             n = len(p) // 3
-            w = [float(s["w"])] * n if hl else svg2pdf.stroke_widths(s.get("tool", "pen"), p, float(s["w"]))
+            w = [float(s["w"])] * n if hl else svg2pdf.stroke_widths(s.get("t", "pen"), p, float(s["w"]))
             q = lambda v: int(round(v * 16))
             for i in range(n):
-                if s.get("tool") == "dash" and (i // 6) % 2:
+                if s.get("t") == "dash" and (i // 6) % 2:
                     continue
                 cv2.circle(m, (q(p[3 * i]), q(p[3 * i + 1])), max(8, q(w[i] / 2)), 255, -1, cv2.LINE_AA, 4)
                 if i:

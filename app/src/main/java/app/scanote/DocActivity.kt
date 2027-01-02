@@ -44,10 +44,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private lateinit var selLabel: TextView
     private lateinit var undoBtn: View
     private lateinit var redoBtn: View
-    private lateinit var colorDot: View
     private lateinit var editBar: LinearLayout
     private lateinit var editWrap: View
     private lateinit var selWrap: View
+    private lateinit var textBtn: View
+    private lateinit var rec: RecBar
     private lateinit var editor: Editor
 
     /**
@@ -73,7 +74,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private lateinit var statusBox: LinearLayout
     private lateinit var subView: TextView
     private lateinit var titleBox: LinearLayout
-    private lateinit var modeSeg: Ui.Seg
+    private lateinit var tiers: TierBar
     private lateinit var toolGroup: LinearLayout
     private lateinit var saveIcon: View
     private lateinit var savePrimary: View
@@ -101,14 +102,13 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         buildUi()
         restoreTools()
         showPage(savedInstanceState?.getInt("index", 0) ?: 0)
-        if (savedInstanceState == null) fromNote(intent)
+        if (savedInstanceState == null) { fromNote(intent); doc.pages.indexOfFirst { it.id == intent.getStringExtra(EXTRA_FOUND) }.let { if (it > 0) showPage(it) } }
         if (savedInstanceState == null) when (intent.getStringExtra(EXTRA_START)) {
             START_CAMERA -> takePhoto()
             START_IMPORT -> importPhotos()
             START_SAMPLE -> addSample()
             START_PDF -> importPdf()
-            START_NOTE -> { Store.addNotePage(doc, "lined"); refreshStrip(); showPage(0)
-                Ui.toast(this, "줄 노트 쪽을 만들었어요. 쪽 추가에서 무지·모눈·점 쪽도 넣을 수 있어요") }
+            START_NOTE -> { Store.addNotePage(doc, Papers.last(this)); refreshStrip(); showPage(0) }
         }
     }
 
@@ -124,7 +124,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         super.onResume()
         Engine.addListener(this)
         resumed = true
-        updateTurn()      // 설정에서 바꾸고 돌아왔을 수 있다
+        if (!pageView.showing) updateTurn()      // 설정에서 바꾸고 돌아왔을 수 있다
+        updateOrder()
         refreshStrip()
         updateStatus()
         main.post { askNext() }
@@ -142,7 +143,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     /** 뒤로: 고른 것이 있으면 먼저 푼다 */
     @Deprecated("framework API")
     override fun onBackPressed() {
-        if (::editor.isInitialized && editor.editingText) editor.finishPara(true)   // 고치던 글은 저장하고 닫는다
+        if (::pageView.isInitialized && pageView.showing) stopPlay()
+        else if (::pageView.isInitialized && pageView.chosen != 0L) { pageView.chosen = 0; layoutTools() }
+        else if (::pageView.isInitialized && pageView.picked().isNotEmpty()) pageView.clearSelection()     // 골라 둔 필기부터 푼다
+        else if (::pageView.isInitialized && pageView.ordering) pageView.endOrder(false)
+        else if (::editor.isInitialized && editor.editingText) editor.finishPara(true)   // 고치던 글은 저장하고 닫는다
         else if (::editor.isInitialized && editor.selected()) editor.clear() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
@@ -150,6 +155,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         super.onDestroy()
         // 카메라 앱이 갑자기 꺼지면 안드로이드가 이 화면까지 결과 없이 닫는다: 쪽이 하나도 없는 문서를 남기지 않는다(1065)
         if (isFinishing && ::doc.isInitialized && intent.getStringExtra(EXTRA_START) == START_CAMERA && doc.pages.isEmpty() && Store.isAutoTitle(doc.title)) Store.delete(this, doc)
+        if (::rec.isInitialized) rec.detach()
         if (::pageView.isInitialized) pageView.release()
         thumbPool.shutdown()
     }
@@ -174,32 +180,27 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             contentDescription = "제목(누르면 이름 바꾸기)"
             setOnClickListener { rename() }
         }
-        // 보기: 넓은 화면은 이름이 붙은 나눔 단추(재구성|스캔|원본)
-        modeSeg = Ui.Seg(ctx, listOf(R.drawable.ic_format_shapes to "변환본", R.drawable.ic_document_scanner to "스캔",
-            R.drawable.ic_image to "원본"), 14f, 40) { i ->
-            setViewMode(MODES[i].first)
-            updateModeButtons()   // 바꿀 수 없을 때(변환 중 등) 표시를 되돌린다
-        }
-        // 좁은 화면: 보기 세 단추 대신 하나(누르면 고르기)
-        modeMenuBtn = Ui.icon(ctx, R.drawable.ic_format_shapes, "보기 바꾸기") { pickMode(it) }
-        for ((t, res, label) in listOf(Triple(PageView.TOOL_SELECT, R.drawable.ic_arrow_selector_tool, "고르기·고치기(글자·도형)"),
-                Triple(PageView.TOOL_PEN, R.drawable.ic_stylus, "펜"), Triple(PageView.TOOL_HL, R.drawable.ic_ink_highlighter, "형광펜"),
-                Triple(PageView.TOOL_ERASER, R.drawable.ic_ink_eraser, "지우개"), Triple(PageView.TOOL_LASSO, R.drawable.ic_lasso_select, "올가미(필기 고르기)"))) {
+        tiers = TierBar(ctx, listOf(R.drawable.ic_stylus to "필기", R.drawable.ic_arrow_selector_tool to "편집", R.drawable.ic_visibility to "보기"),
+            listOf("변환본", "스캔", "원본"), ::tapStage, ::tapRaw)
+        for ((t, res, label) in listOf(Triple(PageView.TOOL_PEN, R.drawable.ic_stylus, "펜"), Triple(PageView.TOOL_HL, R.drawable.ic_ink_highlighter, "형광펜"),
+                Triple(PageView.TOOL_ERASER, R.drawable.ic_ink_eraser, "지우개"), Triple(PageView.TOOL_LASSO, R.drawable.ic_lasso_select, "올가미(필기 고르기)"), Triple(TOOL_ORDER, R.drawable.ic_layers, "순서"),
+                Triple(PageView.TOOL_SHAPE, R.drawable.ic_shapes, "도형"), Triple(PageView.TOOL_TEXT, R.drawable.ic_text_box, "글상자"), Triple(TOOL_PIC, R.drawable.ic_image, "사진 넣기"),
+                Triple(PageView.TOOL_TAPE, R.drawable.ic_tape, "가림 테이프"), Triple(TOOL_RULER, R.drawable.ic_ruler, "자"), Triple(PageView.TOOL_LASER, R.drawable.ic_laser, "레이저 포인터"), Triple(TOOL_STAMP, R.drawable.ic_stamps, "모아 둔 필기"), Triple(TOOL_REC, R.drawable.ic_mic, "녹음"))) {
             // 켜져 있는 펜·형광펜·지우개를 한 번 더 누르면 그 상자(즐겨찾기·종류·색)가 열린다
-            val b = Ui.icon(ctx, res, label) { v ->
-                if (pageView.tool == t && t in listOf(PageView.TOOL_PEN, PageView.TOOL_HL, PageView.TOOL_ERASER)) pickPen(v) else setTool(t)
-            }
-            toolButtons[t] = b
+            val tap = { v: View -> if (t == TOOL_PIC) { @Suppress("DEPRECATION") startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), "넣을 사진 고르기"), REQ_NOTEPIC) }
+                else if (t == TOOL_REC) rec.menu(v)
+                else if (t == TOOL_STAMP) Stamps.show(this, v) { setTool(PageView.TOOL_LASSO); pageView.place(it); updateUndo() }
+                else if (t == TOOL_ORDER) { if (pageView.ordering) pageView.endOrder() else pageView.startOrder() }
+                else if (t == TOOL_RULER) { pageView.ruler.on = !pageView.ruler.on; Ui.setActive(v, pageView.ruler.on) }
+                else if (t == PageView.TOOL_SHAPE) { if (pageView.tool != t) setTool(t) else ToolBox.shape(this, v, pageView) {} }
+                else if (t == PageView.TOOL_TAPE && pageView.tool == t) ToolBox.tape(this, v, pageView)
+                else if (pageView.tool == t && t in listOf(PageView.TOOL_PEN, PageView.TOOL_HL, PageView.TOOL_ERASER)) pickPen(v) else setTool(t) }
+            // 펜과 형광펜은 지금 색으로 칠한 펜 그림(1066)
+            toolButtons[t] = if (t == PageView.TOOL_PEN || t == PageView.TOOL_HL) PenView(ctx, if (t == PageView.TOOL_HL) Stroke.TOOL_HL else Stroke.TOOL_PEN, Color.BLACK).apply {
+                contentDescription = label; if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = label
+                Ui.press(this); setOnClickListener { tap(it) }
+            } else Ui.icon(ctx, res, label) { tap(it) }
         }
-        // 지금 펜 색·굵기를 보여 주는 동그라미 단추(누르면 색·굵기 고르기)
-        colorBtn = LinearLayout(ctx).apply {
-            gravity = Gravity.CENTER
-            contentDescription = "펜 종류·색·굵기"
-            if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = "펜 종류·색·굵기"
-            setOnClickListener { pickPen(it) }
-        }
-        colorDot = View(ctx)
-        colorBtn.addView(colorDot, LinearLayout.LayoutParams(Ui.dpi(ctx, 25), Ui.dpi(ctx, 25)))
         // 도구 다섯 + 펜 색을 한 칸에 모은다(어느 것이 도구인지 한눈에)
         toolGroup = Ui.group(ctx)
         toolSlot = FrameLayout(ctx)
@@ -209,8 +210,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             if (pending()) confirmMove()   // 스캔에 쓰던 필기를 변환한 쪽으로 옮긴 뒤 저장한다
             Saver.dialog(this, doc, index) { saveInkNow() }
         }
-        saveIcon = Ui.icon(ctx, R.drawable.ic_download, "저장하기", onClick = save)
-        savePrimary = Ui.primary(ctx, R.drawable.ic_download, "저장", save)
+        saveIcon = Ui.icon(ctx, R.drawable.ic_share, "내보내기", onClick = save)
+        savePrimary = Ui.primary(ctx, R.drawable.ic_share, "내보내기", save)
         lockBtn = Ui.icon(ctx, R.drawable.ic_lock_open, "화면 고정(확대·이동 막기)") { setLocked(!pageView.locked, tell = true) }
         moreBtn = Ui.icon(ctx, R.drawable.ic_more_vert, "더 보기") { moreMenu() }
         topBox = Ui.col(ctx)
@@ -245,14 +246,19 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         selBar.addView(Ui.icon(ctx, R.drawable.ic_close, "고르기 해제", 40) { pageView.clearSelection() })
         selBar.addView(selLabel)
         for ((res, label, act) in listOf<Triple<Int, String, (View) -> Unit>>(
-            Triple(R.drawable.ic_content_copy, "복제") { _ -> pageView.duplicateSelection() },
-            Triple(R.drawable.ic_share, "복사") { _ -> Ui.toast(this, "필기 ${pageView.copySelection()}획을 복사했어요. 다른 쪽에서 '더 보기 → 붙여넣기'") },
-            Triple(R.drawable.ic_text_increase, "크게") { _ -> pageView.scaleSelection(1.2f) },
-            Triple(R.drawable.ic_text_decrease, "작게") { _ -> pageView.scaleSelection(1 / 1.2f) },
+            // 좁은 화면에서는 앞의 넷만 보인다: 필기하다 급히 찾는 것부터(크기는 모서리 손잡이로도 바꾼다)
+            Triple(R.drawable.ic_layers, "순서") { _ -> orderSelection() },
             Triple(R.drawable.ic_palette, "색") { v -> pickColorFor(v) },
-            Triple(R.drawable.ic_delete, "지우기") { _ -> pageView.deleteSelection() })) {
+            Triple(R.drawable.ic_add, "복제") { _ -> pageView.duplicateSelection() },
+            Triple(R.drawable.ic_delete, "지우기") { _ -> pageView.deleteSelection() },
+            Triple(R.drawable.ic_content_copy, "복사") { _ -> Ui.toast(this, "필기 ${pageView.copySelection()}개를 복사했어요. 다른 쪽에서 '더 보기 → 붙여넣기'") },
+            Triple(R.drawable.ic_stamps, "모으기") { _ -> if (Stamps.add(this, pageView.picked())) Ui.toast(this, "모아 뒀어요. 도구 막대의 '모아 둔 필기'에서 꺼내 쓸 수 있어요") },
+            Triple(R.drawable.ic_text_increase, "크게") { _ -> pageView.scaleSelection(1.2f) },
+            Triple(R.drawable.ic_text_decrease, "작게") { _ -> pageView.scaleSelection(1 / 1.2f) })) {
             selBar.addView(Ui.labeled(ctx, res, label, danger = res == R.drawable.ic_delete) { act(it); updateUndo() })
         }
+        textBtn = Ui.labeled(ctx, R.drawable.ic_edit, "글 고치기") { pageView.oneText?.let { onNoteText(it, 0f, 0f, 0f) } }
+        selBar.addView(textBtn, 2)
         selWrap = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
             Ui.floating(this); clipToOutline = true
@@ -269,6 +275,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         })
         editor = Editor(this, pageView, editBar) { msg -> busyMsg = msg; updateStatus(); updateUndo() }
         editor.onHistory = { updateUndo() }
+        editor.canRetake = { current()?.let { it.kind == Page.KIND_PHOTO && it.done && !pending() && it.scan(doc).exists() } == true }
+        editor.retake = { r -> current()?.let { pickPart(it, r) } }
         editor.pickImage = {
             startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), "넣을 그림 고르기"), REQ_INSERT)
         }
@@ -287,9 +295,16 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             setPadding(Ui.dpi(ctx, 18), Ui.dpi(ctx, 8), Ui.dpi(ctx, 8), Ui.dpi(ctx, 8))
             moveText = Ui.text(ctx, "", 14f, bold = true)
             addView(moveText, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 14) })
-            addView(Ui.button(ctx, "확인", 0) { confirmMove() }, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)))
+            moveText.maxWidth = Ui.dpi(ctx, 190); moveText.filters = Ui.wholeWords
+            addView(Ui.button(ctx, "그대로", 1) { confirmMove(keep = true) }, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)).apply { marginEnd = Ui.dpi(ctx, 6) })
+            addView(Ui.button(ctx, "바꾸기", 0) { confirmMove() }, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)))
             visibility = View.GONE
         }
+        frame.addView(buildOrderBar(), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui.dpi(ctx, 10) })
+        pageView.showMarks = play().getBoolean("marks", true)
+        rec = RecBar(this, doc, pageView)
+        frame.addView(rec.view, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui.dpi(ctx, 56) })
+        rec.attach()
         frame.addView(moveBar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = Ui.dpi(ctx, 12) })
         // 가운데: [왼쪽 칸] 쪽 [오른쪽 칸], 아래 칸 — 쪽 띠(미리보기·넘기기)는 아래·왼쪽·오른쪽 어디에나 붙일 수 있다
         val middle = Ui.row(ctx, Gravity.TOP)
@@ -299,13 +314,13 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         middle.addView(rightSlot, LinearLayout.LayoutParams(-2, -1))
         root.addView(middle, Ui.lp(-1, 0, 1f))
         root.addView(toolSlot, Ui.lp(-1, -2))
-        pageBar = PageBar(ctx, { if (it != index) showPage(it) }) { if (doc.pages.isNotEmpty()) PagePicker(this@DocActivity, doc, index) { showPage(it) }.show() }
+        pageBar = PageBar(ctx, { if (it != index) showPage(it) }) { if (doc.pages.isNotEmpty()) pages() }
         root.addView(pageBar, LinearLayout.LayoutParams(-1, Ui.dpi(ctx, 40)).apply { val e = Ui.dpi(ctx, 16); setMargins(e, Ui.dpi(ctx, 2), e, 0) })
         root.addView(bottomSlot, Ui.lp(-1, -2))
         // 알약 하나에 ◁ 3쪽 / 8쪽 ▷ (사용자가 그린 모양). 가운데를 누르면 쪽 번호로 바로 간다
         prevBtn = Ui.icon(ctx, R.drawable.ic_chevron_left, "앞 쪽", 40) { if (index > 0) showPage(index - 1) }
         nextBtn = Ui.icon(ctx, R.drawable.ic_chevron_right, "다음 쪽", 40) { if (index < doc.pages.size - 1) showPage(index + 1) }
-        turnText = Ui.press(Ui.text(ctx, "", 14f, bold = true)).apply { gravity = Gravity.CENTER; setOnClickListener { if (doc.pages.isNotEmpty()) PagePicker(this@DocActivity, doc, index) { showPage(it) }.show() } }
+        turnText = Ui.press(Ui.text(ctx, "", 14f, bold = true)).apply { gravity = Gravity.CENTER; setOnClickListener { if (doc.pages.isNotEmpty()) pages() } }
         turnPill = Ui.row(ctx).apply {
             background = Ui.Snip(Ui.SURFACE2, Ui.dp(ctx, 12f), Ui.dp(ctx, 11f))
             addView(prevBtn, LinearLayout.LayoutParams(Ui.dpi(ctx, 56), -1))
@@ -349,7 +364,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     /** 쪽 넘기기를 설정대로: 바 아니면 단추. 한 쪽뿐이면 둘 다 감춘다 */
     private fun updateTurn() {
-        if (!::pageBar.isInitialized) return
+        if (!::pageBar.isInitialized || pageView.showing) return
         val many = doc.pages.size > 1
         val style = Settings.turnStyle(this)
         pageBar.visibility = if (style != Settings.TURN_BUTTONS && many) View.VISIBLE else View.GONE
@@ -604,8 +619,6 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     private lateinit var topBox: LinearLayout
     private lateinit var backBtn: View
-    private lateinit var modeMenuBtn: android.widget.ImageButton
-    private lateinit var colorBtn: LinearLayout
     /** 폴드 바깥 화면·보통 폰처럼 좁은 화면(단추가 한 줄에 다 안 들어감) */
     private fun narrow() = resources.configuration.screenWidthDp < 600
 
@@ -613,70 +626,199 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun roomy() = resources.configuration.screenWidthDp >= 1100
 
     /**
-     * 넓은 화면(한 줄): ← 제목/작은 줄, [재구성|스캔|원본], [도구 다섯 + 펜 색 | ↶ ↷], [저장], ⋮
-     * 중간(세로 태블릿 등): 보기는 한 단추(누르면 고르기), 저장은 아이콘
-     * 좁은 화면: 윗줄은 ← 제목 [보기][저장][더 보기]뿐이고 도구 막대는 쪽 아래(toolSlot). 쪽 추가는 쪽 띠 끝의 +
+     * 좁은 화면: ← 제목 [고정][내보내기][더 보기] / 모드 바 / 쪽 / 도구 막대(쪽 아래)
+     * 넓은 화면: 한 줄에 ← 제목, 가운데 모드 바, 단추들. 그 아래 한 줄에 도구 막대
      */
     private fun layoutTop() {
         val ctx = this
         val nar = narrow()
-        val big = roomy()
         val sz = if (nar) 40 else 44
-        val all = listOf(backBtn, titleBox, modeMenuBtn, modeSeg, colorBtn, undoBtn, redoBtn, toolGroup, saveIcon, savePrimary, moreBtn, lockBtn) +
-            toolButtons.values
-        for (v in all) (v.parent as? ViewGroup)?.removeView(v)
-        topBox.removeAllViews()
+        for (v in listOf(backBtn, titleBox, tiers, toolGroup, saveIcon, savePrimary, moreBtn, lockBtn)) (v.parent as? ViewGroup)?.removeView(v)
+        topBox.removeAllViews(); toolSlot.removeAllViews()
         fun row() = Ui.row(ctx).apply { setPadding(Ui.dpi(ctx, 8), Ui.dpi(ctx, 8), Ui.dpi(ctx, 8), Ui.dpi(ctx, 4)) }
         fun put(r: LinearLayout, v: View, s: Int = sz) = r.addView(v, LinearLayout.LayoutParams(Ui.dpi(ctx, s), Ui.dpi(ctx, s)))
-        fun gap(r: LinearLayout, d: Int) = r.addView(View(ctx), LinearLayout.LayoutParams(Ui.dpi(ctx, d), 1))
-        fun spring(r: LinearLayout) = r.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-        // 도구 막대 안에: 도구 다섯 + 펜 색 | 되돌리기. 좁은 화면은 쪽 아래에 화면 너비만큼, 넓은 화면은 윗줄에
-        toolGroup.removeAllViews(); toolSlot.removeAllViews()
-        for (v in toolButtons.values + colorBtn + null + undoBtn + redoBtn) {
-            if (v == null) toolGroup.addView(View(ctx).apply { setBackgroundColor(Ui.LINE) },
-                LinearLayout.LayoutParams(Ui.dpi(ctx, 1), Ui.dpi(ctx, 24)).apply { marginStart = Ui.dpi(ctx, 3); marginEnd = Ui.dpi(ctx, 3) })
-            else toolGroup.addView(v, if (nar) LinearLayout.LayoutParams(0, Ui.dpi(ctx, 44), 1f) else LinearLayout.LayoutParams(Ui.dpi(ctx, 44), Ui.dpi(ctx, 44)))
-        }
         subView.visibility = if (nar) View.GONE else View.VISIBLE
+        titleView.maxWidth = Int.MAX_VALUE
+        val r = row()
+        put(r, backBtn)
+        r.addView(titleBox, Ui.lp(0, -2, 1f))
         if (nar) {
-            titleView.maxWidth = Int.MAX_VALUE
-            val r1 = row()
-            put(r1, backBtn)
-            r1.addView(titleBox, Ui.lp(0, -2, 1f))
-            put(r1, modeMenuBtn); put(r1, lockBtn)
-            put(r1, saveIcon); put(r1, moreBtn)
-            topBox.addView(r1, Ui.lp(-1, -2))
-            toolSlot.addView(toolGroup, FrameLayout.LayoutParams(-1, -2).apply {
-                val m = Ui.dpi(ctx, 16); setMargins(m, Ui.dpi(ctx, 8), m, Ui.dpi(ctx, 8))
-            })
-        } else {
-            titleView.maxWidth = Ui.dpi(ctx, if (big) 240 else 170)
-            val r = row()
-            put(r, backBtn)
-            r.addView(titleBox, Ui.lp())
-            if (big) r.addView(modeSeg, Ui.lp()) else put(r, modeMenuBtn)
-            gap(r, if (big) 16 else 6)
-            r.addView(toolGroup, Ui.lp())
-            spring(r)
-            put(r, lockBtn)
-            if (big) r.addView(savePrimary, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)).apply {
-                marginStart = Ui.dpi(ctx, 6); marginEnd = Ui.dpi(ctx, 4)
-            }) else put(r, saveIcon)
-            put(r, moreBtn)
+            put(r, lockBtn); put(r, saveIcon); put(r, moreBtn)
             topBox.addView(r, Ui.lp(-1, -2))
+            topBox.addView(tiers, LinearLayout.LayoutParams(-1, -2).apply { val m = Ui.dpi(ctx, 14); setMargins(m, 0, m, Ui.dpi(ctx, 6)) })
+            toolSlot.addView(toolGroup, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL).apply { val m = Ui.dpi(ctx, 12); setMargins(m, Ui.dpi(ctx, 8), m, Ui.dpi(ctx, 6)) })
+            toolSlot.minimumHeight = Ui.dpi(ctx, 80)
+        } else {
+            toolSlot.minimumHeight = 0
+            r.addView(tiers, LinearLayout.LayoutParams(Ui.dpi(ctx, 330), -2))
+            r.addView(Ui.row(ctx, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                put(this, lockBtn)
+                if (roomy()) addView(savePrimary, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)).apply { marginStart = Ui.dpi(ctx, 6); marginEnd = Ui.dpi(ctx, 4) }) else put(this, saveIcon)
+                put(this, moreBtn)
+            }, Ui.lp(0, -2, 1f))
+            topBox.addView(r, Ui.lp(-1, -2))
+            topBox.addView(FrameLayout(ctx).apply { minimumHeight = Ui.dpi(ctx, 72); addView(toolGroup, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }, LinearLayout.LayoutParams(-1, -2))
         }
+        layoutTools()
         updateModeButtons()
     }
 
-    /** 좁은 화면의 보기 단추: 재구성·스캔·원본 중 고르기 */
-    private fun pickMode(anchor: View) {
-        val row = Ui.row(this)
-        var pw: android.widget.PopupWindow? = null
-        for ((m, res, label) in MODES) row.addView(Ui.tile(this, res, label.removeSuffix(" 보기"), m == pageView.mode) { pw?.dismiss(); setViewMode(m) }.also {
-            it.contentDescription = label
-            if (m != pageView.mode) it.background = null      // 고른 것만 칠한다
-        }, LinearLayout.LayoutParams(Ui.dpi(this, 80), -2).apply { if (row.childCount > 0) marginStart = Ui.dpi(this@DocActivity, 4) })
-        pw = Ui.popup(anchor, row)
+    private var toolsFor = ""
+    private fun toolKey() = "$stage $raw" + if (stage == VIEW) " ${pageView.tracks.isNotEmpty()} ${pageView.chosen != 0L}" else ""
+
+    /** 도구 막대: 필기는 필기 도구, 편집은 넣기·찾아 바꾸기·맞춤법, 보기는 재생. 변환본·스캔·원본만 볼 때는 없다 */
+    private fun layoutTools() {
+        val ctx = this
+        for (v in toolButtons.values + undoBtn + redoBtn) (v.parent as? ViewGroup)?.removeView(v)
+        toolGroup.removeAllViews()
+        toolGroup.visibility = if (raw != null) View.GONE else View.VISIBLE
+        val s = Ui.dpi(ctx, if (narrow()) 42 else 46)
+        fun line() = toolGroup.addView(View(ctx).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(Ui.dpi(ctx, 1), Ui.dpi(ctx, 24)).apply { marginStart = Ui.dpi(ctx, 3); marginEnd = Ui.dpi(ctx, 3) })
+        fun undos() { line(); for (v in listOf(undoBtn, redoBtn)) toolGroup.addView(v, LinearLayout.LayoutParams(s, s)) }
+        when (stage) {
+            WRITE -> {
+                val run = Ui.row(ctx)
+                for (v in toolButtons.values) run.addView(v, LinearLayout.LayoutParams(s, s))
+                val room = resources.displayMetrics.widthPixels - Ui.dpi(ctx, 24 + 12 + 7) - 2 * s
+                toolGroup.addView(HorizontalScrollView(ctx).apply {
+                    isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dpi(ctx, 22)); addView(run)
+                }, LinearLayout.LayoutParams(minOf(room, toolButtons.size * s), -2))
+                undos()
+            }
+            EDIT -> {
+                for ((res, t, f) in listOf<Triple<Int, String, () -> Unit>>(Triple(R.drawable.ic_add, "넣기") { editor.place() }, Triple(R.drawable.ic_match_case, "바꾸기") { editor.findReplace() },
+                    Triple(R.drawable.ic_spellcheck, "맞춤법") { editor.showContext() })) toolGroup.addView(Ui.labeled(ctx, res, t) { f() }, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 6) })
+                undos()
+            }
+            else -> {
+                val some = pageView.tracks.isNotEmpty()
+                toolGroup.addView(Ui.primary(ctx, R.drawable.ic_play_arrow, if (pageView.chosen != 0L) "단일 재생" else "전체 재생") { if (pageView.tracks.isNotEmpty()) startPlay() else Ui.toast(this, "필기에서 '순서'를 켜고 지우고 다시 쓰면 여기서 차례로 볼 수 있어요") }.apply { alpha = if (some) 1f else 0.4f }, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 6) })
+                toolGroup.addView(Ui.icon(ctx, R.drawable.ic_settings, "보기 설정") { playMenu() }, LinearLayout.LayoutParams(s, s))
+            }
+        }
+        toolsFor = toolKey()
+    }
+
+    // ───────────── 모드(1066 사용자): 필기 · 편집 · 보기, 그리고 그 자체만 보는 변환본 · 스캔 · 원본 ─────────────
+
+    private var stage = WRITE
+    private var raw: PageView.Mode? = null      // 변환본·스캔·원본만 볼 때
+    private var folded = false                  // 모드 바가 네 칸인가
+    private var drawTool = PageView.TOOL_PEN    // 필기에서 쥐고 있던 도구
+
+    /** 필기할 쪽: 변환본, 아직 없으면 스캔(사용자). 변환이 끝나도 스캔에 계속 쓰기로 했으면 스캔 */
+    private fun baseMode(p: Page) = when {
+        p.done && p.id in moving || !p.done && p.scannable -> PageView.Mode.SCAN
+        !p.done -> PageView.Mode.PHOTO
+        p.inkOnScan && p.scan(doc).exists() -> PageView.Mode.SCAN
+        else -> PageView.Mode.VECTOR
+    }
+    private fun modeOf(p: Page): PageView.Mode = when (raw) {
+        PageView.Mode.VECTOR -> if (p.done) PageView.Mode.VECTOR else baseMode(p)
+        PageView.Mode.SCAN -> if (p.scannable && p.kind != Page.KIND_NOTE) PageView.Mode.SCAN else baseMode(p)
+        PageView.Mode.PHOTO -> if (p.kind != Page.KIND_NOTE) PageView.Mode.PHOTO else baseMode(p)
+        else -> if (stage == EDIT && p.done) PageView.Mode.VECTOR else baseMode(p)
+    }
+
+    /** 모드 바의 세 칸이나 대표(-1)를 눌렀다 */
+    private fun tapStage(i: Int) {
+        if (i < 0) { folded = false; raw = null; applyStage() }
+        else if (i == stage) { folded = true; applyStage() }
+        else enter(i)
+    }
+
+    private fun tapRaw(i: Int) {
+        val p = current(); val m = RAWS[i]
+        val no = when {
+            p == null -> ""
+            m == PageView.Mode.VECTOR && !p.done -> if (p.isSheet) "이 쪽은 변환하지 않은 쪽이에요. '더 보기'의 '고칠 수 있게 변환하기'로 바꿀 수 있어요" else "아직 변환 중이에요"
+            m != PageView.Mode.VECTOR && p.kind == Page.KIND_NOTE -> "빈 노트에는 스캔과 원본이 없어요"
+            m == PageView.Mode.SCAN && !p.scannable -> "스캔을 준비하는 중이에요"
+            else -> null
+        }
+        if (no != null) { if (no.isNotEmpty()) Ui.toast(this, no) } else raw = m
+        applyStage()
+    }
+
+    /** 필기·편집·보기로 들어간다. 들어갔으면 true */
+    private fun enter(s: Int): Boolean {
+        val p = current()
+        if (s == EDIT && p != null) {
+            if (!p.done) { Ui.toast(this, if (p.isSheet) "이 쪽은 변환하지 않은 쪽이에요. '더 보기'의 '고칠 수 있게 변환하기'로 바꿀 수 있어요" else "변환이 끝나면 고칠 수 있어요"); applyStage(); return false }
+            if (pending()) { stage = s; raw = null; folded = false; confirmMove(); return true }
+        }
+        stage = s; raw = null; folded = false
+        applyStage()
+        return true
+    }
+
+    /** 지금 모드에 맞게: 보이는 그림, 필기 보이기, 쥔 도구, 도구 막대 */
+    private fun applyStage() {
+        val p = current()
+        val edit = raw == null && stage == EDIT
+        val write = raw == null && stage == WRITE
+        if (!edit) { if (editor.editingText) editor.finishPara(true) }
+        editor.readOnly = !edit
+        if (p != null) { val m = modeOf(p); if (m != pageView.mode) { editor.clear(); pageView.setMode(m) } }
+        pageView.inkEnabled = write
+        pageView.hideInk = raw != null || edit
+        arm(if (write) drawTool else if (pageView.mode == PageView.Mode.VECTOR) PageView.TOOL_SELECT else PageView.TOOL_PEN)
+        if (!write) pageView.clearSelection()
+        editor.clear()
+        if (!write && pageView.ordering) pageView.endOrder()
+        if (stage != VIEW || raw != null) pageView.chosen = 0
+        if (toolsFor != toolKey()) layoutTools()
+        updateMoveBar(); updateModeButtons(); updateStatus(); updateUndo()
+    }
+
+    private fun arm(t: Int) {
+        pageView.tool = t
+        for ((k, b) in toolButtons) if (b is PenView) { b.hold(k == t); b.background = Ui.round(if (k == t) Ui.KEY_PALE else Color.TRANSPARENT, Ui.dp(this, 14f)) } else Ui.setActive(b, k == t || k == TOOL_RULER && pageView.ruler.on || k == TOOL_ORDER && pageView.ordering)
+        updateColorButton()
+    }
+
+    // ───────────── 순서 재생(보기) ─────────────
+
+    private fun play() = getSharedPreferences("play", MODE_PRIVATE)
+    private val playNext = Runnable { autoStep() }
+
+    private fun autoStep() {
+        if (!pageView.showing || !play().getBoolean("auto", false)) return
+        if (pageView.moving()) { main.postDelayed(playNext, 120); return }
+        val last = pageView.step >= pageView.steps
+        if (last && !play().getBoolean("loop", false)) { if (single) stopPlay() else playHint.text = "다 봤어요. 누르면 처음부터 봐요"; return }
+        pageView.goStep(if (last) 0 else pageView.step + 1)
+        planNext()
+    }
+    private fun planNext() { main.removeCallbacks(playNext); if (play().getBoolean("auto", false)) main.postDelayed(playNext, (play().getInt("gap", 2) * 1000L) + pageView.showLeft()) }
+
+    /** 보기 설정: 저절로 넘길지, 누를 때마다 넘길지, 순서 표시를 붙일지. 일반 설정 창이 아니라 보기 안에 있다(사용자) */
+    private fun playMenu() {
+        val dlg = android.app.Dialog(this, R.style.Scanote_Sheet)
+        val box = Ui.col(this)
+        fun build() {
+            box.removeAllViews()
+            val p = Ui.dpi(this, 22); box.setPadding(p, p, p, p)
+            box.addView(Ui.text(this, "보기 설정", 20f, bold = true))
+            fun pick(title: String, l: List<String>, now: Int, set: (Int) -> Unit) {
+                box.addView(Ui.text(this, title, 14f, bold = true).apply { setPadding(0, Ui.dpi(context, 16), 0, Ui.dpi(context, 6)) })
+                box.addView(Ui.row(this).apply { for ((i, t) in l.withIndex()) addView(Ui.chip(context, t, i == now) { set(i); build() }.apply { textSize = 15f }, Ui.lp().apply { marginEnd = Ui.dpi(context, 8) }) })
+            }
+            val auto = play().getBoolean("auto", false)
+            pick("넘기기", listOf("저절로", "누를 때마다"), if (auto) 0 else 1) { play().edit().putBoolean("auto", it == 0).apply() }
+            val gaps = listOf(1, 2, 3, 5)
+            if (auto) pick("넘기는 사이", gaps.map { "${it}초" }, gaps.indexOf(play().getInt("gap", 2))) { play().edit().putInt("gap", gaps[it]).apply() }
+            pick("써지는 빠르기", listOf("느리게", "보통", "빠르게"), play().getInt("speed", 1)) { play().edit().putInt("speed", it).apply() }
+            pick("순서 표시", listOf("보이기", "감추기"), if (pageView.showMarks) 0 else 1) { play().edit().putBoolean("marks", it == 0).apply(); pageView.showMarks = it == 0 }
+            if (auto) pick("끝나면", listOf("멈추기", "처음부터 다시"), if (play().getBoolean("loop", false)) 1 else 0) { play().edit().putBoolean("loop", it == 1).apply() }
+        }
+        build()
+        dlg.setContentView(android.widget.ScrollView(this).apply {
+            val q = Ui.dp(context, 28f); isVerticalScrollBarEnabled = false; addView(box)
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(Ui.SURFACE); cornerRadii = floatArrayOf(q, q, q, q, 0f, 0f, 0f, 0f) }
+        })
+        dlg.window?.apply { setGravity(Gravity.BOTTOM); setLayout(if (narrow()) ViewGroup.LayoutParams.MATCH_PARENT else Ui.dpi(context, 420), ViewGroup.LayoutParams.WRAP_CONTENT); navigationBarColor = Ui.SURFACE }
+        dlg.show()
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -701,33 +843,32 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun showPage(i: Int) {
         if (doc.pages.isEmpty()) {
             index = 0
-            pageView.setPage(null, null, null, 0, 0, PageView.Mode.PHOTO, mutableListOf())
+            pageView.setPage(null, null, null, 0, 0, PageView.Mode.PHOTO, Inked(emptyList()))
             editor.setPage(doc, null)
+            updateOrder()
             updateCounter(); updateStatus(); refreshStrip()
             return
         }
         saveInkNow()
+        if (single) stopPlay()
+        val again = pageView.showing        // 전체 재생을 하며 다음 쪽으로
         index = i.coerceIn(0, doc.pages.size - 1)
         val p = doc.pages[index]
         // 빠른 스캔에 아직 쓴 것이 없으면 다듬은 스캔으로 바로 바꾼다. 쓴 것이 있으면 변환이 끝나 확인을 누를 때 옮긴다
-        if (p.onQuick && p.scanReady && Ink.load(p.ink(doc)).isEmpty()) { p.onQuick = false; Store.save(doc) }
+        if (p.onQuick && p.scanReady && Tracks.load(p.ink(doc)).blank) { p.onQuick = false; Store.save(doc) }
         if (p.done && p.onQuick) moving.add(p.id)
         val wait = p.done && p.id in moving
-        val mode = when {
-            wait -> PageView.Mode.SCAN
-            !p.done && p.scannable -> PageView.Mode.SCAN
-            !p.done -> PageView.Mode.PHOTO
-            p.bg == Page.BG_SCAN -> PageView.Mode.SCAN
-            else -> PageView.Mode.VECTOR
-        }
-        pageView.setPage(p.pdf(doc), p.viewScan(doc), p.src(doc), p.inkW, p.inkH, mode, Ink.load(p.ink(doc)),
+        if (p.done && !wait && !p.inkOnScan && p.bg == Page.BG_SCAN) { p.bg = Page.BG_VECTOR; Store.save(doc) }      // 1065까지는 마지막에 본 것을 적었다
+        if (stage == EDIT && !p.done) { stage = WRITE }      // 아직 고칠 수 없는 쪽으로 넘어왔다
+        val mode = modeOf(p)
+        pageView.setPage(p.pdf(doc), p.viewScan(doc), p.src(doc), p.inkW, p.inkH, mode, Tracks.load(p.ink(doc)),
             p.sourcePdf(doc), p.pdfIndex, if (p.kind == Page.KIND_NOTE) p.paper.ifEmpty { "plain" } else "")
         editor.setPage(doc, if (wait) null else p)
-        if (mode != PageView.Mode.VECTOR && pageView.tool == PageView.TOOL_SELECT) setTool(PageView.TOOL_PEN)
         shownPage = p.id
         shownStatus = p.stage
-        updateMoveBar()
-        updateModeButtons(); updateCounter(); updateStatus(); updateUndo(); highlightStrip()
+        if (again) { pageView.startRun(0); planNext() }
+        applyStage()
+        updateCounter(); updateStatus(); updateUndo(); highlightStrip()
         // 고치기 준비: 이 쪽의 글꼴(쓰인 글자만 남긴 것)을 뒤에서 미리 만들어 기억해 둔다 → 첫 고치기부터 빠르게
         if (p.done && p.svg(doc).exists() && warmed.add(p.id)) {
             val dir = p.dir(doc)
@@ -748,25 +889,135 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun updateMoveBar() {
         val on = pending()
         moveBar.visibility = if (on) View.VISIBLE else View.GONE
-        if (on) moveText.text = if (pageView.strokes.isEmpty()) "변환이 끝났어요" else "변환이 끝났어요. 필기도 함께 옮겨요"
-        val p = current()
-        pageView.hideInk = p != null && p.done && !on && !p.isSheet && !p.inkOnScan && pageView.mode == PageView.Mode.SCAN
+        if (on) moveText.text = if (!pageView.hasInk) "변환이 끝났어요. 변환본으로 바꿀까요?" else "변환이 끝났어요. 필기를 변환본으로 옮길까요?"
+        updateOrder()
     }
 
-    private fun confirmMove() {
+    // ───────────── 순서(Order.kt) ─────────────
+
+    private lateinit var orderBar: LinearLayout
+    private lateinit var playText: TextView
+    private lateinit var playPrev: View
+    private lateinit var playFwd: View
+    private lateinit var playHint: TextView
+    private lateinit var playParts: List<View>
+    private lateinit var orderParts: List<View>
+    private var single = false          // 고른 요소만 재생하는 중
+
+    /** 쪽 아래에 떠 있는 한 줄. 순서를 적을 때: [다음 모습] [끝], 재생할 때: ✕ ‹ 2/4 › */
+    private fun buildOrderBar(): LinearLayout {
+        val ctx = this
+        val s = Ui.dpi(ctx, 40)
+        val close = Ui.icon(ctx, R.drawable.ic_close, "재생 끝내기", 40) { stopPlay() }
+        playPrev = Ui.icon(ctx, R.drawable.ic_chevron_left, "앞 모습", 40) { stepBy(-1) }
+        playFwd = Ui.icon(ctx, R.drawable.ic_chevron_right, "다음 모습 보기", 40) { stepBy(1) }
+        playText = Ui.text(ctx, "", 14f, bold = true).apply { gravity = Gravity.CENTER; minWidth = Ui.dpi(ctx, 52) }
+        playHint = Ui.text(ctx, "", 13f, Ui.DIM).apply { setPadding(Ui.dpi(ctx, 6), 0, Ui.dpi(ctx, 12), 0) }
+        playParts = listOf(close, playPrev, playText, playFwd, playHint)
+        val say = Ui.text(ctx, "지우고 다시 쓰세요", 13f, Ui.DIM).apply { setPadding(Ui.dpi(ctx, 12), 0, Ui.dpi(ctx, 8), 0) }
+        val more = Ui.button(ctx, "다음 모습", 1) { if (!pageView.endOrder(more = true)) Ui.toast(this, "바뀐 것이 없어요. 지우거나 쓴 뒤에 눌러 주세요") }
+        val end = Ui.button(ctx, "끝", 0) { pageView.endOrder() }
+        orderParts = listOf(say, more, end)
+        orderBar = Ui.row(ctx).apply {
+            Ui.floating(this)
+            val q = Ui.dpi(ctx, 4); setPadding(q, q, q, q)
+            for (v in playParts) addView(v, if (v === playText || v === playHint) LinearLayout.LayoutParams(-2, -2) else LinearLayout.LayoutParams(s, s))
+            addView(say)
+            for (v in listOf(more, end)) addView(v, LinearLayout.LayoutParams(-2, Ui.dpi(ctx, 40)).apply { marginStart = Ui.dpi(ctx, 6) })
+            visibility = View.GONE
+        }
+        return orderBar
+    }
+
+    override fun onOrder() { updateOrder(); updateUndo() }
+
+    private fun updateOrder() {
+        if (!::orderBar.isInitialized) return
+        val on = pageView.showing; val write = pageView.ordering && stage == WRITE && raw == null
+        orderBar.visibility = if (on || write) View.VISIBLE else View.GONE
+        for (v in playParts) v.visibility = if (on) View.VISIBLE else View.GONE
+        for (v in orderParts) v.visibility = if (on) View.GONE else View.VISIBLE
+        toolButtons[TOOL_ORDER]?.let { Ui.setActive(it, pageView.ordering) }
+        if (on) {
+            playText.text = "${pageView.step} / ${pageView.steps}"
+            for ((b, ok) in listOf(playPrev to (pageView.step > 0), playFwd to (pageView.step < pageView.steps))) { b.isEnabled = ok; b.alpha = if (ok) 1f else 0.3f }
+        }
+        if (toolsFor != toolKey()) layoutTools()
+    }
+
+    /** 움직이는 중에 또 누르면 그 모습을 다 보여 주고, 다시 누르면 넘어간다 */
+    private fun stepBy(d: Int) { if (!pageView.endShow()) pageView.goStep(pageView.step + d); planNext() }
+
+    override fun onShowTap(dir: Int) {
+        if (pageView.endShow()) { planNext(); return }
+        val k = pageView.step + dir
+        if (k in 0..pageView.steps) { pageView.goStep(k); planNext() }
+        else if (dir < 0) {}
+        else if (single) stopPlay()
+        else if (play().getBoolean("auto", false)) { pageView.goStep(0); playHint.text = "저절로 넘어가요"; planNext() }
+        else if (index < doc.pages.size - 1) showPage(index + 1)        // 다 본 다음은 다음 쪽
+        else Ui.toast(this, "마지막이에요")
+    }
+
+    /** 보기에서 눌렀다: 표시를 누르면 바로 그 요소를 재생하고, 요소를 누르면 고른다('단일 재생'으로 바뀐다) */
+    private fun tapOrder(x: Float, y: Float): Boolean {
+        if (stage != VIEW || raw != null || pageView.tracks.isEmpty()) return false
+        val k = pageView.tapTrack(x, y)
+        if (k == 2) startPlay() else if (toolsFor != toolKey()) layoutTools()
+        return k > 0
+    }
+
+    /** 고른 요소가 있으면 그것만, 없으면 이 쪽의 순서를 모두 차례로 */
+    private fun startPlay() {
+        if (editor.editingText) editor.finishPara(true)
+        editor.clear()
+        saveInkNow()
+        val id = pageView.chosen
+        single = id != 0L
+        pageView.startRun(id)
+        pageView.showSpeed = listOf(0.6f, 1f, 2f)[play().getInt("speed", 1)]
+        val auto = play().getBoolean("auto", false)
+        playHint.text = if (auto) "저절로 넘어가요" else "쪽을 누르면 넘어가요"
+        if (!single) for (v in listOf(topBox, toolSlot, bottomSlot, leftSlot, rightSlot, pageBar, turnPill)) v.visibility = View.GONE
+        if (single) toolSlot.visibility = View.INVISIBLE
+        // 처음에 아무것도 없는 것(나중에 나타나는 답)은 한 번 덜 누르게 바로 시작하고, 첫 모습이 있으면 그것부터 보여 준다
+        if (single && !auto && pageView.tracks.firstOrNull { it.id == id }?.looks?.firstOrNull()?.isEmpty() == true) pageView.goStep(1) else planNext()
+    }
+
+    private fun stopPlay() {
+        if (!pageView.showing) return
+        main.removeCallbacks(playNext)
+        pageView.endRun()
+        if (!single) { for (v in listOf(topBox, toolSlot, bottomSlot, leftSlot, rightSlot)) v.visibility = View.VISIBLE; updateTurn(); applyStage() }
+        else toolSlot.visibility = View.VISIBLE
+        single = false
+    }
+
+    /** 이미 쓴 것을 골라 순서를 붙인다. 순서가 있는 것이면 그 모습들을 보여 준다 */
+    private fun orderSelection() {
+        pageView.trackOfSelection()?.let { OrderBox(this, pageView, it.id).show(); return }
+        Ui.sheet(this, "순서", listOf(
+            Triple(R.drawable.ic_edit, "지우고 이 자리에 새로 쓰기") { pageView.startOrder(); pageView.deleteSelection(); arm(PageView.TOOL_PEN); drawTool = PageView.TOOL_PEN; updateUndo() },
+            Triple(R.drawable.ic_visibility, "나중에 나타나게 하기") { pageView.wrapSelection(true); updateUndo() },
+            Triple(R.drawable.ic_close, "나중에 사라지게 하기") { pageView.wrapSelection(false); updateUndo() }))
+    }
+
+    /** 변환본에 쓰기로 바꾼다. keep = 스캔에 계속 쓴다('더 보기'에서 다시 바꿀 수 있다) */
+    private fun confirmMove(keep: Boolean = false) {
         val p = current() ?: return
         saveInkNow()
         shownPage = null   // 옮긴 필기를 옛 자리의 것으로 덮어쓰지 않게
         moving.remove(p.id)
         Ink.settle(doc, p)
-        p.bg = Page.BG_VECTOR
+        p.inkOnScan = keep && p.scan(doc).exists()
+        p.bg = if (p.inkOnScan) Page.BG_SCAN else Page.BG_VECTOR
         Store.save(doc)
         showPage(index)
         refreshThumb(p)
     }
 
     override fun onInkBlocked() {
-        Ui.toast(this, "필기는 변환한 쪽에 있어요. 스캔에도 쓰려면 '더 보기 → 스캔에도 필기 보이기'를 켜세요")
+        Ui.toast(this, if (raw == null) "편집할 때는 필기가 가려져요. 쓰려면 '필기'로 가세요" else "여기서는 보기만 할 수 있어요. 쓰려면 맨 앞 칸을 누르고 '필기'로 가세요")
     }
     private val warmed = HashSet<String>()
 
@@ -847,11 +1098,12 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     // ───────────── 고른 부분만 가까이서 다시 찍기 ─────────────
 
     /** 스캔 위에 4:3 상자를 놓아 다시 찍을 곳을 고른다 */
-    private fun pickPart(p: Page) {
+    private fun pickPart(p: Page, at: android.graphics.RectF? = null) {
         val bmp = decodeSmall(p.scan(doc), 1100) ?: run { Ui.toast(this, "스캔 그림을 읽지 못했어요"); return }
         val v = PartView(this, bmp)
+        if (at != null && p.widthPx > 0) { val kx = bmp.width / p.widthPx.toFloat(); val ky = bmp.height / p.heightPx.toFloat(); v.around(android.graphics.RectF(at.left * kx, at.top * ky, at.right * kx, at.bottom * ky)) }
         val turn = TextView(this).apply {
-            text = "상자 세우기"; textSize = 15f; setTextColor(Ui.SELECT); gravity = Gravity.CENTER
+            text = if (v.tall) "상자 눕히기" else "상자 세우기"; textSize = 15f; setTextColor(Ui.SELECT); gravity = Gravity.CENTER
             minHeight = Ui.dpi(context, 48); setPadding(Ui.dpi(context, 16), 0, Ui.dpi(context, 16), 0)
             Ui.press(this)
             setOnClickListener { v.turn(); text = if (v.tall) "상자 눕히기" else "상자 세우기" }
@@ -947,6 +1199,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
         fun part() = floatArrayOf(at.left / b.width, at.top / b.height, at.right / b.width, at.bottom / b.height)
         fun turn() { tall = !tall; place(at.centerX(), at.centerY(), if (tall) at.width() * 3 / 4 else at.width() * 4 / 3) ; invalidate() }
+        /** 고른 요소를 조금 넉넉히 감싼다 */
+        fun around(r: android.graphics.RectF) { tall = r.height() > r.width(); place(r.centerX(), r.centerY(), maxOf(r.width() * 1.25f, r.height() * 1.25f * ratio)) }
         private fun place(cx: Float, cy: Float, w0: Float) {
             val w = w0.coerceIn(b.width * 0.16f, minOf(b.width.toFloat(), b.height * ratio))
             val h = w / ratio
@@ -1066,7 +1320,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 return@background
             }
             saveInkNow()
-            val ink = Ink.load(p.ink(doc))   // 나누는 동안 쓴 것까지
+            val ink = Tracks.load(p.ink(doc))   // 나누는 동안 쓴 것까지
             val seen = current()?.id
             val a = Store.addPage(doc, files[0], at + 1)
             val b = Store.addPage(doc, files[1], at + 2)
@@ -1079,8 +1333,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 q.quickW = o.outWidth; q.quickH = o.outHeight; q.onQuick = true
                 val s = o.outHeight / ph.coerceAtLeast(1).toFloat()
                 val x0 = if (k == 0) 0f else (pw * frac).toFloat()
-                val part = ink.filter { t -> (t.bounds.centerX() < pw * frac) == (k == 0) }.map { it.moved(-x0, 0f).scaled(0f, 0f, s) }
-                if (part.isNotEmpty()) Ink.save(q.ink(doc), part)
+                val part = Tracks.map(ink) { t -> if ((t.bounds.centerX() < pw * frac) == (k == 0)) t.moved(-x0, 0f).scaled(0f, 0f, s) else null }
+                if (!part.blank) Tracks.save(q.ink(doc), part)
             }
             files.forEach { it.delete() }
             shownPage = null
@@ -1124,40 +1378,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         }
     }
 
-    private fun setViewMode(m: PageView.Mode) {
-        val p = current() ?: return
-        if (m == PageView.Mode.VECTOR && !p.done) {
-            Ui.toast(this, if (p.isSheet) "이 쪽은 변환하지 않은 쪽이에요. PDF 쪽은 '더 보기'의 '고칠 수 있게 변환하기'로 바꿀 수 있어요"
-                else "아직 변환 중이에요. 끝날 때까지 스캔에 필기할 수 있어요"); return
-        }
-        if (m == PageView.Mode.VECTOR && pending()) { confirmMove(); return }
-        if (m == PageView.Mode.PHOTO && p.kind == Page.KIND_NOTE) return
-        if (m == PageView.Mode.SCAN && !p.scannable) {
-            Ui.toast(this, "스캔을 준비하는 중이에요"); return
-        }
-        if (m != PageView.Mode.PHOTO && p.done && !pending()) {
-            val bg = if (m == PageView.Mode.SCAN) Page.BG_SCAN else Page.BG_VECTOR
-            if (p.bg != bg) { p.bg = bg; Store.save(doc) }
-        }
-        if (m != PageView.Mode.VECTOR) leaveEdit()
-        pageView.setMode(m)
-        updateMoveBar()
-        updateModeButtons()
-        updateStatus()
-    }
-
-    /** 고치기는 변환한 쪽에서만 한다. 스캔이나 사진으로 넘어가면 고치던 글은 저장하고 고른 것은 놓는다.
-     *  전에는 고른 채로 넘어가면 스캔 위에 편집 막대가 남았다(1063, 사용자) */
-    private fun leaveEdit() {
-        if (editor.editingText) editor.finishPara(true)
-        editor.clear()
-        if (pageView.tool == PageView.TOOL_SELECT) setTool(PageView.TOOL_PEN)
-    }
-
     private fun updateModeButtons() {
-        if (!::pageView.isInitialized) return
-        if (::modeSeg.isInitialized) modeSeg.set(MODES.indexOfFirst { it.first == pageView.mode })
-        if (::modeMenuBtn.isInitialized) MODES.firstOrNull { it.first == pageView.mode }?.let { modeMenuBtn.setImageResource(it.second) }
+        if (::tiers.isInitialized) tiers.show(stage, if (raw == null) -1 else RAWS.indexOf(raw), folded)
     }
 
     private fun updateCounter() {
@@ -1188,10 +1410,13 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private val tipSeen = HashSet<String>()          // 한 번 보여 준 안내는 고칠 때마다 다시 띄우지 않는다
     private val hideStatus = Runnable { statusBox.visibility = View.GONE }
 
+    private val ran = HashSet<String>()     // 여기서 변환하는 것을 본 쪽
+
     private fun updateStatus() {
         val p = current()
         val prog = p?.let { Engine.progress(doc.id, it.id) }
         updateSub()
+        if (p != null && prog != null) ran.add(p.id)
         val text = when {
             busyMsg != null -> busyMsg!!
             p == null -> "아래 +를 눌러 쪽을 넣으세요"
@@ -1199,11 +1424,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             prog != null -> "변환하는 동안 스캔에 필기할 수 있어요"
             p.status == Page.STATUS_FAILED -> ""   // 쪽 아래의 칸(updateProgPanel)에서 알린다
             p.status == Page.STATUS_QUEUED -> ""   // 아래 띠의 "대기"로 넉넉하다
-            p.status == Page.STATUS_DONE && pageView.tool == PageView.TOOL_SELECT ->
+            p.status == Page.STATUS_DONE && raw == null && stage == EDIT ->
                 "글자나 도형을 누르면 고칠 수 있어요. 끌면 여러 글자를 골라요"
-            p.status == Page.STATUS_DONE && pageView.mode == PageView.Mode.PHOTO -> "찍은 사진 그대로예요"
-            p.status == Page.STATUS_DONE && pageView.mode == PageView.Mode.SCAN -> "스캔으로 보고 있어요. 이 쪽은 PDF에 사진으로 들어가요"
-            p.status == Page.STATUS_DONE -> p.message
+            p.status == Page.STATUS_DONE && raw != null -> ""
+            p.status == Page.STATUS_DONE && stage == VIEW -> ""
+            p.status == Page.STATUS_DONE -> if (p.id in ran) p.message else ""      // 연 지 오래된 문서에서 또 알리지 않는다
             else -> p.message.ifEmpty { "변환을 기다리고 있어요" }
         }
         // 알림은 쪽을 가리므로 잠깐만 보인다. 하던 일·실패·빈 문서 알림은 계속 둔다
@@ -1225,7 +1450,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val p = doc.page(pageId) ?: return
         val st = shownStatus ?: ""
         if (p.id == shownPage && p.stage != st) {
-            val clean = pageView.strokes.isEmpty() && !pageView.busyDrawing
+            val clean = !pageView.hasInk && !pageView.busyDrawing
             when {
                 // 다 됐다: 스캔을 보고 있었으면 그대로 두고 알리기만 한다. 확인을 눌러야 넘어간다
                 p.done && !st.startsWith(Page.STATUS_DONE) && pageView.mode == PageView.Mode.SCAN && !p.isSheet -> {
@@ -1266,6 +1491,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 gravity = Gravity.CENTER
                 setPadding(0, Ui.dpi(context, 2), 0, Ui.dpi(context, 2))
             }, FrameLayout.LayoutParams(Ui.dpi(this, 46), -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui.dpi(this@DocActivity, 4) })
+            cell.addView(ImageView(this).apply { setImageResource(R.drawable.ic_bookmark_on); imageTintList = android.content.res.ColorStateList.valueOf(Ui.KEY); contentDescription = "책갈피" },
+                FrameLayout.LayoutParams(Ui.dpi(this, 20), Ui.dpi(this, 20), Gravity.TOP or Gravity.END).apply { marginEnd = Ui.dpi(this@DocActivity, 3) })
             strip.addView(cell)
             shownThumb[p.id] = p.stage
             thumbPool.execute {
@@ -1294,6 +1521,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             Page.STATUS_RUNNING -> Engine.progress(doc.id, p.id)?.let { "${(it.first * 100).toInt()}%" } ?: "…"
             else -> "대기"
         }
+        cell.getChildAt(2)?.visibility = if (p.mark) View.VISIBLE else View.GONE
         (cell.getChildAt(1) as TextView).apply {
             val red = p.status == Page.STATUS_FAILED
             background = Ui.round(if (red) Ui.DANGER_PALE else Ui.KEY_PALE, Ui.dp(context, 8f)); setTextColor(if (red) Ui.DANGER else Ui.KEY)
@@ -1358,33 +1586,16 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     // ───────────── 필기 도구 ─────────────
 
     private fun setTool(t: Int) {
-        if (t == PageView.TOOL_SELECT) {
-            val p = current()
-            if (p == null || !p.done) { Ui.toast(this, "변환이 끝난 쪽에서 고를 수 있어요"); return }
-            if (pending()) confirmMove()
-            if (pageView.mode != PageView.Mode.VECTOR) setViewMode(PageView.Mode.VECTOR)
-        } else editor.clear()
-        pageView.tool = t
-        for ((k, b) in toolButtons) Ui.setActive(b, k == t)
-        updateColorButton()
-        updateUndo()
-        updateStatus()
+        drawTool = t
+        if (stage != WRITE || raw != null) { enter(WRITE); return }
+        arm(t)
+        updateUndo(); updateStatus()
     }
 
+    /** 도구 줄의 펜 그림을 지금 펜의 종류와 색으로 */
     private fun updateColorButton() {
-        val c = if (pageView.tool == PageView.TOOL_HL) pageView.hlColor else pageView.penColor
-        // 고리 모양: 바깥 가는 선 + 안쪽 바탕색 띠 + 펜 색(검정 펜도 잘 보이게)
-        val outer = android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(Ui.SURFACE); setStroke(Ui.dpi(this@DocActivity, 1), Ui.LINE)
-        }
-        val inner = android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(c or 0xFF000000.toInt())
-        }
-        colorDot.background = android.graphics.drawable.LayerDrawable(arrayOf(outer, inner)).apply {
-            val k = Ui.dpi(this@DocActivity, 2); setLayerInset(1, k, k, k, k)
-        }
+        (toolButtons[PageView.TOOL_PEN] as? PenView)?.show(pageView.penType, pageView.penColor)
+        (toolButtons[PageView.TOOL_HL] as? PenView)?.show(Stroke.TOOL_HL, pageView.hlColor)
     }
 
     /** 지금 쥔 펜(형광펜 도구면 형광펜) */
@@ -1400,12 +1611,22 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             if (pageView.tool != PageView.TOOL_PEN) setTool(PageView.TOOL_PEN)
         }
         PenStore.saveWidth(this, p.type, p.width)
+        PenStore.saveColor(this, p.type, p.color)
+        pageView.dashKind = PenStore.dash(this)
+        ToolBox.load(this, pageView)
+        updateColorButton()
+    }
+
+    /** 펜 조합을 바꿨다: 쥔 펜 종류는 그대로 두고 색과 굵기를 새 벌로 */
+    private fun loadPens() {
+        pageView.penColor = PenStore.color(this, pageView.penType, pageView.penColor); pageView.penWidth = PenStore.width(this, pageView.penType)
+        pageView.hlColor = PenStore.color(this, Stroke.TOOL_HL, pageView.hlColor); pageView.hlWidth = PenStore.width(this, Stroke.TOOL_HL)
         updateColorButton()
     }
 
     /** 펜 상자: 즐겨찾기·종류·굵기·색. 지우개를 쥐고 있으면 지우개 종류 */
     private fun pickPen(anchor: View) {
-        if (pageView.tool == PageView.TOOL_ERASER) pickEraser(anchor) else PenBox.show(this, anchor, ::curPen, ::usePen)
+        if (pageView.tool == PageView.TOOL_ERASER) pickEraser(anchor) else PenBox.show(this, anchor, ::curPen, ::usePen) { loadPens() }
     }
 
     /** 지우개: 닿은 획 통째로 / 닿은 부분만 / 둘러싼 범위 */
@@ -1446,20 +1667,21 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun undo() {
-        if (pageView.tool == PageView.TOOL_SELECT) editor.undo() else if (!pageView.hideInk) pageView.undo()
+        if (stage == EDIT) editor.undo() else if (stage == WRITE && raw == null) pageView.undo()
         updateUndo()
     }
 
     private fun redo() {
-        if (pageView.tool == PageView.TOOL_SELECT) editor.redo() else if (!pageView.hideInk) pageView.redo()
+        if (stage == EDIT) editor.redo() else if (stage == WRITE && raw == null) pageView.redo()
         updateUndo()
     }
 
-    override fun onSelectTap(x: Float, y: Float) = editor.touch(x, y)
+    override fun onSelectTap(x: Float, y: Float) { if (stage == VIEW && raw == null && (pageView.tapTape(x, y) || tapOrder(x, y) || rec.playing && pageView.strokeAt(x, y)?.let { rec.jump(it) } == true)) return; editor.touch(x, y) }
     override fun onSelectHold(x: Float, y: Float) = editor.hold(x, y)
     override fun onSelectDrag(x0: Float, y0: Float, x1: Float, y1: Float, done: Boolean) = editor.drag(x0, y0, x1, y1)
     override fun onSelectMoved(dx: Float, dy: Float) = editor.moved(dx, dy)
     override fun onGuide(row: Boolean, i: Int, d: Float) = editor.guided(row, i, d)
+    override fun onSelectTurned(deg: Float, cx: Float, cy: Float) = editor.turned(deg, cx, cy)
     override fun onSelectScaled(k: Float, ax: Float, ay: Float) = editor.scaled(k, ax, ay)
     override fun onSelectDoubleTap(x: Float, y: Float) = editor.editAt(x, y)
 
@@ -1467,7 +1689,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         getPreferences(MODE_PRIVATE).edit()
             .putInt("penColor", pageView.penColor).putFloat("penWidth", pageView.penWidth)
             .putInt("hlColor", pageView.hlColor).putFloat("hlWidth", pageView.hlWidth)
-            .putBoolean("finger", pageView.fingerDraws).putInt("tool", pageView.tool)
+            .putBoolean("finger", pageView.fingerDraws).putInt("tool", drawTool)
             .putString("penType", pageView.penType).putBoolean("areaErase", pageView.areaErase).putBoolean("locked", pageView.locked)
             .putBoolean("partialErase", pageView.partialErase).apply()
     }
@@ -1482,8 +1704,12 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         pageView.partialErase = pr.getBoolean("partialErase", false)
         pageView.penType = pr.getString("penType", null)?.takeIf { t -> PenStore.TYPES.any { it.first == t } } ?: Stroke.TOOL_PEN
         pageView.areaErase = pr.getBoolean("areaErase", false)
+        ToolBox.load(this, pageView)
+        pageView.dashKind = PenStore.dash(this)
+        PenStore.combos(this)          // 처음이면 기본 조합을 만들고 그 색으로 시작한다
+        loadPens()
         setLocked(pr.getBoolean("locked", false))
-        setTool(pr.getInt("tool", PageView.TOOL_PEN).let { if (it == PageView.TOOL_SELECT) PageView.TOOL_PEN else it })
+        setTool(pr.getInt("tool", PageView.TOOL_PEN).let { if (it == PageView.TOOL_SELECT || it == PageView.TOOL_LASER) PageView.TOOL_PEN else it })
     }
 
     override fun onInkChanged() {
@@ -1497,8 +1723,13 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     override fun onSelectionChanged(count: Int) {
         selCount = count
         selWrap.visibility = if (count > 0) View.VISIBLE else View.GONE
-        selLabel.text = if (narrow()) "${count}획" else "필기 ${count}획, 끌어서 옮기기"
+        selLabel.text = if (narrow()) "${count}개" else "필기 ${count}개, 끌어서 옮기기"
+        textBtn.visibility = if (count == 1 && pageView.oneText != null) View.VISIBLE else View.GONE
     }
+
+    override fun onNoteText(old: Stroke?, x: Float, y: Float, w: Float) = ToolBox.write(this, pageView, old, x, y, w)
+    override fun onPageTap(x: Float, y: Float) { if (tapOrder(x, y)) return; if (rec.playing) pageView.strokeAt(x, y)?.let { rec.jump(it) } }
+    override fun onFingers(n: Int) { if (stage == WRITE && raw == null && !pageView.showing) { if (n == 2 && pageView.canUndo()) undo() else if (n == 3 && pageView.canRedo()) redo() } }
 
     private val saveInk = Runnable { saveInkNow() }
     private var thumbPage: Page? = null
@@ -1509,8 +1740,8 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val p = doc.pages.firstOrNull { it.id == shownPage } ?: return
         if (!p.scannable) return
         val f = p.ink(doc)
-        if (pageView.strokes.isEmpty() && !f.exists()) return
-        try { Ink.save(f, pageView.strokes) } catch (e: Exception) { android.util.Log.e(Pipeline.TAG, "ink save failed", e); Ui.toast(this, "필기를 저장하지 못했어요. 저장 공간을 확인해 주세요") }
+        if (!pageView.hasInk && !f.exists()) return
+        try { Tracks.save(f, pageView.state()) } catch (e: Exception) { android.util.Log.e(Pipeline.TAG, "ink save failed", e); Ui.toast(this, "필기를 저장하지 못했어요. 저장 공간을 확인해 주세요") }
         // 띠의 작은 그림은 쓰기가 잠깐 멈춘 뒤에
         thumbPage = p
         main.removeCallbacks(thumbLater)
@@ -1518,7 +1749,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun updateUndo() {
-        val sel = pageView.tool == PageView.TOOL_SELECT
+        val sel = stage == EDIT
         undoBtn.alpha = if (if (sel) editor.canUndo() else pageView.canUndo()) 1f else 0.35f
         redoBtn.alpha = if (if (sel) editor.canRedo() else pageView.canRedo()) 1f else 0.35f
     }
@@ -1536,11 +1767,10 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     /** 빈 노트 쪽: 속지를 고르면 지금 쪽 뒤에 넣는다 */
     private fun addNote() {
-        val kinds = listOf("plain" to "무지", "lined" to "줄 노트", "grid" to "모눈", "dot" to "점")
-        Ui.choose(this, "속지", kinds.map { it.second }) { k ->
+        Papers.pick(this) { kind ->
             saveInkNow()
             val at = if (doc.pages.isEmpty()) 0 else index + 1
-            Store.addNotePage(doc, kinds[k].first, at)
+            Store.addNotePage(doc, kind, at)
             refreshStrip()
             showPage(at)
         }
@@ -1635,6 +1865,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC) { if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) rec.start() else Ui.toast(this, "휴대폰 설정에서 Scanote의 마이크 권한을 켜면 녹음할 수 있어요"); return }
         if (requestCode != REQ_ALLOW) return
         if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) takeSystemPhoto(if (askedFor == 0) REQ_CAMERA else askedFor)
         else { Ui.toast(this, "휴대폰 설정에서 Scanote의 카메라 권한을 켜면 찍을 수 있어요"); dropIfEmpty() }
@@ -1742,6 +1973,9 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
                 if (resultCode != RESULT_OK || u == null) { dropIfEmpty(); return }
                 loadPdf(u)
             }
+            REQ_NOTEPIC -> data?.data?.takeIf { resultCode == RESULT_OK }?.let { u ->
+                Engine.background({ Notes.take(this, u) }) { n -> if (n == null) Ui.toast(this, "사진을 읽지 못했어요") else { setTool(PageView.TOOL_LASSO); pageView.putPicture(n); updateUndo() } }
+            }
             REQ_INSERT -> data?.data?.takeIf { resultCode == RESULT_OK }?.let { editor.insertImage(it) }
             REQ_IMPORT -> {
                 if (resultCode != RESULT_OK || data == null) { dropIfEmpty(); return }
@@ -1767,16 +2001,16 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         val items = mutableListOf<Triple<Int, String, () -> Unit>>()
         items += Triple(R.drawable.ic_add_photo_alternate, "쪽 추가") { addPagesMenu() }
         if (p != null) {
-            if (pageView.canPaste() && p.scannable) items += Triple(R.drawable.ic_content_copy, "필기 붙여넣기") {
+            // 쓰고 고치는 것은 그 모드에서만: 보기에서는 아무것도 바뀌지 않는다
+            val writing = stage == WRITE && raw == null
+            if (writing && pageView.canPaste() && p.scannable) items += Triple(R.drawable.ic_content_copy, "필기 붙여넣기") {
                 if (pageView.tool != PageView.TOOL_LASSO) setTool(PageView.TOOL_LASSO)
                 pageView.paste(); updateUndo()
             }
-            if (p.done) {
-                items += Triple(R.drawable.ic_add, "넣기(글·표·그림·도형·수식)") { if (pageView.tool != PageView.TOOL_SELECT) setTool(PageView.TOOL_SELECT); editor.place() }
-                items += Triple(R.drawable.ic_match_case, "찾아 바꾸기") { editor.findReplace() }
-                items += Triple(R.drawable.ic_text_fields, "글 모아 보기") { editor.showAllText() }
-                items += Triple(R.drawable.ic_spellcheck, "맞춤법 확인") { editor.showContext() }
-            }
+            if (writing && p.scannable && pageView.tracks.isNotEmpty())
+                items += Triple(R.drawable.ic_layers, "순서 보기와 바꾸기") { if (enter(WRITE)) OrderBox(this, pageView).show() }
+            // 넣기·바꾸기·맞춤법은 편집의 도구 막대에 있다
+            if (p.done) items += Triple(R.drawable.ic_text_fields, "글 모아 보기") { editor.showAllText() }
             if (p.status == Page.STATUS_QUEUED || p.status == Page.STATUS_RUNNING) items += Triple(R.drawable.ic_close, "변환 멈추기") { askStop(p) }
             else if (p.kind != Page.KIND_NOTE) items += Triple(R.drawable.ic_refresh, if (p.isSheet && !p.done) "고칠 수 있게 변환하기" else "다시 변환") { reconvert(p) }
             val raw = rawPdf()
@@ -1784,7 +2018,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             val all = redoable()
             if (all.size > 1 && all.any { it.done }) items += Triple(R.drawable.ic_refresh, "모든 쪽 다시 변환") { reconvertAll(all) }
             if (p.kind == Page.KIND_PHOTO && p.done && p.scan(doc).exists()) items += Triple(R.drawable.ic_photo_camera, "흐린 부분만 다시 찍기") { pickPart(p) }
+            if (writing && p.kind == Page.KIND_NOTE) items += Triple(R.drawable.ic_description, "속지 바꾸기") { Papers.pick(this, p.paper.ifEmpty { "plain" }) { saveInkNow(); Store.setPaper(doc, p, it); refreshThumb(p); showPage(index) } }
             items += Triple(R.drawable.ic_document_scanner, "이 쪽 관리") { pageMenu(p) }
+        }
+        if (p != null) items += Triple(if (p.mark) R.drawable.ic_bookmark_on else R.drawable.ic_bookmark, if (p.mark) "책갈피 빼기" else "이 쪽에 책갈피 꽂기") {
+            p.mark = !p.mark; Store.save(doc); updateThumbLabel(p.id); Ui.toast(this, if (p.mark) "책갈피를 꽂았어요. 쪽 목록에서 모아 볼 수 있어요" else "책갈피를 뺐어요")
         }
         items += Triple(R.drawable.ic_title, "제목 바꾸기") { rename() }
         items += Triple(R.drawable.ic_touch_app, "보기와 필기 설정") { viewMenu(p) }
@@ -1800,7 +2038,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         if (p.kind == Page.KIND_PHOTO && p.scannable) items += Triple(R.drawable.ic_dock_to_left, "두 쪽으로 나누기") { splitByHand(p) }
         if (p.kind != Page.KIND_NOTE && p.scannable && p.scan(doc).exists() && Ort.has(this, "hand"))
             items += Triple(R.drawable.ic_ink_eraser, "손글씨 지운 쪽 만들기") { makeCleanPage(p) }
-        if (pageView.strokes.isNotEmpty()) items += Triple(R.drawable.ic_ink_eraser, "내 필기 지우기") { clearInk() }
+        if (stage == WRITE && raw == null && pageView.hasInk) items += Triple(R.drawable.ic_ink_eraser, "내 필기 지우기") { clearInk() }
         items += Triple(R.drawable.ic_delete, "쪽 삭제") { deletePage(p) }
         Ui.sheet(this, "${index + 1}쪽", items)
     }
@@ -1813,10 +2051,10 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             Ui.toast(this, if (pageView.fingerDraws) "손가락으로도 필기해요. 쪽은 두 손가락으로 옮겨요" else "펜으로만 필기해요")
         }
         if (p != null && p.kind == Page.KIND_PHOTO && p.done && !pending())
-            items += Triple(R.drawable.ic_stylus, if (p.inkOnScan) "스캔본에는 필기 감추기" else "스캔본에도 필기 보이기") {
-                p.inkOnScan = !p.inkOnScan
+            items += Triple(R.drawable.ic_stylus, if (p.inkOnScan) "변환본에 필기하기" else "스캔에 필기하기") {
+                p.inkOnScan = !p.inkOnScan; p.bg = if (p.inkOnScan) Page.BG_SCAN else Page.BG_VECTOR
                 Store.save(doc)
-                if (p.inkOnScan) setViewMode(PageView.Mode.SCAN) else updateMoveBar()
+                enter(WRITE)
             }
         for ((d, res, name) in listOf(Triple(DOCK_BOTTOM, R.drawable.ic_dock_to_bottom, "아래"), Triple(DOCK_LEFT, R.drawable.ic_dock_to_right, "왼쪽"),
             Triple(DOCK_RIGHT, R.drawable.ic_dock_to_left, "오른쪽")))
@@ -1854,7 +2092,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         if (pending()) confirmMove()
         saveInkNow()
         Engine.background({
-            for (p in pages) { keepInkPlace(p, Ink.load(p.ink(doc)).isNotEmpty()); Engine.enqueue(this, doc, p) }
+            for (p in pages) { keepInkPlace(p, !Tracks.load(p.ink(doc)).blank); Engine.enqueue(this, doc, p) }
             true
         }) { if (!isDestroyed) { refreshStrip(); showPage(index) } }
     }
@@ -1862,7 +2100,7 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     private fun again(p: Page) {
         if (pending()) confirmMove()
         saveInkNow()
-        keepInkPlace(p, pageView.strokes.isNotEmpty())
+        keepInkPlace(p, pageView.hasInk)
         Engine.enqueue(this, doc, p)
         showPage(index)
         refreshStrip()
@@ -1874,6 +2112,16 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
             p.scan(doc).copyTo(p.quick(doc), overwrite = true)
             p.quickW = p.widthPx; p.quickH = p.heightPx; p.onQuick = true; p.scanReady = false
         }
+    }
+
+    /** 쪽 모아 보기. 꾹 눌러 끌면 차례가 바뀐다 */
+    private fun pages() {
+        if (doc.pages.isEmpty()) return
+        saveInkNow()
+        PagePicker(this, doc, index, moved = {
+            index = doc.pages.indexOfFirst { it.id == shownPage }.coerceAtLeast(0)
+            refreshStrip(); updateCounter(); updateStatus(); updateTurn()
+        }) { showPage(it) }.show()
     }
 
     private fun movePage(d: Int) {
@@ -1889,11 +2137,11 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun clearInk() {
-        if (pageView.strokes.isEmpty()) return
+        if (!pageView.hasInk) return
         AlertDialog.Builder(this).say("이 쪽의 필기를 모두 지울까요? (되돌리기로 살릴 수 있어요)")
             .setPositiveButton("지우기") { _, _ ->
-                pageView.replaceAll(emptyList())
-                updateUndo()
+                pageView.clearInk()
+                onInkChanged()
             }.setNegativeButton("취소", null).show()
     }
 
@@ -1909,19 +2157,14 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
     }
 
     private fun rename() {
-        val e = EditText(this).apply { setText(doc.title); setSelection(text.length) }
-        AlertDialog.Builder(this).setTitle("제목").setView(e)
-            .setPositiveButton("확인") { _, _ ->
-                doc.title = e.text.toString().trim().ifEmpty { doc.title }
-                Store.save(doc)
-                titleView.text = doc.title
-            }.setNegativeButton("취소", null).show()
+        Ui.askName(this, "제목", doc.title, "제목", "바꾸기") { doc.title = it.ifEmpty { doc.title }; Store.save(doc); titleView.text = doc.title }
     }
 
     companion object {
         const val EXTRA_DOC = "doc"
         const val EXTRA_START = "start"
         const val EXTRA_PAGE = "page"
+        const val EXTRA_FOUND = "found"          // 문서함 검색에서 찾은 쪽
         const val START_CAMERA = "camera"
         const val START_IMPORT = "import"
         const val START_SAMPLE = "sample"
@@ -1936,9 +2179,17 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
         const val REQ_PART_PHONE = 42
         const val REQ_INSERT = 5
         const val REQ_PART = 6
-        val MODES = listOf(Triple(PageView.Mode.VECTOR, R.drawable.ic_format_shapes, "변환본 보기"),
-            Triple(PageView.Mode.SCAN, R.drawable.ic_document_scanner, "스캔본 보기"),
-            Triple(PageView.Mode.PHOTO, R.drawable.ic_image, "원본 사진 보기"))
+        const val REQ_NOTEPIC = 7
+        const val TOOL_PIC = 100
+        const val TOOL_RULER = 101
+        const val TOOL_REC = 102
+        const val TOOL_STAMP = 103
+        const val TOOL_ORDER = 104
+        const val REQ_MIC = 42
+        const val WRITE = 0
+        const val EDIT = 1
+        const val VIEW = 2
+        val RAWS = listOf(PageView.Mode.VECTOR, PageView.Mode.SCAN, PageView.Mode.PHOTO)
         const val START_PDF = "pdf"
         const val START_NOTE = "note"
 

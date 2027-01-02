@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 수업 녹음(Recorder.kt): 마이크 단추를 누를 때만 묻는다. 녹음은 기기 안에만 둔다 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <queries>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
@@ -78,6 +83,11 @@
             android:name=".UpdateService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".RecService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- 변환 일꾼(Crew.kt): 쪽마다 따로 프로세스에서 -->
         <service android:name=".Worker$One" android:process=":w1" android:exported="false" />

@@ -12,6 +12,8 @@ from fontTools.ttLib import TTFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1] if len(sys.argv) > 1 else "D:/Projects/AndroidBuild/fonts-drawn"
 DST = os.path.join(HERE, "..", "app", "src", "main", "assets", "fonts")
+# 아직 안 넣는 것(1066): 원본이 앱에 남아 있어 거의 같은 모양이 둘이 된다. 굵게·기울임(River)이나 한글(Console)까지 나와 원본을 뺄 수 있을 때 넣는다
+WAIT = {"MonunRiver", "MonunConsole"}
 
 
 def check(path):
@@ -29,7 +31,7 @@ def check(path):
 def main():
     got, bad = [], []
     for fn in sorted(os.listdir(SRC)) if os.path.isdir(SRC) else []:
-        if not fn.lower().endswith((".ttf", ".otf")):
+        if not fn.lower().endswith((".ttf", ".otf")) or fn.rsplit("-", 1)[0] in WAIT:
             continue
         p = os.path.join(SRC, fn)
         info = os.path.join(SRC, fn.rsplit("-", 1)[0].rsplit(".", 1)[0] + ".json")

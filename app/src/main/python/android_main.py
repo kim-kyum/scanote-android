@@ -483,7 +483,7 @@ def export_pdf(spec_json, out_pdf, font_dirs, cache_dir, tell=None):
     try:
         import svg2pdf
         spec = json.loads(str(spec_json))
-        info = svg2pdf.pages_to_pdf(spec["pages"], str(out_pdf), _faces(font_dirs, cache_dir), spec.get("title"), tell)
+        info = svg2pdf.pages_to_pdf(spec["pages"], str(out_pdf), _faces(font_dirs, cache_dir), spec.get("title"), tell, spec.get("pics"))
         return json.dumps(dict(ok=True, info=info), ensure_ascii=False)
     except BaseException as e:
         return json.dumps(dict(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()), ensure_ascii=False)

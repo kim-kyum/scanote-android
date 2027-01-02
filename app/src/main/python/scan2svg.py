@@ -2842,11 +2842,23 @@ def has_signs(fc, text):
     return all(fc.supports(ch) for ch in set(text) if _enclosed(ch) or _SIGNS.match(ch))
 
 
+# 도트 글꼴은 획이 네모라 '1.'이나 'C' 한두 글자에는 아무 글꼴보다도 잘 겹친다(받은 스캔의 영어·숫자 540줄에서 73줄을 이겼는데 64줄이 1~3자, 1066)
+PIXEL = {"Monun Arcade", "Monun Dot", "Monun Terminal"}
+
+
+def phone_font(fc):
+    """휴대 전화에 들어 있는 글꼴. 앱에 같은 글꼴(본고딕·본명조·로보토)이 있거나 문서에 쓰일 일이 없는 것(다른 나라 문자용·제조사 화면용)이라,
+    앱의 글꼴로 그릴 수 있는 줄에서는 견주지 않는다. 드문 글자를 그릴 때만 쓴다(받은 스캔에서 '헨타이가나'용 명조가 26쪽에 뽑혔다)."""
+    return str(fc.path).replace("\\", "/").startswith(("/system/", "/product/", "/system_ext/"))
+
+
 def face_ok(fc, need, text):
     """글꼴이 그 줄을 그릴 수 있는가: 문자 체계가 맞고, 2350자만 남긴 한글 글꼴이면 그 줄의 한글을 모두 가졌는가."""
     if not need <= set(fc.scripts):
         return False
     if not has_signs(fc, text):
+        return False
+    if fc.family in PIXEL and sum(ch.isalnum() for ch in text) < 12:
         return False
     return getattr(fc, "hangul_full", True) or all(fc.supports(ch) for ch in text if _is_hangul(ch))
 
@@ -3951,7 +3963,7 @@ def _adj(score, face, need):
     이웃한 굵기끼리 점수가 거의 같으면(예: DemiLight 350 vs Regular 400) 흔한 굵기인 Regular·Bold 쪽.
     사진의 흐림 속에서 굵기 한 단계 차이는 점수 0.01 안팎이라, 그 정도 차이는 증거로 보지 않는다."""
     return (score - (0.002 if "hangul" in need and "Mono" in face.family else 0.0)
-            - (0.0 if face.weight in (400, 700) else 0.012))
+            - (0.0 if face.weight in (400, 700) else 0.012) - (0.05 if face.family in PIXEL else 0.0))
 
 
 def respace(fit, face):
@@ -4181,6 +4193,8 @@ def fix_spaces(fit, face):
 
 
 # ───────── 글꼴 나무: 닮은 글꼴끼리 묶어 위에서부터 내려가며 비교(하나씩 모두 견주지 않는다) ─────────
+import fontgroups
+FONT_GROUPS = not os.environ.get("SCAN2SVG_NO_GROUPS")   # 대표 글꼴 → 묶음(fontgroups.py)
 FONT_TREE = not os.environ.get("SCAN2SVG_NO_TREE")   # 끄고 견줘 볼 때: SCAN2SVG_NO_TREE=1
 _TREE_PROBE = {"hangul": "한글 가나다 읽기 국민은행 Ag", "latin": "Hamburgefonstiv Qg 0123"}
 _TREE_CACHE = {}
@@ -4552,6 +4566,7 @@ def match_fonts(fits, faces, stats, blur=None):
         else:
             clusters.append([i])
     cand = [prune_regional([fc for fc in faces if face_ok(fc, need[i], fits[i].text)], need[i]) for i in range(len(fits))]
+    cand = [[fc for fc in c if not phone_font(fc)] or c for c in cand]
     cand_set = [set(c) for c in cand]
     n_coarse = n_fine = 0
     table = [dict() for _ in fits]  # 줄별 {face: fit}
@@ -4582,7 +4597,13 @@ def match_fonts(fits, faces, stats, blur=None):
             sc = sorted(((fits[i].coarse(fc), fc) for fc in few), key=lambda t: -_adj(t[0], t[1], need[i]))
             n_coarse += len(sc)
             return [fc for s, fc in sc[:top] if s > 0]
-        # 후보가 많으면 글꼴 나무로(닮은 글꼴 묶음의 대표만 견주며 내려간다). 나무에서 찾은 최고점이 낮으면 하나씩 모두 견준다
+        # 후보가 많으면 대표 글꼴들과 먼저 견주고 닮은 묶음 안에서 고른다(1066, 사용자 설계). 최고점이 낮으면 글꼴 나무로, 그래도 낮으면 하나씩 모두
+        if FONT_GROUPS and len(cand[i]) > 40:
+            sc, n = fontgroups.scan(lambda fc: _adj(fits[i].coarse(fc), fc, need[i]), cand[i])
+            n_coarse += n
+            if sc and sc[0][0] >= 0.6:
+                n_tree += 1
+                return [fc for s, fc in sc[:top] if s > 0]
         kind = "hangul" if "hangul" in need[i] else "latin"
         tree = font_tree(faces, kind) if FONT_TREE and len(cand[i]) > 40 else None
         if tree is not None:
@@ -4665,14 +4686,25 @@ def match_fonts(fits, faces, stats, blur=None):
         few = by_net([i for i in cl if len(fits[i].text) >= 6][:10], 20)
         if few is not None:
             pool_ &= set(few)
-        for q_, (i, f) in enumerate(W_ or [(i, fits[i]) for i in L]):
-            if q_ == 4 and len(pool_) > 90:   # 네 낱말만으로도 뚜렷이 처지는 글꼴은 나머지 낱말에서 견주지 않는다(1054)
-                pool_ = set(sorted(pool_, key=lambda fc: -tot[fc])[:80])
-            sc = {fc: _adj(f.coarse(fc), fc, need[i]) for fc in cand[i] if fc in pool_}
-            n_coarse += len(sc)
-            low = min(sc.values(), default=0.0)
-            for fc in pool_:
-                tot[fc] += sc.get(fc, low)   # 이 줄의 글자가 없는 글꼴은 꼴찌 점수로
+        if FONT_GROUPS and few is None and len(pool_) > 40:     # 대표 글꼴들과 먼저, 그다음 닮은 묶음 안에서(낱말들의 평균으로). 전체 견주기와 39번 중 37번 같고 나머지도 0.006 안
+            E_ = W_ or [(i, fits[i]) for i in L]
+
+            def word_mean(fc):
+                return float(np.mean([_adj(f.coarse(fc), fc, need[i]) if fc in cand_set[i] else 0.25 for i, f in E_]))
+            sc, n = fontgroups.scan(word_mean, [fc for fc in faces if fc in pool_], keep=4)
+            n_coarse += n * len(E_)
+            pool_ = {fc for _, fc in sc}
+            for s, fc in sc:
+                tot[fc] = s
+        else:
+            for q_, (i, f) in enumerate(W_ or [(i, fits[i]) for i in L]):
+                if q_ == 4 and len(pool_) > 90:   # 네 낱말만으로도 뚜렷이 처지는 글꼴은 나머지 낱말에서 견주지 않는다(1054)
+                    pool_ = set(sorted(pool_, key=lambda fc: -tot[fc])[:80])
+                sc = {fc: _adj(f.coarse(fc), fc, need[i]) for fc in cand[i] if fc in pool_}
+                n_coarse += len(sc)
+                low = min(sc.values(), default=0.0)
+                for fc in pool_:
+                    tot[fc] += sc.get(fc, low)   # 이 줄의 글자가 없는 글꼴은 꼴찌 점수로
         top = sorted(pool_, key=lambda fc: -tot[fc])[:12]
         for i in L:
             fine(i, top)
@@ -8926,6 +8958,9 @@ def render(elements, W, H):
             t = el["type"]
             if t == "text":
                 texts.append(el)
+            elif t == "group" and el.get("turned"):
+                import wordfile
+                draw(wordfile._placed(el))
             elif t == "group":
                 draw(el["items"])
             elif t == "math":
@@ -9111,7 +9146,8 @@ def write_svg(path, W, H, page_mm, layers, reference=None, review=None):
             if el["type"] == "group":
                 m = el.get("xf")
                 body.append(f'<g id="{el["id"]}"' + (f' transform="matrix({" ".join(_n(v) for v in m)})"' if m else "") + ">")
-                body += ["  " + xf(e, svg_shape(e)) for e in el["items"]]
+                body += ["  " + xf(e, svg_text(e) if e["type"] == "text" else svg_math(e, f"{len(body)}-{k}") if e["type"] == "math" else svg_shape(e))
+                         for k, e in enumerate(el["items"]) if not e.get("deleted")]
                 body.append("</g>")
             elif el["type"] == "text":
                 body.append(svg_text(el))
@@ -9145,15 +9181,16 @@ def _by_model(img, max_side, quad=None, edges=None, was=None, src=None, ci=None)
         t = time.time()
         if was is None:
             _MODEL_AT = None
-            r = locate.find(UNWARP_RUNNER, img, quad)
+            seg = lambda im_: _ink_segments(im_, side=1400)[0]
+            r = locate.find(UNWARP_RUNNER, img, quad, true_aspect, FOCAL_HINT, seg)
             if ci is not None and src is not None:      # 잘라 둔 원본: 종이가 잘린 자리에 닿으면 찍은 사진 전체에서
                 d, h, w = os.path.dirname(os.path.abspath(src)), *img.shape[:2]
                 (x0, y0), (x1, y1) = r["grid"].reshape(-1, 2).min(0), r["grid"].reshape(-1, 2).max(0)
                 ink, full = os.path.join(d, "ink.json"), os.path.join(d, "src_full.jpg")
                 if (r["score"] < 0.9 or min(x0 / w, y0 / h, 1 - x1 / w, 1 - y1 / h) < 0.004) and os.path.isfile(full)                         and not (os.path.isfile(ink) and os.path.getsize(ink) > 40):
                     im = cv2.imread(full)
-                    r2 = locate.find(UNWARP_RUNNER, im) if im is not None else None
-                    if r2 is not None and r2["score"] >= max(0.85, r["score"]):
+                    r2 = locate.find(UNWARP_RUNNER, im, None, true_aspect, FOCAL_HINT, seg) if im is not None else None
+                    if r2 is not None and r2["score"] >= max(0.8 if r2.get("ratio") else 0.85, r["score"]):
                         img, r, PRINCIPAL, FULL_MAX = im, r2, None, None
                         off = np.array(ci[:2], np.float64)
                         quad = None if quad is None else np.asarray(quad, np.float64) + off
@@ -9164,7 +9201,7 @@ def _by_model(img, max_side, quad=None, edges=None, was=None, src=None, ci=None)
                 ok, why = True, why + ", 가려진 귀퉁이"
             _MODEL_AT = r if r["score"] >= locate.GOOD else None
             if not ok:
-                log(f"    펴기 모델: {why} → 쓰지 않음 ({time.time() - t:.1f}s)")
+                log(f"    펴기 모델: {why}{', ' + r['why'] if r.get('why') and not r.get('ratio') else ''} → 쓰지 않음 ({time.time() - t:.1f}s)")
                 return None
             page, straight, holes = locate.page_of(img, r, FOCAL_HINT, true_aspect, max_side, f=f)
         else:
@@ -10351,7 +10388,7 @@ def detect_spread(flat):
 
 
 PAPER_A4 = True  # 앱 설정 "종이를 A4 비율로 펴기": 잰 비율이 A4에 가까우면 A4(1:√2)로 맞춘다
-A4_RANGE = (1.22, 1.62)        # 종이 테두리로 편 쪽: 이 안이면 A4로 본다(사진으로 잰 비율은 ±10%쯤 틀리곤 한다)
+A4_RANGE = (1.18, 1.68)        # 종이 테두리로 편 쪽: 이 안이면 A4로 본다(사진으로 잰 비율은 ±10%쯤 틀리곤 한다)
 A4_RANGE_WHOLE = (1.33, 1.50)  # 사진 전체를 쪽으로 쓴 경우(잘라 낸 스캔·화면 캡처): 화면 비율(16:10=1.6)은 건드리지 않게 좁게
 
 
@@ -12464,6 +12501,9 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             n_ = tails.josa(texts, maths, unread, gray_late, u, W, H, LINE_READER.read, (shapes, illus))
             if n_:
                 log(f"    식 뒤에 남은 말을 읽음: {' '.join(n_)}")
+        n_ = tails.arrows(texts, gray_late, W, H)
+        if n_:
+            log(f"    촉 없는 화살표를 줄표로: {' · '.join(n_)[:200]}")
         n_ = tails.stubs(shapes, gray_late, u, W, H, sys.modules[__name__])
         if n_:
             log(f"    끝만 남은 옅은 획 {n_}개를 되살림")
@@ -12677,6 +12717,13 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log(f"    종이 끝의 그늘 {n_[0]}개를 빼고, 쪽 번호 그림 {n_[1]}개는 스캔대로, 붉은 테두리·줄 {n_[2]}개의 색과 띠 {n_[3]}개의 모서리를 바로잡음")
     except Exception as e:
         log(f"    ! 로고 검사 실패({type(e).__name__}: {str(e)[:120]})")
+    try:
+        import oneline
+        n_ = oneline.run(texts, maths, gray_late, sys.modules[__name__])
+        if any(n_):
+            log(f"    한 줄의 토막: 기준선 {n_[0]}개를 맞추고 {len(n_[1])}곳을 이음{': ' + ' · '.join(q_[:24] for q_ in n_[1][:6]) if n_[1] else ''}")
+    except Exception as e:
+        log(f"    ! 한 줄 맞추기 실패({type(e).__name__}: {str(e)[:120]})")
     LineFit.inkmap = inkmap_
     for m_ in maths:                                       # 식에 넣은 큰 중괄호가 선·그림으로도 남은 것
         b_ = m_.pop("_brace", None)
@@ -12737,6 +12784,26 @@ def process(src, out_svg, lang="kor+eng", font_dirs=None, max_side=2400, do_rect
             log("    " + t_)
     except Exception as e:
         log(f"    ! 마지막 손질 실패({type(e).__name__}: {str(e)[:80]})")
+    if LINE_READER is not None:
+        try:
+            import sideways
+            t0_ = time.time()
+            n_ = sideways.run(texts, maths, images, (shapes, unread, illus), gray_full, W, H, LINE_READER.read, faces or [])
+            if n_:
+                log(f"    90도 돌아간 글 {len(n_)}개를 돌린 글자로({time.time() - t0_:.1f}초): " + ", ".join(n_)[:120])
+        except Exception as e:
+            log(f"    ! 돌아간 글 읽기 실패({type(e).__name__}: {str(e)[:80]})")
+    try:   # 좌표축이 있는 그림의 곡선은 아는 함수(포물선, 삼차, 사인 …)로. 글 속의 식과 이름이 가리키는 모양을 먼저 맞춰 본다
+        import drawing
+        import families
+        t0_ = time.time()
+        w_ = [(edit.bbox(e, W, H), e["text"]) for e in texts] + [(edit.bbox(e, W, H), e.get("latex") or "") for e in maths]
+        w_ += [(edit.bbox(e, W, H), "") for e in shapes if e.get("turned")]
+        n_ = families.refit(illus, gray_full, w_, u, drawing.band)
+        if n_:
+            log(f"    그래프의 곡선을 함수로({time.time() - t0_:.1f}초): " + ", ".join("+".join(a) for a, _ in n_)[:120])
+    except Exception as e:
+        log(f"    ! 그래프 함수 맞추기 실패({type(e).__name__}: {str(e)[:80]})")
     # 6) 출력 + 검증
     grid = [dict(type="group", id="rules", items=rules)] if rules else []
     if back:

@@ -60,6 +60,13 @@ class SettingsActivity : Activity() {
         turn.set(Settings.turnStyle(a))
         switch("쪽을 밀어서 넘기기", "쪽을 옆으로 밀면 앞뒤 쪽으로 가요. 손가락으로 필기할 때는 두 손가락으로 밀어요", Settings.swipeTurn(a)) { Settings.setSwipeTurn(a, it) }
         row("쪽 넘기기", "아래에 놓이는 모양이에요", turn) { val i = (Settings.turnStyle(a) + 1) % 3; turn.set(i); Settings.setTurnStyle(a, i) }
+        head("필기")
+        switch("문질러서 지우기", "펜으로 쓴 것 위를 여러 번 문지르면 지워져요", Settings.rubErase(a)) { Settings.setRubErase(a, it) }
+        fun under(title: String, v: View) { row(title, "", null) {}; card.addView(v, LinearLayout.LayoutParams(-1, -2).apply { val q = Ui.dpi(a, 16); setMargins(q, 0, q, q) }) }
+        under("팔레트 칸 모양", PenBox.shapeChoice(a))
+        val pick = Ui.Seg(a, listOf(null to "네모 판", null to "색상환"), 14f, 38) { PenStore.setWheel(a, it == 1) }
+        pick.set(if (PenStore.wheel(a)) 1 else 0)
+        row("색 고르는 창", "팔레트에 색을 넣을 때 열려요", pick) { val i = if (PenStore.wheel(a)) 0 else 1; pick.set(i); PenStore.setWheel(a, i == 1) }
         head("변환", "바꾸면 다음에 변환하는 쪽부터 달라져요")
         switch("A4 비율로 펴기", "영수증이나 카드처럼 A4와 먼 종이는 제 비율로 펴요", Settings.paperA4(a)) { Settings.setPaperA4(a, it) }
         switch("틀린 낱말 고치기", "사전에 없는 낱말을 모양이 비슷한 낱말로 바꿔요(목묘일 → 목요일)", Settings.contextCheck(a)) { Settings.setContextCheck(a, it) }

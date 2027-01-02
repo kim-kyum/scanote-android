@@ -239,3 +239,44 @@ def period(maths, texts, W, H, font, S):
             maths[i] = k[0]
             n += 1
     return n
+
+
+def arrows(texts, gray, W, H):
+    """화살촉이 없는 화살표는 줄표나 빼기다(1066): '음(−)이면'이 '음(→)이면', '방출—물질'이 '방출←물질'로 읽혔다. 잉크의 높이로 가린다"""
+    said = []
+    for e in texts:
+        t, s = e["text"], e["size"]
+        if e.get("rot") or not re.search("[←→]", t):
+            continue
+        wide = lambda q: edit._right(dict(e, text=q, fit=None)) - e["x"] if q else 0.0
+        for m in list(re.finditer("[←→]", t)):
+            i = m.start()
+            x0, x1 = e["x"] + wide(t[:i + 1]) - wide(t[i]), e["x"] + wide(t[:i + 1])
+            a, b = max(0, int(x0 - 0.2 * s)), min(W, int(x1 + 0.2 * s) + 1)
+            c, d = max(0, int(e["y"] - 0.72 * s)), min(H, int(e["y"] + 0.02 * s) + 1)
+            z = gray[c:d, a:b]
+            if z.size == 0 or float(np.percentile(z, 90)) - float(np.percentile(z, 2)) < 40:
+                continue
+            ink = (z < 0.5 * (float(np.percentile(z, 90)) + float(np.percentile(z, 2)))).astype(np.uint8)
+            n, _, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+            C = [q for q in st[1:n] if q[2] > 0.3 * s and a + q[0] + q[2] / 2 > x0 and a + q[0] + q[2] / 2 < x1]
+            long_ = len(C) == 1 and C[0][2] > 0.6 * s
+            if len(C) != 1 or C[0][3] > 0.2 * s or C[0][2] < 2.5 * C[0][3]:
+                # 흐려서 옆 글자와 붙었을 수 있다: 양 끝을 조금 빼고 세로로 잰다(촉은 그 안에서도 높다)
+                v = ink[:, max(0, int(x0 + 0.15 * (x1 - x0)) - a):int(x1 - 0.15 * (x1 - x0)) - a]
+                on = v.any(0)
+                if v.shape[1] < 6 or on.mean() < 0.95:
+                    continue
+                tall = v.shape[0] - np.argmax(v[::-1], 0) - np.argmax(v, 0)
+                if tall[on].max() > 0.2 * s:
+                    continue
+                long_ = True
+            l, r = t[i - 1:i], t[i + 1:i + 2]
+            ch = "—" if re.search("[가-힣]", l) and re.search("[가-힣 ]", r) and long_ else "−"
+            if not e["face"].supports(ch):
+                ch = "–" if e["face"].supports("–") else "-"
+            t = t[:i] + ch + t[i + 1:]
+            said.append(f"{e['text'][max(0, i - 4):i + 5]} → {t[max(0, i - 4):i + 5]}")
+        if t != e["text"]:
+            e.update(text=t, fit=None)
+    return said

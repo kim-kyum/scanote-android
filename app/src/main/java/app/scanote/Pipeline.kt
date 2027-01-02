@@ -202,8 +202,18 @@ object Pipeline {
     class Tell(private val f: (Int, Int) -> Unit) { fun page(i: Int, n: Int) = f(i, n) }
     @Volatile var tell: Tell? = null
 
-    fun exportPdf(ctx: Context, doc: Doc, pages: List<Page>, out: File, forceVector: Boolean = false): JSONObject =
-        exportPdfMulti(ctx, pages.map { doc to it }, out, doc.title, forceVector)
+    fun exportPdf(ctx: Context, doc: Doc, pages: List<Page>, out: File, forceVector: Boolean = false, each: Boolean = false): JSONObject =
+        exportPdfMulti(ctx, pages.map { doc to it }, out, doc.title, forceVector, each)
+
+    /** 이 쪽을 내보낼 때 얹을 필기: 보통은 마지막 모습 하나, each면 순서를 한 번 넘길 때마다 하나. 쓴 것이 없으면 [null] */
+    private fun inks(ctx: Context, doc: Doc, p: Page, each: Boolean): List<String?> {
+        val f = p.ink(doc)
+        if (!f.exists()) return listOf(null)
+        val s = if (each) Tracks.load(f) else Inked(emptyList())
+        if (s.tracks.isEmpty()) return listOf(f.absolutePath)
+        val dir = File(cacheDir(ctx), "order").apply { mkdirs() }
+        return Tracks.frames(s).mapIndexed { k, l -> File(dir, "${p.id}_$k.json").also { Ink.save(it, l) }.absolutePath }
+    }
 
     /** 쪽들을 워드 문서 하나로(wordfile.py). 변환한 쪽은 문단·표·수식으로, 빈 노트·PDF 쪽은 그림 한 장으로 */
     fun exportDocx(ctx: Context, doc: Doc, pages: List<Page>, out: File): JSONObject = try {
@@ -213,7 +223,7 @@ object Pipeline {
             if (p.done) {
                 Ink.settle(doc, p)
                 val o = JSONObject().put("dir", p.dir(doc).absolutePath).put("edits", File(p.dir(doc), "edits.json").absolutePath)
-                if (p.ink(doc).exists()) o.put("ink", p.ink(doc).absolutePath)
+                if (p.ink(doc).exists() && p.widthPx > 0) File(out.parentFile, ".ink_${p.id}.png").let { if (Ink.toPng(p.ink(doc), p.widthPx, p.heightPx, it)) o.put("ink", it.absolutePath) }
                 arr.put(o)
             } else if (p.svg(doc).exists()) {
                 val pdf = File(out.parentFile, ".sheet_${p.id}.pdf")
@@ -236,25 +246,24 @@ object Pipeline {
     }
 
     /** 스캔본 그대로의 PDF(1063, 사용자: "pdf는 무조건 변환본인 게 마음에 안 드네"). 필기는 변환하기 전이거나 스캔에도 보이게 켠 쪽만 */
-    fun exportScans(ctx: Context, doc: Doc, pages: List<Page>, out: File): JSONObject = try {
+    fun exportScans(ctx: Context, doc: Doc, pages: List<Page>, out: File, each: Boolean = false): JSONObject = try {
         val arr = JSONArray()
         for (p in pages) {
             val jpg = if (p.scan(doc).exists()) p.scan(doc) else p.viewScan(doc)
             if (p.isSheet && !jpg.exists()) {          // 노트 쪽, 변환하지 않은 PDF 쪽: 있는 그대로
                 if (!p.svg(doc).exists()) continue
-                arr.put(JSONObject().put("svg", p.svg(doc).absolutePath).also { if (p.ink(doc).exists()) it.put("ink", p.ink(doc).absolutePath) })
+                for (k in inks(ctx, doc, p, each)) arr.put(JSONObject().put("svg", p.svg(doc).absolutePath).also { if (k != null) it.put("ink", k) })
                 continue
             }
             val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(jpg.absolutePath, b)
             val w = if (p.inkW > 0) p.inkW else b.outWidth
-            val o = JSONObject().put("scan", jpg.absolutePath).put("size", JSONArray().put(w).put(if (p.inkH > 0) p.inkH else b.outHeight))
-            if (p.ink(doc).exists() && (!p.done || p.inkOnScan)) o.put("ink", p.ink(doc).absolutePath)
-            arr.put(o)
+            for (k in if (!p.done || p.inkOnScan) inks(ctx, doc, p, each) else listOf(null)) arr.put(JSONObject().put("scan", jpg.absolutePath).put("size", JSONArray().put(w).put(if (p.inkH > 0) p.inkH else b.outHeight))
+                .also { if (k != null) it.put("ink", k) })
         }
         if (arr.length() == 0) throw RuntimeException("스캔이 있는 쪽이 없어요")
         out.parentFile?.mkdirs()
-        val spec = JSONObject().put("title", doc.title).put("pages", arr)
+        val spec = JSONObject().put("title", doc.title).put("pages", arr).put("pics", Notes.picDir(ctx).absolutePath)
         JSONObject(python(ctx).getModule("android_main").callAttr("export_pdf", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath, tell).toString())
     } catch (e: Throwable) {
         Log.e(TAG, "scan pdf failed", e)
@@ -262,19 +271,21 @@ object Pipeline {
     }
 
     /** 여러 묶음의 쪽들을 PDF 하나로(문서함에서 여러 개를 골라 합쳐 내보낼 때) */
-    fun exportPdfMulti(ctx: Context, pages: List<Pair<Doc, Page>>, out: File, title: String, forceVector: Boolean = false): JSONObject = try {
+    fun exportPdfMulti(ctx: Context, pages: List<Pair<Doc, Page>>, out: File, title: String, forceVector: Boolean = false, each: Boolean = false): JSONObject = try {
         val arr = JSONArray()
         for ((doc, p) in pages) {
             if (!p.svg(doc).exists()) continue
             if (p.done) Ink.settle(doc, p)   // 아직 스캔에 있는 필기도 변환한 쪽의 자리로
-            val o = JSONObject().put("svg", p.svg(doc).absolutePath)
-            if (p.ink(doc).exists()) o.put("ink", p.ink(doc).absolutePath)
-            if (!forceVector && p.bg == Page.BG_SCAN && p.scan(doc).exists()) o.put("scan", p.scan(doc).absolutePath)
-            arr.put(o)
+            for (k in inks(ctx, doc, p, each)) {
+                val o = JSONObject().put("svg", p.svg(doc).absolutePath)
+                if (k != null) o.put("ink", k)
+                if (!forceVector && p.bg == Page.BG_SCAN && p.scan(doc).exists()) o.put("scan", p.scan(doc).absolutePath)
+                arr.put(o)
+            }
         }
         if (arr.length() == 0) throw RuntimeException("내보낼 쪽이 없어요(변환이 끝난 쪽만 PDF로 만들 수 있어요)")
         out.parentFile?.mkdirs()
-        val spec = JSONObject().put("title", title).put("pages", arr)
+        val spec = JSONObject().put("title", title).put("pages", arr).put("pics", Notes.picDir(ctx).absolutePath)
         JSONObject(
             python(ctx).getModule("android_main").callAttr(
                 "export_pdf", spec.toString(), out.absolutePath, fontDirs(ctx), cacheDir(ctx).absolutePath, tell,

@@ -65,7 +65,14 @@ object Saver {
         val looks = Ui.row(ctx).apply { setPadding(0, Ui.dpi(ctx, 6), 0, 0) }
         val tv = mutableMapOf<String, LinearLayout>()
         val lv = mutableMapOf<String, android.widget.Button>()
+        // 순서가 있는 필기가 있으면: 마지막 모습만 / 넘길 때마다 한 쪽(넘기면서 볼 수 있는 PDF)
+        var each = false
+        val steps = Ui.row(ctx).apply { setPadding(0, Ui.dpi(ctx, 10), 0, 0) }
+        val sv = listOf("필기 마지막 모습", "순서마다 한 쪽씩").mapIndexed { i, t -> Ui.chip(ctx, t, i == 0) { each = i == 1 } }
+        for ((i, c) in sv.withIndex()) { c.setOnClickListener { each = i == 1; for ((j, q) in sv.withIndex()) Ui.setActive(q, i == j) }; steps.addView(c, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 6) }) }
+        val staged = doc.pages.any { it.ink(doc).exists() && Tracks.load(it.ink(doc)).tracks.isNotEmpty() }
         fun refresh() {
+            steps.visibility = if (staged && kind == "pdf") android.view.View.VISIBLE else android.view.View.GONE
             for ((k, t) in tv) Ui.setTileOn(t, k == kind)
             for ((k, t) in lv) Ui.setActive(t, k == look)
             desc.text = DESC[kind]
@@ -84,7 +91,7 @@ object Saver {
             lv[k] = c
             looks.addView(c, Ui.lp().apply { marginEnd = Ui.dpi(ctx, 6) })
         }
-        box.addView(tiles); box.addView(desc); box.addView(looks)
+        box.addView(tiles); box.addView(desc); box.addView(looks); box.addView(steps)
         if (doc.pages.size > 1) {
             val scope = Ui.row(ctx).apply { setPadding(0, Ui.dpi(ctx, 10), 0, 0) }
             val cs = ArrayList<android.widget.Button>()
@@ -100,36 +107,82 @@ object Saver {
             box.addView(scope)
         }
         refresh()
-        fun run(share: Boolean) = go(a, doc, picked, kind, look, clean(name.text.toString()), share, beforeWork)
-        AlertDialog.Builder(ctx).setTitle("저장하기").setView(android.widget.ScrollView(ctx).apply { addView(box) })
-            .setPositiveButton("저장") { _, _ -> run(false) }
-            .setNeutralButton("공유") { _, _ -> run(true) }
+        fun run(share: Boolean) = go(a, doc, picked, kind, look, clean(name.text.toString()), share, each && kind == "pdf", beforeWork)
+        AlertDialog.Builder(ctx).setTitle("내보내기").setView(android.widget.ScrollView(ctx).apply { addView(box) })
+            .setPositiveButton("내보내기") { _, _ -> run(true) }
+            .setNeutralButton("폰에 저장") { _, _ -> run(false) }
             .setNegativeButton("취소", null).show()
     }
 
-    /** 쪽이 많으면 몇째 쪽을 만드는 중인지 보여 준다 */
-    private fun count(a: Activity, dlg: AlertDialog, s: String) {
-        var last = 0L
-        Pipeline.tell = Pipeline.Tell { i, n ->
-            val t = android.os.SystemClock.uptimeMillis()
-            if (n > 3 && (t - last > 150 || i == n)) { last = t; a.runOnUiThread { if (dlg.isShowing) dlg.setMessage(if (i < n) "$s ${n}쪽 중 ${i}쪽" else "$s 마무리") } }
+    /** 파일을 만드는 동안의 창: 몇 %인지와 몇째 쪽인지(1066 사용자). 한 쪽을 만드는 동안에도 걸린 시간만큼 조금씩 찬다 */
+    private class Meter(private val a: Activity, private val jobs: Int) {
+        private val pct = Ui.text(a, "0%", 28f, bold = true)
+        private val what = Ui.text(a, "준비하고 있어요", 14f, Ui.DIM)
+        private val bar = object : android.view.View(a) {
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c: android.graphics.Canvas) {
+                val r = height / 2f
+                p.color = Ui.SURFACE2; c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r, r, p)
+                p.color = Ui.KEY; c.drawRoundRect(0f, 0f, maxOf(height.toFloat(), width * shown), height.toFloat(), r, r, p)
+            }
+        }
+        private var shown = 0f
+        private var from = 0f; private var upto = 0f      // 지금 쪽이 차지하는 구간
+        private var since = android.os.SystemClock.uptimeMillis(); private val began = since
+        private var job = 0; private var pages = 0
+        private val dlg = AlertDialog.Builder(a).setCancelable(false).setView(Ui.col(a).apply {
+            val q = Ui.dpi(a, 24); setPadding(q, q, q, q)
+            addView(pct); addView(what, Ui.lp(-1, -2))
+            addView(bar, LinearLayout.LayoutParams(-1, Ui.dpi(a, 10)).apply { topMargin = Ui.dpi(a, 14) })
+        }).show()
+        private val tick = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing) return
+                val now = android.os.SystemClock.uptimeMillis()
+                val each = if (pages > 0) (since - began).toFloat() / pages else 1500f      // 지금까지 한 쪽에 걸린 시간
+                val goal = from + (upto - from) * 0.9f * (1 - Math.exp(-(now - since) / maxOf(each, 200f).toDouble()).toFloat())
+                shown = maxOf(shown, shown + (goal - shown) * 0.25f)
+                pct.text = "${(shown * 100).toInt()}%"; bar.invalidate()
+                pct.postDelayed(this, 33)
+            }
+        }
+        init {
+            Pipeline.tell = Pipeline.Tell { i, n -> a.runOnUiThread { at(i, n) } }
+            pct.post(tick)
+        }
+        /** k번째 파일을 만들기 시작한다(다른 스레드에서 불러도 된다) */
+        fun job(k: Int) = a.runOnUiThread { job = k; if (jobs > 1) { slice(k.toFloat() / jobs, (k + 1f) / jobs); what.text = "파일 ${jobs}개 중 ${k + 1}번째" } }
+        private fun slice(f: Float, t: Float) { if (from != f) { if (upto > 0f) pages++; since = android.os.SystemClock.uptimeMillis() }; from = f; upto = t }
+        private fun at(i: Int, n: Int) {       // i번째 쪽을 막 시작했다. 끝의 6%는 파일로 묶는 몫
+            val w = 1f / jobs
+            slice(job * w + w * 0.94f * (i - 1) / n, job * w + w * (if (i == n) 1f else 0.94f * i / n))
+            if (n > 1) what.text = if (jobs > 1) "파일 ${jobs}개 중 ${job + 1}번째, ${n}쪽 중 ${i}쪽" else "${n}쪽 중 ${i}쪽" else if (jobs == 1) what.text = "파일을 만들고 있어요"
+        }
+        /** 끝났다: 100%를 보이고 닫은 뒤, 앱이 화면에 있을 때 [then]을 한다(다른 앱에 가 있었으면 돌아왔을 때) */
+        fun done(then: () -> Unit) {
+            Pipeline.tell = null
+            pct.removeCallbacks(tick); shown = 1f; pct.text = "100%"; bar.invalidate()
+            val h = android.os.Handler(android.os.Looper.getMainLooper())
+            h.postDelayed({
+                if (!a.isDestroyed && dlg.isShowing) dlg.dismiss()
+                object : Runnable { override fun run() { if (a.isDestroyed) return; if (a.hasWindowFocus()) then() else h.postDelayed(this, 120) } }.run()
+            }, 160)
         }
     }
 
     private fun clean(s: String) = Store.fileName(s.trim()).replace(" ", "_").ifEmpty { "scan" }
 
-    /** 문서함에서 고른 묶음들을 PDF로: 각각 하나씩(merged=false) 또는 고른 순서대로 합쳐 하나로(merged=true).
-     *  만든 뒤 '저장(문서/Scan2SVG)'과 '보내기' 중 고르게 한다. */
+    /** 문서함에서 고른 묶음들을 PDF로: 각각 하나씩(merged=false) 또는 고른 순서대로 합쳐 하나로(merged=true). 다 만들면 바로 공유 창을 연다 */
     fun exportDocs(a: Activity, docs: List<Doc>, merged: Boolean) {
         if (docs.isEmpty()) return
-        val dlg = AlertDialog.Builder(a).say("PDF 만드는 중…").setCancelable(false).show()
-        count(a, dlg, "PDF 만드는 중…")
+        val meter = Meter(a, if (merged) 1 else docs.size)
         Engine.background({
             val dir = File(Pipeline.outDir(a), "export").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
             val items = mutableListOf<Item>()
             val errs = mutableListOf<String>()
             val jobs = if (merged) listOf(docs) else docs.map { listOf(it) }
-            for (group in jobs) {
+            for ((k, group) in jobs.withIndex()) {
+                meter.job(k)
                 val name = if (group.size == 1) clean(group[0].title) + ".pdf" else clean(group[0].title) + "_외_${group.size - 1}개_합본.pdf"
                 try {
                     val out = File(dir, name)
@@ -143,25 +196,10 @@ object Saver {
                 }
             }
             items to errs.joinToString("\n")
-        }) { (items, err) ->
-            Pipeline.tell = null
-            dlg.dismiss()
-            if (items.isEmpty()) {
-                AlertDialog.Builder(a).setTitle("만들지 못했어요").say(err).setPositiveButton("닫기", null).show()
-                return@background
-            }
-            AlertDialog.Builder(a).setTitle("PDF ${items.size}개를 만들었어요")
-                .say(items.joinToString("\n") { it.name } + if (err.isNotEmpty()) "\n\n못 만든 것:\n$err" else "")
-                .setPositiveButton("저장") { _, _ ->
-                    if (Build.VERSION.SDK_INT < 29 &&
-                        a.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                        a.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 77)
-                        Ui.toast(a, "저장 권한을 허용한 뒤 다시 눌러 주세요")
-                    } else saveAll(a, items)
-                }
-                .setNeutralButton("보내기") { _, _ -> shareAll(a, items) }
-                .setNegativeButton("닫기", null).show()
-        }
+        }) { (items, err) -> meter.done {
+            if (items.isEmpty()) AlertDialog.Builder(a).setTitle("만들지 못했어요").say(err).setPositiveButton("닫기", null).show()
+            else { shareAll(a, items); if (err.isNotEmpty()) Ui.toast(a, "만들지 못한 것: " + err.replace("\n", ", ")) }
+        } }
     }
 
     /** (종류, 파일 이름, 쪽 번호. -1이면 모든 쪽을 한 파일로) 목록 */
@@ -194,7 +232,7 @@ object Saver {
         else -> "${ps.first() + 1}쪽_외_${ps.size - 1}쪽"
     }
 
-    private fun go(a: Activity, doc: Doc, pages: List<Int>, kind: String, look: String, base: String, share: Boolean,
+    private fun go(a: Activity, doc: Doc, pages: List<Int>, kind: String, look: String, base: String, share: Boolean, each: Boolean,
                    beforeWork: () -> Unit) {
         Settings.setSaveKind(a, kind)
         val plan = plan(doc, pages, kind, look, base)
@@ -206,28 +244,27 @@ object Saver {
         }
         beforeWork()
         val left = if (pages.size > 1 && look != "ori") pages.count { doc.pages.getOrNull(it)?.let { p -> !usable(doc, p, kind != "docx" && look == "scn") } == true } else 0
-        val dlg = AlertDialog.Builder(a).say("파일 만드는 중…").setCancelable(false).show()
-        count(a, dlg, "파일 만드는 중…")
-        Engine.background({ build(a, doc, plan, pages) }) { (items, failed) ->
-            Pipeline.tell = null
-            dlg.dismiss()
+        val meter = Meter(a, plan.size)
+        Engine.background({ build(a, doc, plan, pages, each, meter) }) { (items, failed) -> meter.done {
             if (items.isEmpty()) {
                 AlertDialog.Builder(a).setTitle("만들지 못했어요").say("잠시 뒤 다시 시도해 주세요. 계속 안 되면 이 쪽을 다시 변환해 보세요.")
                     .setPositiveButton("닫기", null).show()
-                return@background
+                return@done
             }
             if (share) shareAll(a, items) else saveAll(a, items)
             if (failed > 0) Ui.toast(a, "${failed}개는 만들지 못했어요")
             else if (left > 0) Ui.toast(a, "아직 변환하지 못한 ${left}쪽은 빼고 만들었어요")
-        }
+        } }
     }
 
     /** 실제 파일들을 앱 폴더(out/export)에 만든다. 백그라운드에서. (만든 것, 못 만든 개수) */
-    private fun build(a: Activity, doc: Doc, plan: List<Triple<String, String, Int>>, pages: List<Int>): Pair<List<Item>, Int> {
+    private fun build(a: Activity, doc: Doc, plan: List<Triple<String, String, Int>>, pages: List<Int>, each: Boolean, meter: Meter): Pair<List<Item>, Int> {
         val dir = File(Pipeline.outDir(a), "export").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val items = mutableListOf<Item>()
         var failed = 0
-        for ((kind, name, i) in plan) {
+        for ((k, q) in plan.withIndex()) {
+            val (kind, name, i) = q
+            meter.job(k)
             try {
                 val out = File(dir, name)
                 val ps = if (i >= 0) listOf(doc.pages[i]) else pages.mapNotNull { doc.pages.getOrNull(it) }.filter { usable(doc, it, kind == "pdfscan") }
@@ -243,7 +280,7 @@ object Saver {
                         items += Item(out, name, "image/jpeg")
                     }
                     "pdf", "pdfscan" -> {
-                        val r = if (kind == "pdf") Pipeline.exportPdf(a, doc, ps, out, forceVector = true) else Pipeline.exportScans(a, doc, ps, out)
+                        val r = if (kind == "pdf") Pipeline.exportPdf(a, doc, ps, out, forceVector = true, each = each) else Pipeline.exportScans(a, doc, ps, out, each)
                         if (!r.optBoolean("ok")) throw RuntimeException(r.optString("error"))
                         items += Item(out, name, "application/pdf")
                     }
@@ -302,6 +339,12 @@ object Saver {
             }
         }
     }
+
+    /** 문서 폴더에 있는 파일 하나를 보기 좋은 이름으로 보낸다 */
+    fun shareFile(a: Activity, f: File, name: String, mime: String) = Engine.background({
+        val dir = File(Pipeline.outDir(a), "export").apply { mkdirs() }
+        File(dir, Store.fileName(name).replace(":", "시")).also { f.copyTo(it, true) }
+    }) { o -> shareAll(a, listOf(Item(o, o.name, mime))) }
 
     private fun shareAll(a: Activity, items: List<Item>) {
         val uris = ArrayList(items.map { Ui.uriFor(a, it.src) })
