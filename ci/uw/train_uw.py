@@ -82,7 +82,7 @@ def save(m, vals, path):
 
 def tests(P, n):
     q = np.random.default_rng(12345)
-    return {k: [gen_uw.sample(q, P, k) for _ in range(n)] for k in ("spread", "single")}
+    return {k + ("·흰 책상" if d else ""): [gen_uw.sample(q, P, k, d) for _ in range(n)] for d in (False, True) for k in ("spread", "single")}
 
 
 def ev(path, S, note):

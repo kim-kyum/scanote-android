@@ -148,6 +148,51 @@ def back(q, h, w):
     return a
 
 
+def white(q, h, w, lev):
+    """종이와 색이 거의 같은 책상(흰 책상·흰 식탁보·흰 종이 더미 위, 1066). 그 위에 놓인 회색 패드·공책, 아래로 보이는 어두운 바닥"""
+    c = lev * (1 + np.float32([1, 0, -1]) * q.uniform(-.03, .03))
+    a = np.repeat(np.repeat(np.float32(c)[None, None], h, 0), w, 1)
+    a += (q.normal(0, 1, (h // 3, w // 3)).astype(np.float32).repeat(3, 0).repeat(3, 1)[..., None] * q.uniform(0, 5) if h % 3 == 0 and w % 3 == 0
+          else cv2.resize(q.normal(0, 1, (h // 3, w // 3)).astype(np.float32), (w, h))[..., None] * q.uniform(0, 5))
+    n = cv2.resize(q.normal(0, 1, (3, 3)).astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
+    a += n[..., None] * q.uniform(2, 14)                           # 넓은 그늘
+    line = lambda: (q.uniform(-.2, 1.2), q.uniform(-.35, .35))
+    for _ in range(int(q.integers(0, 4))):                         # 책상 끝 너머 바닥, 회색 패드, 다른 물건: 그림을 가로지르는 곧은 변
+        m, s = line()
+        side = int(q.integers(4))
+        y, x = np.mgrid[0:h:3, 0:w:3] / np.float32([[[h]], [[w]]])
+        f = {0: y - .25 * m - s * (x - .5), 1: 1 - y - .25 * m - s * (x - .5), 2: x - .2 * m - s * (y - .5), 3: 1 - x - .2 * m - s * (y - .5)}[side]
+        on = cv2.resize((f < 0).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR) > .5
+        d = np.float32(q.uniform(.3, 1) * np.float32([1, 1, 1]) * q.uniform(20, 170) + q.uniform(-18, 18, 3))
+        a[on] = d + n[on][:, None] * q.uniform(0, 12)
+        if q.random() < .3:                                        # 체크무늬 옷·줄무늬
+            z = (np.sin(np.arange(w) * q.uniform(.05, .3))[None] * np.sin(np.arange(h) * q.uniform(.05, .3))[:, None]).astype(np.float32)
+            a[on] += z[on][:, None] * q.uniform(10, 60)
+    for _ in range(int(q.integers(0, 3))):                         # 컵·다른 흰 종이
+        x, y = q.uniform(0, w), q.uniform(0, h)
+        if q.random() < .5: cv2.ellipse(a, (int(x), int(y)), (int(q.uniform(40, 160)), int(q.uniform(40, 160))), 0, 0, 360, (np.float32([1, 1, 1]) * q.uniform(120, 235)).tolist(), -1, cv2.LINE_AA)
+        else: cv2.fillConvexPoly(a, np.int32(cv2.boxPoints(((x, y), (q.uniform(150, 600), q.uniform(150, 800)), q.uniform(0, 90)))), (np.float32([1, 1, 1]) * q.uniform(200, 245)).tolist(), cv2.LINE_AA)
+    return a
+
+
+def coil(q, out, ids, E, px):
+    """스프링 제본: 쪽의 제본 쪽 변(E: 위→아래 점들)을 따라 고리와 구멍. 고리는 종이 안쪽 구멍에서 바깥으로 둥글게 나간다"""
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(E, axis=0), axis=1))]
+    n = int(q.integers(16, 46))
+    t = np.linspace(.03, .97, n) * s[-1]
+    P = np.stack([np.interp(t, s, E[:, i]) for i in (0, 1)], 1)
+    c = E.mean(0)
+    inn = np.sign(px - c[0])                                       # 종이 쪽
+    a, b = q.uniform(.008, .02) * s[-1], q.uniform(.012, .035) * s[-1]
+    col = (np.float32([1, 1, 1]) * (q.uniform(10, 70) if q.random() < .75 else q.uniform(170, 235))).tolist()
+    w = max(2, int(q.uniform(.0018, .0045) * s[-1]))
+    for x, y in P:
+        h = (int(x + inn * a), int(y))
+        cv2.circle(out, h, w + 2, (np.float32([1, 1, 1]) * q.uniform(60, 190)).tolist(), -1, cv2.LINE_AA)
+        for dy in ((0,) if q.random() < .4 else (-w, w)):
+            cv2.ellipse(out, (int(x + inn * (a - b) / 2), int(y + dy)), (int((a + b) / 2), max(2, int(.35 * (a + b)))), q.uniform(-4, 4), 180, 360, col, w, cv2.LINE_AA)
+
+
 def paint(q, uv, ids, dep, M, u, v, D, n):
     """그물 칸마다 (u, v)를 적는다. 가까운 것이 앞을 가린다"""
     h, w = ids.shape
@@ -173,12 +218,13 @@ def paint(q, uv, ids, dep, M, u, v, D, n):
             dep[y0:y1, x0:x1][on] = z
 
 
-def sample(q, P, kind=None):
+def sample(q, P, kind=None, desk=None):
     """→ (그림 uint8 BGR 712x488, 격자 45x31x2 (0..1), 무게 45x31)"""
     kind = kind or q.choice(["spread", "single"], p=[.62, .38])
     pg = P.P[int(q.integers(len(P.P)))]
     asp = pg.shape[0] / pg.shape[1]
     sp = kind == "spread"
+    desk = desk if desk is not None else q.random() < .5           # 종이와 색이 비슷한 책상
     side = int(q.choice([-1, 1]))                                  # +1: 제본이 왼쪽인 오른쪽 쪽
     share = dict(z=q.uniform(-.12, .12), b=q.uniform(-.05, .05), x=q.uniform(-.05, .05))
     L = [mesh(q, sp, side if sp else 1, asp, share)]
@@ -211,12 +257,14 @@ def sample(q, P, kind=None):
         p2 = (p - a) * k
         if sp and (side if n == 0 else -side) == -1: u, p2, D = 1 - u[::-1], p2[:, ::-1], D[:, ::-1]
         paint(q, uv, ids, dep, p2, u, v, D, n + 1)
-    out = back(q, h, w)
+    tone = q.uniform(.75, .97)
+    lift = q.uniform(0, 25)
+    out = white(q, h, w, (255 * tone * q.uniform(.86, 1) + lift) * q.uniform(.93, 1.05)) if desk else back(q, h, w)
     if q.random() < .5:                                            # 종이가 드리운 그늘, 밑에 깔린 쪽들
         on = (ids > 0).astype(np.uint8)
         dx, dy = q.uniform(-14, 14, 2)
         sh = cv2.GaussianBlur(cv2.warpAffine(on.astype(np.float32), np.float32([[1, 0, dx], [0, 1, dy]]), (w, h)), (0, 0), q.uniform(2, 14))
-        out *= (1 - q.uniform(.15, .6) * sh)[..., None]
+        out *= (1 - q.uniform(.03 if desk else .15, .25 if desk else .6) * sh)[..., None]
         if q.random() < .5:
             for i in range(int(q.integers(2, 10)), 0, -1):
                 mm = cv2.warpAffine(on, np.float32([[1, 0, dx * i / 7], [0, 1, abs(dy) * i / 7]]), (w, h))
@@ -237,8 +285,14 @@ def sample(q, P, kind=None):
         col = np.interp(lu, u, np.arange(len(u))).astype(np.float32)
         sd = cv2.remap(lam, col, uv[..., 1] * (len(v) - 1), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         if sp: sd = sd * (1 - q.uniform(0, .5) * np.exp(-lu / q.uniform(.01, .06)))
-        c = c * q.uniform(.75, .97) * tint * sd[..., None] + q.uniform(0, 25)
+        c = c * tone * q.uniform(.97, 1.01) * tint * sd[..., None] + lift
+        if desk and q.random() < .5:                               # 뒷면 비침·넓은 그늘(폰과 손의 그늘)
+            c = c * (1 - q.uniform(0, .3) * np.clip(cv2.resize(q.normal(0, 1, (4, 3)).astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC), 0, 1.5))[..., None]
         out[on] = c[on]
+    if q.random() < (.45 if sp else .12):                          # 스프링 제본 책·공책(1066)
+        u, v, p, D, M = G[0]
+        e = (p[:, 0] - a) * k                                      # u=0이 제본 쪽
+        if sp or q.random() < .5: coil(q, out, ids, e.astype(np.float64), float(((p - a) * k).reshape(-1, 2).mean(0)[0]))
     if q.random() < .15:                                           # 손가락·물건이 가장자리를 가린다
         x, y = [(q.uniform(0, w), h), (0, q.uniform(0, h)), (w, q.uniform(0, h))][int(q.integers(3))]
         cv2.ellipse(out, (int(x), int(y)), (int(q.uniform(30, 90)), int(q.uniform(50, 140))), q.uniform(0, 180), 0, 360, (q.uniform(90, 160), q.uniform(120, 185), q.uniform(170, 235)), -1, cv2.LINE_AA)
@@ -268,7 +322,7 @@ if __name__ == "__main__":
     q = np.random.default_rng(int(sys.argv[3]) if len(sys.argv) > 3 else 5)
     t = time.time(); o = []
     for i in range(12):
-        im, y, wt = sample(q, P); im = im.copy()
+        im, y, wt = sample(q, P, None, (i % 3 != 2) if len(sys.argv) > 4 else None); im = im.copy()
         for i in list(range(0, 45, 4)): cv2.polylines(im, [np.int32(y[i] * [IW, IH])], False, (0, 200, 0), 1, cv2.LINE_AA)
         for j in range(0, 31, 3): cv2.polylines(im, [np.int32(y[:, j] * [IW, IH])], False, (0, 200, 0), 1, cv2.LINE_AA)
         o.append(im)

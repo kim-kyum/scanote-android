@@ -27,6 +27,7 @@ jobs:
           mkdir -p ci-out base
           curl -fsSL --retry 3 -o base/uvdoc.onnx https://huggingface.co/PaddlePaddle/UVDoc_onnx/resolve/main/inference.onnx
           python ci/uvdoc_cut.py base/uvdoc.onnx base/unwarp.onnx
+          [ ! -f ci/uw/unwarp.onnx ] || cp ci/uw/unwarp.onnx base/unwarp.onnx   # 지금 앱이 쓰는 모델에서 이어 배운다
           cd ci/uw && python train_uw.py --model ../../base/unwarp.onnx --check 1 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt; exit ${PIPESTATUS[0]}
       - id: fc
         uses: actions/cache/restore@v4
@@ -52,7 +53,7 @@ jobs:
           set -o pipefail
           I=$(ls ../../prev/uwavg-$(( ${{ inputs.n }} - 1 ))/last.npz ../../prev/last.npz 2>/dev/null | head -1) || true
           A="--model ../../base/unwarp.onnx --fonts ../../app/src/main/assets/fonts"
-          python train_uw.py $A --out ../../ci-out --seed ${{ inputs.n }}${{ matrix.w }} --span ${{ inputs.span }} --minutes 85 ${I:+--init $I} 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt
+          python train_uw.py $A --out ../../ci-out --seed ${{ inputs.n }}${{ matrix.w }} --span ${{ inputs.span }} --lr 1.2e-4 --n 30 --minutes 85 ${I:+--init $I} 2>&1 | grep -v onnxruntime: | tee ../../ci-out/train.txt
       - name: Show error
         if: failure()
         run: |
@@ -90,6 +91,7 @@ jobs:
           [ $(ls app/src/main/assets/fonts/*.[ot]tf 2>/dev/null | wc -l) -gt 200 ] || bash ci/fetch_fonts.sh > /dev/null 2>&1 || true
           curl -fsSL --retry 3 -o base/uvdoc.onnx https://huggingface.co/PaddlePaddle/UVDoc_onnx/resolve/main/inference.onnx
           python ci/uvdoc_cut.py base/uvdoc.onnx base/unwarp.onnx
+          [ ! -f ci/uw/unwarp.onnx ] || cp ci/uw/unwarp.onnx base/unwarp.onnx   # 지금 앱이 쓰는 모델에서 이어 배운다
       - uses: actions/download-artifact@v4
         with:
           pattern: uw${{ inputs.n }}-*
