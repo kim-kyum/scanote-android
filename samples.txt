@@ -1,0 +1,18 @@
+01_math_arch.jpg 3000 4000 1016 KB
+02_textbook_beside.jpg 3000 4000 1119 KB
+03_stars_staple.jpg 3000 4000 993 KB
+04_english_crumple.jpg 3000 4000 1246 KB
+05_exam_magnet.jpg 3000 4000 1281 KB
+06_lab_corner.jpg 3000 4000 1386 KB
+07_note_pin.jpg 3000 4000 1395 KB
+08_book_spread.jpg 4000 3000 1475 KB
+합계 10.2 MB
+total 9928
+-rw-r--r-- 1 runner runner 1040628 Jan  2 16:14 01_math_arch.jpg
+-rw-r--r-- 1 runner runner 1146560 Jan  2 16:14 02_textbook_beside.jpg
+-rw-r--r-- 1 runner runner 1017273 Jan  2 16:14 03_stars_staple.jpg
+-rw-r--r-- 1 runner runner 1276492 Jan  2 16:14 04_english_crumple.jpg
+-rw-r--r-- 1 runner runner 1312208 Jan  2 16:14 05_exam_magnet.jpg
+-rw-r--r-- 1 runner runner 1419993 Jan  2 16:15 06_lab_corner.jpg
+-rw-r--r-- 1 runner runner 1428839 Jan  2 16:15 07_note_pin.jpg
+-rw-r--r-- 1 runner runner 1511083 Jan  2 16:15 08_book_spread.jpg
