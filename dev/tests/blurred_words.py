@@ -178,6 +178,23 @@ E = [dict(T("⊕", 474, 520), size=60), dict(T("○", 674, 520), size=60)]
 sh = []
 n = lastlook.discs(E, [], sh, f, 1.0, W, H)
 ok("꽉 찬 원을 기호로 읽지 않기", n == 1 and len(E) == 1 and E[0]["text"] == "○" and abs(sh[0]["cx"] - 500) < 1.5 and abs(sh[0]["rx"] - 24) < 1.5)
+# 작은 a는 흐리게 보면 꽉 찬 원 같다('상수 a의', 1066)
+it = next(q for q in F if q.family == "STIX Two Text" and q.italic)
+f = cv2.cvtColor(cv2.GaussianBlur(draw([dict(T("a", 486, 520, 44), face=it)]), (0, 0), 1.5), cv2.COLOR_GRAY2BGR)
+E, sh = [dict(T("o", 486, 520, 36))], []
+ok("작은 a는 원이 아니다", lastlook.discs(E, [], sh, f, 1.0, W, H) == 0 and len(E) == 1 and not sh)
+ser = next(q for q in F if "Batang" in q.family and q.weight == 400)
+long_ = T("방정식이 대하여 본문의 길이", 150, 300)
+g = draw([dict(T("③ 0", 407, 520), face=ser), dict(T("φ−", 800, 520), face=ser)])
+E = [long_, dict(T("③ 0", 394, 520), face=ser), dict(T("WMW", 790, 520), face=ser)]
+r_ = sweep.junk(E, g, W, H)
+ok("옆으로 밀린 보기는 지우지 않고 제자리로", r_ == ["WMW"] and len(E) == 2 and abs(E[1]["x"] - 407) < 2)
+keep_, edit.bbox = edit.bbox, lambda e, *z: (474.0, 474.0, 526.0, 526.0)
+f = np.full((H, W, 3), 255, np.uint8)
+cv2.circle(f, (500, 500), 24, (110, 110, 110), -1)
+r_ = [lastlook.discs([], m, [], f, 1.0, W, H) for m in ([dict(latex="a")], [dict(latex="\\mathbf{a}")], [dict(latex="\\alpha")], [dict(latex="\\oplus")], [dict(latex="O")])]
+edit.bbox = keep_
+ok("글자로 읽은 식은 원으로 바꾸지 않기", r_ == [0, 0, 0, 1, 1])
 f = np.full((H, W, 3), 255, np.uint8)
 for y in (300, 360):
     cv2.line(f, (300, y), (400, y), (150, 150, 150), 2)

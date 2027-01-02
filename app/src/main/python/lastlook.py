@@ -1,6 +1,7 @@
 """그림의 마지막 검사(1061): 다 그린 쪽을 스캔과 겹쳐 보아, 선·칠이 빠지거나 더해진 그림은 곧게 편 스캔을 그대로 오려 넣는다.
 사용자: "SVG 형태로 변환을 해보다가 그냥 안 될 것 같으면 그냥 그 사진을 넣어버렸으면". 읽어 낸 글은 글로 남기고 사진에서는 지운다."""
 import math
+import re
 
 import cv2
 import numpy as np
@@ -732,6 +733,8 @@ def discs(texts, maths, shapes, flat, u, W, H):
             w, h = x1 - x0, y1 - y0
             if e.get("rot") or min(w, h) < 14 * u or not 0.6 < w / h < 1.6 or pool is texts and t not in ("⊕", "⊗", "⊙", "○", "●", "◎", "◯", "O", "0", "o"):
                 continue
+            if pool is maths and re.fullmatch(r"[a-zA-Z]|\\(alpha|beta|sigma|delta|rho|omega)", re.sub(r"\\math\w+|[{}\s]", "", e.get("latex") or "")) and (e.get("latex") or "").strip("{} ") not in "oOQ":
+                continue                                            # 글자로 또렷이 읽힌 것은 원이 아니다
             a, b, c, d = max(0, int(x0 - 3 * u)), max(0, int(y0 - 3 * u)), min(W, int(x1 + 3 * u)), min(H, int(y1 + 3 * u))
             z = cv2.GaussianBlur(g[b:d, a:c], (0, 0), 1.6 * u)
             if z.size < 50:
@@ -743,6 +746,11 @@ def discs(texts, maths, shapes, flat, u, W, H):
             i = 1 + int(np.argmax(st[1:, 4]))
             q, r = st[i], (st[i][2] + st[i][3]) / 4
             if not 0.85 < q[2] / q[3] < 1.18 or r < 7 * u or not 0.94 < q[4] / (np.pi * q[2] * q[3] / 4) < 1.08 or q[4] < (0.25 * e["size"] ** 2 if pool is texts else 0.43 * w * h):
+                continue
+            # 작은 a·e는 흐리게 보면 속이 메워져 꽉 찬 원 같다: 진짜 원은 속이 고르다(수학 시험지의 '상수 a', 1066)
+            k_ = max(1, int(round(0.25 * r)))
+            v = g[b:d, a:c][cv2.erode((cc == i).astype(np.uint8), np.ones((2 * k_ + 1,) * 2, np.uint8)) > 0]
+            if v.size < 9 or np.percentile(v, 90) - np.percentile(v, 10) > 0.3 * (float(np.percentile(z, 97)) - float(np.percentile(v, 10))):
                 continue
             tone = np.median(flat[b:d, a:c][cc == i], 0).astype(np.uint8)
             pool[:] = [k for k in pool if k is not e]

@@ -585,6 +585,15 @@ def junk(texts, gray, W, H):
         h, w = (q[3] - q[1]) / 200 * e["size"], (q[2] - q[0]) / 200 * e["size"]
         a = r[0].shape
         if variables._match(r[0], e["face"], e["text"]) < 0.5 and (abs(np.log(a[0] / h)) > 0.35 or abs(np.log(a[1] / w)) > 0.35):
+            # 줄 맞추기가 옆으로 밀어 놓은 글('③ 0'이 11px)은 잘못 읽은 것이 아니다: 바로 옆에 같은 모양이 있으면 그 자리로(1066)
+            near = []
+            for d in (-0.5, -0.25, 0.25, 0.5):
+                z = variables._scan(gray, b[0] + d * e["size"], b[2] + d * e["size"], b[1] - 3, b[3] + 3, 2)
+                if z is not None and abs(np.log(z[0].shape[0] / h)) < 0.2 and abs(np.log(z[0].shape[1] / w)) < 0.2:
+                    near.append((variables._match(z[0], e["face"], e["text"]), z[1][0]))
+            if near and max(near)[0] > 0.72:
+                e["x"] = float(max(near)[1] - q[0] / 200 * e["size"])
+                continue
             texts[:] = [k for k in texts if k is not e]
             out.append(e["text"])
     return out
