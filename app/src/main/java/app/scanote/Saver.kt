@@ -110,7 +110,7 @@ object Saver {
         fun run(share: Boolean) = go(a, doc, picked, kind, look, clean(name.text.toString()), share, each && kind == "pdf", beforeWork)
         AlertDialog.Builder(ctx).setTitle("내보내기").setView(android.widget.ScrollView(ctx).apply { addView(box) })
             .setPositiveButton("내보내기") { _, _ -> run(true) }
-            .setNeutralButton("폰에 저장") { _, _ -> run(false) }
+            .setNeutralButton("기기에 저장") { _, _ -> run(false) }
             .setNegativeButton("취소", null).show()
     }
 

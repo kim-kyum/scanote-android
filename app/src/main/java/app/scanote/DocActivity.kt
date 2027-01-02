@@ -1865,10 +1865,10 @@ class DocActivity : Activity(), Engine.Listener, PageView.Callback {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_MIC) { if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) rec.start() else Ui.toast(this, "휴대폰 설정에서 Scanote의 마이크 권한을 켜면 녹음할 수 있어요"); return }
+        if (requestCode == REQ_MIC) { if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) rec.start() else Ui.toast(this, "기기 설정에서 Scanote의 마이크 권한을 켜면 녹음할 수 있어요"); return }
         if (requestCode != REQ_ALLOW) return
         if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) takeSystemPhoto(if (askedFor == 0) REQ_CAMERA else askedFor)
-        else { Ui.toast(this, "휴대폰 설정에서 Scanote의 카메라 권한을 켜면 찍을 수 있어요"); dropIfEmpty() }
+        else { Ui.toast(this, "기기 설정에서 Scanote의 카메라 권한을 켜면 찍을 수 있어요"); dropIfEmpty() }
     }
 
     private fun takeSystemPhoto(request: Int = REQ_CAMERA) {

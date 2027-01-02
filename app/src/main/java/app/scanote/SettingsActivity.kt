@@ -53,7 +53,7 @@ class SettingsActivity : Activity() {
         switch("그림과 큰 단추", "끄면 문서가 맨 위부터 보이고, 스캔하기는 아래에 있어요", Settings.bigHome(a)) { Settings.setBigHome(a, it) }
         head("찍기")
         switch("자동으로 찍기", "소리 없이 찍을 때, 종이가 가만히 잡히면 찍어요", Settings.autoShoot(a)) { Settings.setAutoShoot(a, it) }
-        switch("소리 없이 찍기", "끄면 휴대폰의 기본 카메라로 찍어요. 글자가 더 선명하지만 셔터 소리가 나요", Settings.silentShot(a)) { Settings.setSilentShot(a, it) }
+        switch("소리 없이 찍기", "끄면 기본 카메라 앱으로 찍어요. 글자가 더 선명하지만 셔터 소리가 나요", Settings.silentShot(a)) { Settings.setSilentShot(a, it) }
         switch("이어 찍기", "기본 카메라로 찍을 때, 한 장을 찍으면 바로 다음 장을 찍어요", Settings.cameraLoop(a)) { Settings.setCameraLoop(a, it) }
         head("쪽 보기")
         val turn = Ui.Seg(a, listOf(null to "단추", null to "바", null to "끌기"), 14f, 38) { Settings.setTurnStyle(a, it) }      // 차례가 TURN_* 번호와 같다

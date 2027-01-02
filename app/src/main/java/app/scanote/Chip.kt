@@ -112,7 +112,7 @@ object Chip {
                 v.optBoolean("use") -> "넘겼어요. CPU가 일한 시간 ${s(v, "cpu")} → ${s(v, "gpu_cpu")}"
                 v.has("cpu") && !v.optBoolean("same") -> "CPU로 해요. 넘기면 답이 달라져요"
                 v.has("cpu") -> "CPU로 해요. 넘겨도 이득이 없어요(${s(v, "cpu")} → ${s(v, "gpu_cpu")})"
-                else -> "CPU로 해요. 이 폰에서는 넘길 수 없어요"
+                else -> "CPU로 해요. 이 기기에서는 넘길 수 없어요"
             }
         }
     }
