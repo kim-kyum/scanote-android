@@ -248,9 +248,16 @@ def arrows(texts, gray, W, H):
         t, s = e["text"], e["size"]
         if e.get("rot") or not re.search("[←→]", t):
             continue
+        q = re.sub(r"(?<=[음양])(\s?\()\s?[←→]\s?(?=\))", lambda m: m[1] + ("−" if e["face"].supports("−") else "-"), t)
+        if q != t:                                         # '음(−)': 괄호 안에 화살표만 있을 수는 없다
+            said.append(f"{t[:12]} → {q[:12]}")
+            t = q
+            e.update(text=t, fit=None)
         wide = lambda q: edit._right(dict(e, text=q, fit=None)) - e["x"] if q else 0.0
         for m in list(re.finditer("[←→]", t)):
             i = m.start()
+            if "∞" in t[i + 1:i + 3]:                      # 한없이 커진다는 뜻의 화살표
+                continue
             x0, x1 = e["x"] + wide(t[:i + 1]) - wide(t[i]), e["x"] + wide(t[:i + 1])
             a, b = max(0, int(x0 - 0.2 * s)), min(W, int(x1 + 0.2 * s) + 1)
             c, d = max(0, int(e["y"] - 0.72 * s)), min(H, int(e["y"] + 0.02 * s) + 1)
@@ -262,13 +269,17 @@ def arrows(texts, gray, W, H):
             C = [q for q in st[1:n] if q[2] > 0.3 * s and a + q[0] + q[2] / 2 > x0 and a + q[0] + q[2] / 2 < x1]
             long_ = len(C) == 1 and C[0][2] > 0.6 * s
             if len(C) != 1 or C[0][3] > 0.2 * s or C[0][2] < 2.5 * C[0][3]:
-                # 흐려서 옆 글자와 붙었을 수 있다: 양 끝을 조금 빼고 세로로 잰다(촉은 그 안에서도 높다)
-                v = ink[:, max(0, int(x0 + 0.15 * (x1 - x0)) - a):int(x1 - 0.15 * (x1 - x0)) - a]
-                on = v.any(0)
-                if v.shape[1] < 6 or on.mean() < 0.95:
-                    continue
-                tall = v.shape[0] - np.argmax(v[::-1], 0) - np.argmax(v, 0)
-                if tall[on].max() > 0.2 * s:
+                # 흐려서 옆 글자와 붙었을 수 있다: 가운데에서 양쪽으로 막대를 따라가 높은 글자를 만나면 선다.
+                # 그 사이에 막대보다 높은 칸이 이어지면 촉이다('n → ∞'의 작은 촉을 빼기로 바꿨다). 헷갈리면 읽은 대로 둔다
+                tall = np.where(ink.any(0), ink.shape[0] - np.argmax(ink[::-1], 0) - np.argmax(ink, 0), 0)
+                m0 = min(len(tall) - 1, max(0, int((x0 + x1) / 2) - a))
+                l_ = r_ = m0
+                while l_ > 0 and 0 < tall[l_ - 1] <= 0.45 * s:
+                    l_ -= 1
+                while r_ < len(tall) - 1 and 0 < tall[r_ + 1] <= 0.45 * s:
+                    r_ += 1
+                v = tall[l_:r_ + 1]
+                if not 0 < tall[m0] <= 0.2 * s or len(v) < max(6, 0.6 * (x1 - x0)) or (v > 0.2 * s).sum() > max(1, 0.06 * s):
                     continue
                 long_ = True
             l, r = t[i - 1:i], t[i + 1:i + 2]
