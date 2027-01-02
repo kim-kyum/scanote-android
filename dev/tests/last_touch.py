@@ -108,4 +108,16 @@ for t, want in (("일 때", "일 때,"), ("이다", "이다."), ("함수", "함�
     U = [dict(type="line", x1=r - 5, x2=r - 5, y1=75, y2=102, sw=2.8, stroke=1), dict(type="ellipse", cx=r + 6, cy=99.0, rx=2.0, ry=2.5), dict(type="line", x1=r + 60, x2=r + 60, y1=75, y2=102, sw=2.8, stroke=1)]
     n = finish.crumbs(T, (U,), 1000, 700)
     check(f"남은 획과 점 {t}", T[0]["text"] == want and n[0] == 1 and len(U) == (1 if want != t else 2), (T[0]["text"], n, len(U)))
+
+# 10) 명조 본문 쪽의 큰 고딕 제목: 글자 수가 적어도 고딕으로
+import facefix
+pick = lambda fam, w: next(f for f in F if f.family == fam and f.weight == w and not f.italic)
+HB, NB = pick("HCR Batang", 400), pick("Noto Sans KR", 700)
+L = ["다음은 함수의 증가와 감소를 표로 나타낸 것이다.", "곡선 위의 점에서의 접선의 방정식을 구하여라.", "그림과 같이 두 곡선으로 둘러싸인 부분의 넓이는?", "이 실수 전체의 집합에서 연속일 때 상수의 값은?", "수직선 위를 움직이는 점의 시각에서의 속도가", "가 움직인 거리를 구하고 그 과정을 서술하시오.", "옳은 것만을 보기에서 있는 대로 고른 것은?", "열린구간에서 적어도 하나의 실근을 갖는다."]
+num = [(f"{i + 1}.", 60, 250 + 50 * i, 30, pick("NanumGothic", 700)) for i in range(8)]
+for f_, name in ((NB, "Noto Sans KR"), (pick("HCR Batang", 700), "HCR Batang")):
+    g, b = page([("수학 Ⅱ", 400, 120, 58, f_)] + num + [(t, 110, 250 + 50 * i, 30, HB) for i, t in enumerate(L)])
+    T = [el("수학 Ⅱ", 400, 120, 58, pick("Gothic A1", 700) if f_ is NB else f_)] + [el(t, x, y, 30, k) for t, x, y, _, k in num] + [el(t, 110, 250 + 50 * i, 30, HB) for i, t in enumerate(L)]
+    facefix.run(T, F, g, S)
+    check(f"큰 제목의 글꼴 {name}", T[0]["face"].family == name and T[0]["face"].weight == 700 and T[9]["face"].family == "HCR Batang", (T[0]["face"].label, T[9]["face"].label))
 sys.exit(bad)

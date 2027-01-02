@@ -330,6 +330,7 @@ def run(texts, faces, gray, S):
             clear = 0.12 if t["n"] >= 4 and sum_ * t["d"] < 0 and re.search("[가-힣]{2}", t["e"]["text"]) else 0.2      # 한글 네 글자면 제 모양이 말해 준다(회색 고딕 '풀이 과정'이 명조 숫자들에 끌려가 굵은 명조가 됐다, 1062)
             if abs(sum_) > 0.08 and abs(t["d"]) < clear / w:
                 t["pull"] = 0.4 if sum_ > 0 else -0.4
+    usual_size = float(np.median([t["e"]["size"] for t in T]))
     for g in G.values():
         for t in g:
             e, s, best = t["e"], t["s"], t["best"]
@@ -346,8 +347,14 @@ def run(texts, faces, gray, S):
             q, r = val(t, own), val(t, fc)[0]
             if own.italic and q and q[0]["score"] > r["score"] + 0.03:
                 continue                                   # 정말 기울임꼴인 줄(영어 부제목)
-            if own.family not in fam and not root(own.family) and q and q[0]["score"] > s[k] + 0.03 + 0.14 / math.sqrt(t["n"]):
-                continue                                   # 쪽에 하나뿐인 글꼴(꾸민 제목·손글씨)이 뚜렷이 더 맞는다
+            big = e["size"] > 1.5 * usual_size
+            # 쪽에 하나뿐인 글꼴(꾸민 제목·손글씨)이 뚜렷이 더 맞으면 그대로. 큰 제목은 글자 수가 적어도 모양이 또렷하다(고딕 '수학 II'가 명조로, 1065)
+            if own.family not in fam and (big or not root(own.family)) and q and q[0]["score"] > s[k] + 0.03 + 0.14 / math.sqrt(t["n"]) * (usual_size / e["size"] if big else 1.0):
+                up = next((f for f in faces if f.family == root(own.family) and f.weight == own.weight and not f.italic), None)
+                v = val(t, up)                             # 갈라져 나온 글꼴이면 원래 글꼴로
+                if v is None or v[0]["score"] < q[0]["score"] - 0.04:
+                    continue
+                fc, r = up, v[0]
             a, b = variables.tight(own, e["text"]), variables.tight(fc, e["text"])      # 글꼴마다 네모 안의 글자 키가 다르다 → 크기가 아니라 키로 견준다
             if a and b and abs(r["size"] * (b[3] - b[1]) / (e["size"] * max(1, a[3] - a[1])) - 1) > 0.2:
                 continue
