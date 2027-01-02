@@ -1,0 +1,81 @@
+name: arm
+
+on:
+  push:
+    branches: [arm-test]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: arm
+  cancel-in-progress: true
+
+jobs:
+  arm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        ver: ["01", "02", "03", "04", "05", "06", "07", "08"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Pick Python and wheel versions
+        id: pick
+        run: |
+          mkdir -p ci-out
+          python3 ci/pick_wheels.py arm64_v8a,x86_64 > wheels.txt 2> ci-out/wheels.txt || true
+          cat wheels.txt
+          echo "python=$(cat python-version.txt 2>/dev/null || echo 3.10)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ steps.pick.outputs.python }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: actions/cache@v4
+        id: cf
+        with:
+          path: |
+            app/src/main/assets/fonts
+            app/src/main/assets/models
+          key: assets-1065
+      - if: steps.cf.outputs.cache-hit != 'true'
+        run: bash ci/fetch_fonts.sh > ci-out/fonts.txt 2>&1
+      - if: steps.cf.outputs.cache-hit != 'true'
+        run: bash ci/app_models.sh > ci-out/models.txt 2>&1; ls -l app/src/main/assets/models | tee -a ci-out/models.txt
+      - name: Samples
+        run: |
+          pip install -q numpy pillow opencv-python-headless fonttools ziamath
+          python dev/tests/make_samples.py 2>&1 | tail -n 5
+          ls -l app/src/main/assets/samples
+      - name: Build
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest -Pabis=arm64-v8a $(cat wheels.txt) 2>&1 | tail -n 60
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_c
+          ram-size: 7168M
+          disk-size: 6000M
+          disable-animations: true
+          script: bash ci/arm_test.sh "${{ matrix.ver }}"
+      - if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/push_results.sh ci-arm-${{ strategy.job-index }} ci-out
