@@ -1,0 +1,155 @@
+01-02 16:06:29.874 D/AndroidRuntime( 6194): >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+01-02 16:06:29.877 I/AndroidRuntime( 6194): Using default boot image
+01-02 16:06:29.877 I/AndroidRuntime( 6194): Leaving lock profiling enabled
+01-02 16:06:29.927 D/AndroidRuntime( 6194): Calling main entry com.android.commands.am.Am
+01-02 16:06:31.384 I/scan2svg( 6206): ARM full start 06_lab_corner.jpg
+01-02 16:06:32.068 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/app/korean_lm.py:189: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/files/chaquopy/AssetFinder/app/ko_lex.txt.gz'>
+01-02 16:06:32.075 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:32.076 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/preprocessor_config.json' mode='r' encoding='utf-8'>
+01-02 16:06:32.076 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:32.077 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/generation_config.json' mode='r' encoding='utf-8'>
+01-02 16:06:32.077 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:32.078 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/config.json' mode='r' encoding='utf-8'>
+01-02 16:06:32.078 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:32.090 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/app/korean_lm.py:189: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/files/chaquopy/AssetFinder/app/ko_school.txt'>
+01-02 16:06:32.090 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:32.091 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/app/math_ocr.py:196: ResourceWarning: unclosed file <_io.TextIOWrapper name='/data/user/0/app.scanote/files/models/tokenizer.json' mode='r' encoding='utf-8'>
+01-02 16:06:32.093 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:32.638 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/06_lab_corner.jpg'>
+01-02 16:06:32.639 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:35.457 W/libc    ( 6206): Access denied finding property "ro.hardware.chipname"
+01-02 16:07:20.389 I/scan2svg( 6206):     펴기 모델: 테두리 1.00 → 곧은 네모로 폄 2185x3100, 가려진 귀퉁이를 비움 (45.5s)
+01-02 16:07:23.327 I/scan2svg( 6206):     쪽 밑에 드러난 다른 종이·책상 띠를 덮음(3변)
+01-02 16:07:23.496 I/scan2svg( 6206):     글자 밀도 111: 글자 높이 22px가 되게 긴 변을 2436px로
+01-02 16:07:26.674 I/scan2svg( 6206):     (입체 펴기 가로 모델: 오차 1.31→1.13px)
+01-02 16:07:26.778 I/scan2svg( 6206):     A4 비율로 맞춤: 1717x2436 (비율 1.419) → 1717x2428
+01-02 16:07:32.692 I/scan2svg( 6206):     남은 휨 1: 가로 줄 104개 0.21→0.43px, 세로 33개 0.11→0.14px, 원래 모양으로 둔 것 2개 → 줄마다 곧게
+01-02 16:07:36.766 I/scan2svg( 6206):     남은 휨 1: 가로 줄 95개 0.13→0.16px, 세로 30개 0.06→0.07px, 원래 모양으로 둔 것 1개 → 줄마다 곧게
+01-02 16:07:40.806 I/scan2svg( 6206):     남은 휨 1: 가로 줄 95개 0.10→0.12px, 세로 31개 0.13→0.17px, 원래 모양으로 둔 것 1개 → 줄마다 곧게
+01-02 16:07:41.677 I/scan2svg( 6206):     완전히 펴기: 가장 크게 4px 옮김 (12.3s)
+01-02 16:07:42.275 I/scan2svg( 6206):     스테이플러 심 2개·펀치 구멍 0개를 종이 색으로 덮음
+01-02 16:07:42.923 I/scan2svg( 6206): [1] 스캔 준비 1717x2428 (70.7s)
+01-02 16:07:43.362 I/scan2svg( 6206):     쪽 끝에 걸린 다른 종이·그늘 1곳을 지움
+01-02 16:07:57.457 I/scan2svg( 6206):     색 동그라미 번호 6개: ①②③④⑤①
+01-02 16:08:01.313 I/scan2svg( 6206):     한 줄 표의 짧은 세로선 5개
+01-02 16:08:01.395 I/scan2svg( 6206):     표의 선: 번진 색 7개를 바로잡고, 가짜 선 0개를 빼고, 흐린 바깥선 0개를 넣음
+01-02 16:08:01.550 I/scan2svg( 6206): ARM   0.08 용지 펴기
+01-02 16:08:01.550 I/scan2svg( 6206): [1] 용지 검출 → 1717x2428px
+01-02 16:08:01.550 I/scan2svg( 6206):     (Pillow에 Raqm 조판 기능이 없어 단순 조판으로 진행: 커닝·합자 없이 글자를 놓음)
+01-02 16:09:09.973 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:09:09.973 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 16:09:32.975 I/scan2svg( 6206):     인쇄 얼룩을 고르게 한 칠 4곳
+01-02 16:11:09.692 W/libc    ( 6206): Access denied finding property "ro.hardware.chipname"
+01-02 16:11:13.487 I/scan2svg( 6206):     벡터 식 4개의 자리를 화살표로 찾음
+01-02 16:11:13.758 I/scan2svg( 6206): ARM   0.14 수식
+01-02 16:11:22.636 I/scan2svg( 6206): ARM   0.15333334 수식
+01-02 16:11:30.183 I/scan2svg( 6206): ARM   0.16666667 수식
+01-02 16:11:37.539 I/scan2svg( 6206): ARM   0.18 수식
+01-02 16:11:44.742 I/scan2svg( 6206): ARM   0.19333333 수식
+01-02 16:11:51.747 I/scan2svg( 6206): ARM   0.20666666 수식
+01-02 16:12:24.745 I/scan2svg( 6206):     손글씨 찾기 27.5s
+01-02 16:12:24.747 I/scan2svg( 6206): ARM   0.22 수식
+01-02 16:12:30.322 I/scan2svg( 6206): ARM   0.23333333 수식
+01-02 16:12:37.890 I/scan2svg( 6206): ARM   0.24666667 수식
+01-02 16:12:43.423 I/scan2svg( 6206): ARM   0.26 수식
+01-02 16:12:48.922 I/scan2svg( 6206): ARM   0.27333334 수식
+01-02 16:12:54.370 I/scan2svg( 6206): ARM   0.28666666 수식
+01-02 16:12:59.889 I/scan2svg( 6206):     수식: 찾은 12개 중 0개를 수식으로 다시 그림 (200.88s)
+01-02 16:13:00.291 I/scan2svg( 6206): ARM   0.32 색 나누기
+01-02 16:13:00.291 I/scan2svg( 6206): [2] 팔레트 12색: #5185b0 #5fa17f #e3a83f #ddf3fe #c8594c #d6d7d5 #375a72 #a4a6a3 #000000 #6c3932 #c5493c #ffffff / 사진 영역 0곳
+01-02 16:13:00.421 I/scan2svg( 6206):     빈칸 손글씨: 밑줄 위 조각 5개를 글자 줄에서 뺌
+01-02 16:13:14.363 I/scan2svg( 6206): ARM   0.32 색 나누기
+01-02 16:13:21.376 I/scan2svg( 6206):     읽기 바꿈(100): 250 mL 비커 4개, 각설탕(한 개 4g) 12개, 온도계, 자석 첫개, 초시계, 눈금실린더, 가열 장치 → 250 mL 비커 4개, 각설탕(한 개 4 g) 12개, 온도계, 자석 젓개, 초시계, 눈금실린더, 가열 장치
+01-02 16:13:24.940 I/scan2svg( 6206):     읽기 바꿈(100): 각설탕 대신 가루 설탕을 쓰면 물에 당는 넓이가 넓어져 더 빨리 녹을지도 확인해 보고 싶다. → 각설탕 대신 가루 설탕을 쓰면 물에 닿는 넓이가 넓어져 더 빨리 녹을지도 확인해 보고 싶다.
+01-02 16:13:24.941 I/scan2svg( 6206): ARM   0.32 색 나누기
+01-02 16:13:36.593 I/scan2svg( 6206):     읽기 바꿈(100): 온도가 20 C 오를 때마다 용해 시간이 줄었다. 줄어든 → 온도가 20°C 오를 때마다 용해 시간이 줄었다. 줄어든
+01-02 16:13:36.593 I/scan2svg( 6206): ARM   0.32 색 나누기
+01-02 16:13:46.924 I/scan2svg( 6206):     읽기 바꿈(100): 물의 온도를 40 °, 60°C 80°C로 바꾸어 → 물의 온도를 40 °C, 60°C, 80°C로 바꾸어
+01-02 16:13:46.924 I/scan2svg( 6206): ARM   0.32 색 나누기
+01-02 16:13:51.169 I/scan2svg( 6206):     읽기 바꿈(100): ~를 되풀이한다. → ~④를 되풀이한다.
+01-02 16:13:53.824 I/scan2svg( 6206):     읽기 바꿈(95): 0-자석 젓개 → O Ⅰ- 자석 젓개
+01-02 16:13:55.282 I/scan2svg( 6206):     읽기 바꿈(94): 물의 온도('C) → 물의 온도(°C)
+01-02 16:13:56.530 I/scan2svg( 6206):     읽기 바꿈(100): 그래프 하해석 → 그래프 해석
+01-02 16:13:57.297 I/scan2svg( 6206): ARM   0.32 색 나누기
+01-02 16:14:00.369 I/scan2svg( 6206):     읽기 바꿈(99): 39(4) → 3모둠 (4명)
+01-02 16:14:05.343 I/scan2svg( 6206):     읽기 바꿈(96): 39|() → 3회(초)
+01-02 16:14:06.162 I/scan2svg( 6206):     읽기 바꿈(95): 23|(3) → 2회(초)
+01-02 16:14:06.963 I/scan2svg( 6206):     읽기 바꿈(95): 13|() → 1회(초)
+01-02 16:14:07.813 I/scan2svg( 6206): ARM   0.32 색 나누기
+01-02 16:14:09.526 I/scan2svg( 6206):     읽기 바꿈(100): 모듈 → 모둠
+01-02 16:14:11.435 I/scan2svg( 6206):     으뜸 읽기: 13줄 바뀜, 순위로 고친 낱말 0개 (66.2s)
+01-02 16:14:12.122 I/scan2svg( 6206): ARM   0.42 글자 읽기
+01-02 16:14:12.123 I/scan2svg( 6206): [3] 글자 줄 후보 79개 → 첫 OCR로 읽힌 줄 72개
+01-02 16:14:30.356 I/scan2svg( 6206): ARM   0.42 글자 읽기
+01-02 16:14:40.399 I/scan2svg( 6206): ARM   0.55 글꼴 맞추기
+01-02 16:14:40.400 I/scan2svg( 6206): [4] 글꼴 대입: 줄 72개 × 후보 글꼴 302개 = 21744쌍 중, 작게 그려 훑기 1445회(전체 글꼴과 견준 줄은 7개) + 제 크기 정밀 비교 914쌍 (29.0s)
+01-02 16:14:40.632 I/scan2svg( 6206):     둘째 읽기: 74줄 → 3곳 고침 (0.23s)
+01-02 16:14:41.297 I/scan2svg( 6206): ARM   0.62 다시 읽기
+01-02 16:14:41.577 I/scan2svg( 6206): ARM   0.82 문맥 검사
+01-02 16:14:43.694 I/scan2svg( 6206):     문맥 검사: 낱말 2개 고침, 확인이 필요한 낱말 5개, 로마자 0개, 띄어쓰기 0곳 (2.12s)
+01-02 16:14:43.871 I/scan2svg( 6206):     또렷이 읽은 글자 2개 되돌림, 기호 0개를 그려 보고 바꿈
+01-02 16:14:43.871 I/scan2svg( 6206):     다시 읽기: 미심쩍은 1줄을 다른 설정으로 재인식 → 0줄 교체 (3.5s)
+01-02 16:14:44.486 I/scan2svg( 6206):     넓은 틈에서 나눔(0.64 → 0.80): O Ⅰ- | 자석 젓개
+01-02 16:15:15.072 I/scan2svg( 6206):     손글씨 찾기 27.4s
+01-02 16:15:15.155 I/scan2svg( 6206):     낱말 살림: 40 → 40
+01-02 16:15:15.732 I/scan2svg( 6206):     ! 글자가 작게 찍힘(줄 높이 중앙값 23px). 닮은 글자의 오인식을 걸러내기 어려우니 더 가까이서, 또는 더 높은 해상도로 찍어 주세요
+01-02 16:15:15.761 I/scan2svg( 6206):     본문 글자색: 무채색 본문(밝기 36) → 검정으로 맞춤 50줄
+01-02 16:15:15.763 I/scan2svg( 6206):     표 1개(칸 25개)
+01-02 16:15:15.817 I/scan2svg( 6206):     쪽 종류: 두 단 · 글상자 표 칸 25, 낱글 16, 한두 줄 12, 못 읽은 글 6, 문항 6, 상자 이름표 5, 머리말·꼬리말 1, 문단 1, 상자 글 1, 제목 1
+01-02 16:15:18.897 I/scan2svg( 6206):     이웃 줄과 글꼴 맞추기: 9줄
+01-02 16:15:19.529 I/scan2svg( 6206):     같은 구실끼리 맞춤: 상자 제목 1줄, 이름표 22줄, 작은 제목 6줄, 본문 17줄, 칸 5줄, 칸 20줄 → 글꼴 12줄, 크기 28줄, 자리 13줄
+01-02 16:15:19.750 I/scan2svg( 6206):     스캔의 명암으로 굵기를 다시 정한 줄 1개
+01-02 16:15:19.753 I/scan2svg( 6206):     글상자 74개: 글꼴 맞춘 줄 1, 크기 3, 색 0
+01-02 16:15:20.281 I/scan2svg( 6206):     글자로 확정 74/79줄
+01-02 16:15:20.292 I/scan2svg( 6206):     문서 틀 맞추기: 들여쓰기 8단계로 20줄, 줄 간격 4줄, 크기 11줄 (0.01s)
+01-02 16:15:20.679 I/scan2svg( 6206): ARM   0.82 문맥 검사
+01-02 16:15:22.297 I/scan2svg( 6206):     채우기: 테두리를 새로 그린 도형 4개, 둘레를 정리한 도형 1개, 속을 채운 도형 2개, 표의 색칸 1줄
+01-02 16:15:22.478 I/scan2svg( 6206):     번진 윤곽으로 남은 획 3개를 깨끗한 선으로
+01-02 16:15:23.289 I/scan2svg( 6206):     선으로 둘러싸인 옅은 칠 1곳을 채움
+01-02 16:15:24.182 I/scan2svg( 6206):     되풀이된 같은 모양 6개의 크기를 맞춤
+01-02 16:15:24.330 I/scan2svg( 6206): ARM   0.92 도형·그림
+01-02 16:15:24.331 I/scan2svg( 6206): [5] 기본 도형 {'path': 1, 'rect': 8, 'line': 14, 'ellipse(선)': 1, 'rect(선)': 2, 'group': 1, '옅은 선': 5} / 일러스트 묶음 6개(경로 18개) / 이미지 0개
+01-02 16:15:24.962 I/scan2svg( 6206):     색이 잘못 든 검은 조각 4개를 제 색으로
+01-02 16:15:25.008 I/scan2svg( 6206):     어긋난 네모 4개를 스캔의 선 위로, 글에 딸려 간 변 0토막을 뗌
+01-02 16:15:25.287 I/scan2svg( 6206):     옅게 인쇄된 선 1개의 진하기를 스캔대로
+01-02 16:15:26.180 I/scan2svg( 6206): ARM   0.93 조각 모으기
+01-02 16:15:26.746 I/scan2svg( 6206):     조각난 줄 0개 (0.6s)
+01-02 16:15:26.756 I/scan2svg( 6206): ARM   0.94 빠진 글
+01-02 16:15:29.942 I/scan2svg( 6206):     빠진 글 훑기: 0 (3.2s)
+01-02 16:15:29.950 I/scan2svg( 6206): ARM   0.96 마지막 대조
+01-02 16:16:26.966 I/scan2svg( 6206):     마지막 대조: 고칠 것 없음 (57.0s)
+01-02 16:16:26.971 I/scan2svg( 6206): ARM   0.97 글꼴 판정
+01-02 16:16:34.563 I/scan2svg( 6206):     글꼴 마지막 판정: 20곳 바꿈 (7.6s)
+01-02 16:16:34.609 I/scan2svg( 6206): ARM   0.985 저장
+01-02 16:16:35.642 I/scan2svg( 6206):     글상자 안의 글 1개를 본문 크기로
+01-02 16:16:35.756 I/scan2svg( 6206):     눈금 숫자 5개를 한 크기로
+01-02 16:16:35.885 I/scan2svg( 6206):     낱말 사이가 벌어진 제목 5개의 글자 크기를 바로잡음
+01-02 16:16:35.894 I/scan2svg( 6206):     왼쪽 끝이 들쭉날쭉한 18줄을 나란히
+01-02 16:16:36.406 I/scan2svg( 6206):     문항 번호 0개의 글꼴과 16토막의 크기를 쪽의 것으로
+01-02 16:16:38.149 I/scan2svg( 6206):     띄어쓰기만 벌어진 제목의 크기를 바로잡음: 6. 더 생각해 볼 점
+01-02 16:16:38.865 I/scan2svg( 6206):     밀려 놓인 글을 스캔의 자리로: 실험 날짜
+01-02 16:16:39.551 I/scan2svg( 6206):     빠진 옅은 눈금선 3개를 되살림
+01-02 16:16:41.744 I/scan2svg( 6206):     스캔과 다르게 그려진 그림 146×198(100%)을 사진으로
+01-02 16:16:43.309 I/scan2svg( 6206):     종이 끝의 그늘 0개를 빼고, 쪽 번호 그림 1개는 스캔대로, 붉은 테두리·줄 1개의 색과 띠 0개의 모서리를 바로잡음
+01-02 16:16:43.490 I/scan2svg( 6206):     잘못 묻은 색 1곳을 회색으로
+01-02 16:16:43.594 I/scan2svg( 6206):     모서리가 각진 상자 1개를 바로잡음
+01-02 16:16:43.798 I/scan2svg( 6206):     나란한 수 6개의 글꼴과 크기를 하나로
+01-02 16:16:43.894 I/scan2svg( 6206):     막대그래프의 막대 4개를 한 모양으로, 겹친 선 0개를 뺌
+01-02 16:16:43.907 I/scan2svg( 6206):     선지 1묶음, 간격 맞춘 선지 2개
+01-02 16:16:43.951 I/scan2svg( 6206):     번호 있는 글상자 4줄을 나란히, 짝인 (가)·(나)·ㄱ·ㄴ 0곳을 한 모양으로
+01-02 16:16:43.966 I/scan2svg( 6206):     표의 글 32곳을 칸 가운데·같은 높이로
+01-02 16:16:46.198 I/scan2svg( 6206):     줄 읽기: 새로 169번, 기억에서 5번
+01-02 16:16:46.199 I/scan2svg( 6206): [6] result.svg 저장 — 평균 차이 3.0/255, 크게 다른 픽셀 0.814% (총 542.4s, CPU 927.99s)
+01-02 16:16:47.236 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:705: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/NotoSansKR-Bold.ttf'>
+01-02 16:16:47.237 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:16:47.444 I/scan2svg( 6206): [7] PDF 쪽 만들기 (1.23s)
+01-02 16:16:47.458 I/scan2svg( 6206): ARM full end ok=true 
+01-02 16:16:47.537 I/scan2svg( 6206): ARM edit start
+01-02 16:16:48.186 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_g_l_y_f.py:705: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/NotoSansKR-Regular.ttf'>
+01-02 16:16:48.186 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:16:48.706 W/python.stderr( 6206): /data/data/app.scanote/files/chaquopy/AssetFinder/requirements/fontTools/ttLib/tables/_h_m_t_x.py:91: ResourceWarning: unclosed file <_io.BufferedReader name='/data/user/0/app.scanote/files/bundled_fonts/NotoSansKR-Bold.ttf'>
+01-02 16:16:48.706 W/python.stderr( 6206): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:16:48.766 I/scan2svg( 6206): ARM edit end ok=true {"ok":true,"applied":4,"failed":[]}
+01-02 16:16:48.766 I/scan2svg( 6206): ARM docx start
+01-02 16:16:49.252 I/scan2svg( 6206): ARM docx end 73058 {"ok": true, "info": {"pages": 1, "pictures": 2}}
+01-02 16:16:49.257 I/AndroidRuntime( 6194): VM exiting with result code 0.

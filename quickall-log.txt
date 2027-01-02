@@ -1,0 +1,111 @@
+01-02 15:58:56.676 D/AndroidRuntime( 4722): >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+01-02 15:58:56.682 I/AndroidRuntime( 4722): Using default boot image
+01-02 15:58:56.684 I/AndroidRuntime( 4722): Leaving lock profiling enabled
+01-02 15:58:56.824 D/AndroidRuntime( 4722): Calling main entry com.android.commands.am.Am
+01-02 15:58:59.516 I/scan2svg( 4737): ARM abi [x86_64, arm64-v8a] lib /data/app/~~VLq0dEfMDUorvNbRP3izvQ==/app.scanote-fuaqoUc7nEpsgp9BwZ4HIg==/lib/arm64 {"opencv": "4.5.1", "numpy": "1.26.2", "pillow": "11.0.0", "raqm": false, "freetype": "2.9.1"}
+01-02 15:58:59.519 I/scan2svg( 4737): ARM quick start 01_math_arch.jpg
+01-02 15:59:00.513 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/01_math_arch.jpg'>
+01-02 15:59:00.513 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:01.585 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 15:59:01.585 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 15:59:02.219 W/libc    ( 4737): Access denied finding property "ro.hardware.chipname"
+01-02 15:59:08.845 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:08.858 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:08.919 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:08.930 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:08.945 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:08.957 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:08.961 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:09.440 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:09.453 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:09.453 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:09.499 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:09.518 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:09.552 W/libc    ( 1050): Access denied finding property "ro.vendor.aware_available"
+01-02 15:59:13.682 I/ActivityManager(  521): Process com.google.android.gms.persistent (pid 1423) has died: fg  BTOP
+01-02 15:59:13.716 I/ActivityManager(  521): Process com.google.android.gms (pid 1485) has died: fg  BTOP
+01-02 15:59:15.684 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 15:59:15.684 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 15:59:16.574 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 15:59:16.574 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 15:59:19.848 I/ActivityManager(  521): Process com.google.android.gms.ui (pid 4212) has died: fg  SVC 
+01-02 15:59:33.149 W/libc    ( 5191): Access denied finding property "ro.hardware.chipname"
+01-02 15:59:33.239 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 15:59:33.242 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 15:59:34.646 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 15:59:34.650 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 15:59:37.968 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/01_math_arch.jpg'>
+01-02 15:59:37.968 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:41.188 I/scan2svg( 4737): quick scan {"ok":true,"w":1697,"h":2400,"sec":40.7,"spread":0}
+01-02 15:59:41.188 I/scan2svg( 4737): ARM quick end 01_math_arch.jpg 1697x2400 41669ms
+01-02 15:59:41.188 I/scan2svg( 4737): ARM quick start 02_textbook_beside.jpg
+01-02 15:59:41.205 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/02_textbook_beside.jpg'>
+01-02 15:59:41.205 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 15:59:59.546 I/lowmemorykiller(  133): lmkd data connection established
+01-02 15:59:59.603 I/lowmemorykiller(  133): Using psi monitors for memory pressure detection
+01-02 15:59:59.603 I/lowmemorykiller(  133): Properties reinitilized
+01-02 15:59:59.603 I/lowmemorykiller( 5830): lmkd updated properties successfully
+01-02 15:59:59.603 I/lowmemorykiller(  133): lmkd data connection dropped
+01-02 15:59:59.603 I/lowmemorykiller(  133): closing lmkd data connection
+01-02 16:00:15.887 W/libc    ( 5191): Access denied finding property "ro.hardware.chipname"
+01-02 16:00:16.405 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:00:16.406 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 16:00:36.015 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/02_textbook_beside.jpg'>
+01-02 16:00:36.015 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:00:37.875 I/scan2svg( 4737): quick scan {"ok":true,"w":1697,"h":2400,"sec":56.68,"spread":0}
+01-02 16:00:37.875 I/scan2svg( 4737): ARM quick end 02_textbook_beside.jpg 1697x2400 56687ms
+01-02 16:00:37.875 I/scan2svg( 4737): ARM quick start 03_stars_staple.jpg
+01-02 16:00:37.880 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/03_stars_staple.jpg'>
+01-02 16:00:37.880 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:01:16.604 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:01:16.607 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 16:01:16.844 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:01:16.848 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 16:02:01.555 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/03_stars_staple.jpg'>
+01-02 16:02:01.556 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:02:03.152 I/scan2svg( 4737): quick scan {"ok":true,"w":1697,"h":2400,"sec":85.27,"spread":0}
+01-02 16:02:03.153 I/scan2svg( 4737): ARM quick end 03_stars_staple.jpg 1697x2400 85276ms
+01-02 16:02:03.153 I/scan2svg( 4737): ARM quick start 04_english_crumple.jpg
+01-02 16:02:03.158 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/04_english_crumple.jpg'>
+01-02 16:02:03.158 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:02:26.075 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/04_english_crumple.jpg'>
+01-02 16:02:26.075 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:02:29.114 I/scan2svg( 4737): quick scan {"ok":true,"w":1697,"h":2400,"sec":25.96,"spread":0}
+01-02 16:02:29.114 I/scan2svg( 4737): ARM quick end 04_english_crumple.jpg 1697x2400 25961ms
+01-02 16:02:29.114 I/scan2svg( 4737): ARM quick start 05_exam_magnet.jpg
+01-02 16:02:29.119 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/05_exam_magnet.jpg'>
+01-02 16:02:29.119 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:03:32.631 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/05_exam_magnet.jpg'>
+01-02 16:03:32.631 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:03:34.049 I/scan2svg( 4737): quick scan {"ok":true,"w":1697,"h":2400,"sec":64.93,"spread":0}
+01-02 16:03:34.050 I/scan2svg( 4737): ARM quick end 05_exam_magnet.jpg 1697x2400 64936ms
+01-02 16:03:34.050 I/scan2svg( 4737): ARM quick start 06_lab_corner.jpg
+01-02 16:03:34.063 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/06_lab_corner.jpg'>
+01-02 16:03:34.064 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:03:37.297 W/libc    ( 3394): Access denied finding property "persist.adb.tls_server.enable"
+01-02 16:03:37.301 W/libc    ( 3394): Access denied finding property "service.adb.tls.port"
+01-02 16:03:37.578 I/lowmemorykiller(  133): lmkd data connection established
+01-02 16:03:37.607 I/lowmemorykiller(  133): Using psi monitors for memory pressure detection
+01-02 16:03:37.607 I/lowmemorykiller(  133): Properties reinitilized
+01-02 16:03:37.607 I/lowmemorykiller( 6140): lmkd updated properties successfully
+01-02 16:03:37.607 I/lowmemorykiller(  133): lmkd data connection dropped
+01-02 16:03:37.607 I/lowmemorykiller(  133): closing lmkd data connection
+01-02 16:04:17.652 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/06_lab_corner.jpg'>
+01-02 16:04:17.652 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:04:19.733 I/scan2svg( 4737): quick scan {"ok":true,"w":1697,"h":2400,"sec":45.67,"spread":0}
+01-02 16:04:19.733 I/scan2svg( 4737): ARM quick end 06_lab_corner.jpg 1697x2400 45683ms
+01-02 16:04:19.734 I/scan2svg( 4737): ARM quick start 07_note_pin.jpg
+01-02 16:04:19.739 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/07_note_pin.jpg'>
+01-02 16:04:19.739 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:05:22.311 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/07_note_pin.jpg'>
+01-02 16:05:22.312 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:05:23.853 I/scan2svg( 4737): quick scan {"ok":true,"w":1697,"h":2400,"sec":64.11,"spread":0}
+01-02 16:05:23.853 I/scan2svg( 4737): ARM quick end 07_note_pin.jpg 1697x2400 64119ms
+01-02 16:05:23.854 I/scan2svg( 4737): ARM quick start 08_book_spread.jpg
+01-02 16:05:23.858 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/quick.py:40: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/08_book_spread.jpg'>
+01-02 16:05:23.859 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:26.755 W/python.stderr( 4737): /data/data/app.scanote/files/chaquopy/AssetFinder/app/scan2svg.py:10481: ResourceWarning: unclosed file <_io.BufferedReader name='/data/data/app.scanote/cache/08_book_spread.jpg'>
+01-02 16:06:26.756 W/python.stderr( 4737): ResourceWarning: Enable tracemalloc to get the object allocation traceback
+01-02 16:06:29.713 I/scan2svg( 4737): quick scan {"ok":true,"w":2400,"h":1697,"sec":65.85,"spread":0.4975}
+01-02 16:06:29.713 I/scan2svg( 4737): ARM quick end 08_book_spread.jpg 2400x1697 65859ms
+01-02 16:06:29.718 I/AndroidRuntime( 4722): VM exiting with result code 0.
